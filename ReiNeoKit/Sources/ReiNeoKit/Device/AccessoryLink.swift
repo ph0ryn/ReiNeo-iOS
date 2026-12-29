@@ -20,6 +20,7 @@ import ExternalAccessory
 final class AccessoryLink: NSObject {
     private let manager = EAAccessoryManager.shared()
     private let events: AsyncStream<LinkEvent>.Continuation
+    private var watched: Peer?
     private var target: (id: UUID, peer: Peer, serial: String?)?
     private var session: EASession?
     private var queue = WriteQueue()
@@ -37,13 +38,19 @@ final class AccessoryLink: NSObject {
         manager.registerForLocalNotifications()
     }
 
+    func watch(_ peer: Peer) {
+        if watched?.id != peer.id { stop() }
+        watched = peer
+    }
+
     func monitor(_ id: UUID, peer: Peer, serial: String?) {
-        stop()
+        if target?.id != id { stop() }
         target = (id, peer, serial)
         changed()
     }
 
-    func stop() {
+    func stop(_ id: UUID? = nil) {
+        guard id == nil || target?.id == id else { return }
         target = nil
         attempts = 0
         close()
@@ -64,10 +71,23 @@ final class AccessoryLink: NSObject {
     }
 
     @objc private func changed() {
-        guard let target else { return }
-        if let accessory = session?.accessory, accessory.isConnected { return }
+        guard let target else {
+            if let watched,
+                manager.connectedAccessories.contains(where: { $0.isConnected && $0.name == watched.name })
+            {
+                events.yield(.connectionOpportunity(watched.id))
+            }
+            return
+        }
+        if let accessory = session?.accessory, accessory.isConnected,
+            let name = session?.protocolString, accessory.protocolStrings.contains(name)
+        {
+            return
+        }
         close()
-        guard let supported = Bundle.main.object(forInfoDictionaryKey: "UISupportedExternalAccessoryProtocols") as? [String]
+        guard
+            let supported = Bundle.main.object(forInfoDictionaryKey: "UISupportedExternalAccessoryProtocols")
+                as? [String]
         else {
             events.yield(.accessory(target.id, .unavailable("No accessory protocols configured.")))
             return
@@ -75,7 +95,8 @@ final class AccessoryLink: NSObject {
 
         let matches = manager.connectedAccessories.compactMap { device -> (EAAccessory, String)? in
             guard device.isConnected else { return nil }
-            let info = AccessoryDescriptor(name: device.name, serial: device.serialNumber, protocols: device.protocolStrings)
+            let info = AccessoryDescriptor(
+                name: device.name, serial: device.serialNumber, protocols: device.protocolStrings)
             guard let proto = info.select(name: target.peer.name, serial: target.serial, supported: supported)
             else { return nil }
             return (device, proto)
@@ -85,7 +106,8 @@ final class AccessoryLink: NSObject {
             return
         }
         guard let streamSession = EASession(accessory: accessory, forProtocol: proto),
-              let input = streamSession.inputStream, let output = streamSession.outputStream else {
+            let input = streamSession.inputStream, let output = streamSession.outputStream
+        else {
             failed("Unable to open the MFi session.")
             return
         }
@@ -133,28 +155,52 @@ final class AccessoryLink: NSObject {
             events.yield(.diagnostic("MFi disconnected before the write. Data was not queued."))
             return
         }
-        do { try queue.append(data) } catch { failed("MFi send queue is full."); return }
+        do { try queue.append(data) } catch {
+            failed("MFi send queue is full.")
+            return
+        }
         flush()
     }
 
     private func flush() {
+        guard opened.count == 2 else { return }
         guard let output = session?.outputStream, let target else { return }
         while output.hasSpaceAvailable, let bytes = queue.prefix(16_384) {
             let size = bytes.withUnsafeBytes { buffer -> Int in
                 guard let base = buffer.bindMemory(to: UInt8.self).baseAddress else { return 0 }
                 return output.write(base, maxLength: buffer.count)
             }
-            if size < 0 { failed("The MFi write failed."); break }
+            if size < 0 {
+                failed("The MFi write failed.")
+                break
+            }
             if size == 0 { break }
             queue.consume(size)
             events.yield(.written(target.id, .mfi, Data(bytes.prefix(size))))
+        }
+    }
+
+    private func readAvailable() {
+        // The input may become readable before the output has completed opening.
+        guard opened.count == 2, let input = session?.inputStream, let target else { return }
+        var buffer = [UInt8](repeating: 0, count: 16_384)
+        while input.hasBytesAvailable {
+            let count = input.read(&buffer, maxLength: buffer.count)
+            if count < 0 {
+                failed("The MFi read failed.")
+                return
+            }
+            if count == 0 { return }
+            events.yield(.input(target.id, .bytes(.mfi, Data(buffer.prefix(count)))))
         }
     }
 }
 
 extension AccessoryLink: @preconcurrency StreamDelegate {
     func stream(_ stream: Stream, handle event: Stream.Event) {
-        guard let session, let target, stream === session.inputStream || stream === session.outputStream else { return }
+        guard let session, let target, stream === session.inputStream || stream === session.outputStream else {
+            return
+        }
         switch event {
         case .openCompleted:
             opened.insert(ObjectIdentifier(stream))
@@ -163,16 +209,10 @@ extension AccessoryLink: @preconcurrency StreamDelegate {
                 retry?.cancel()
                 events.yield(.accessory(target.id, .connected(proto)))
                 flush()
+                readAvailable()
             }
         case .hasBytesAvailable:
-            guard let input = stream as? InputStream else { return }
-            var buffer = [UInt8](repeating: 0, count: 16_384)
-            while input.hasBytesAvailable {
-                let count = input.read(&buffer, maxLength: buffer.count)
-                if count < 0 { failed("The MFi read failed."); return }
-                if count == 0 { return }
-                events.yield(.input(target.id, .bytes(.mfi, Data(buffer.prefix(count)))))
-            }
+            readAvailable()
         case .hasSpaceAvailable: flush()
         case .errorOccurred, .endEncountered: failed("The MFi stream closed.")
         default: break

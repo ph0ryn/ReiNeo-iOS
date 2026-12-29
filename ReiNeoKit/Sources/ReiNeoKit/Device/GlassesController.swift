@@ -24,7 +24,7 @@ public final class GlassesController {
         receiving = Task { [weak self, runtime, stream = events.stream] in
             await runtime.start()
             for await event in stream {
-                if case .closed = event { self?.accessory.stop() }
+                if case .closed(let id, _) = event { self?.accessory.stop(id) }
                 if case .unavailable = event { self?.accessory.stop() }
                 await runtime.handle(event)
             }
@@ -35,11 +35,13 @@ public final class GlassesController {
         switch command {
         case .scan: bluetooth.search()
         case .stopScan: bluetooth.stopSearch()
-        case .connect(let peer): bluetooth.connect(peer)
+        case .connect(let peer):
+            accessory.watch(peer)
+            bluetooth.connect(peer)
         case .cancel(let id):
+            accessory.stop(id)
             guard bluetooth.connection == id else { return }
             bluetooth.cancel(id)
-            accessory.stop()
         case .read(let id): bluetooth.read(id)
         case .bond(let id): bluetooth.bond(id)
         case .subscribe(let id): bluetooth.subscribe(id)

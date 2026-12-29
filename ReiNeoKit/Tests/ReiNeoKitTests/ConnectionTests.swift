@@ -1,10 +1,56 @@
 import Foundation
 import Testing
+
 @testable import ReiNeoKit
 
 struct ConnectionTests {
+    @Test func earlyMFiInputRemainsPendingUntilBLEProofAndRegistrationAreVerified() async throws {
+        let g = ConnectedGlasses()
+        try await g.open()
+        // Delimit the commands sent before the first GATT response.
+        await g.runtime.request(.stopScan)
+        var monitoring = false
+        for await command in g.runtime.output {
+            if case .stopScan = command { break }
+            if case .monitorAccessory(let id, _, _) = command, id == g.id { monitoring = true }
+        }
+        #expect(monitoring)
+        await g.runtime.handle(.accessory(g.id, .connected("test")))
+        try await g.receive(15, GlassesSettingsTests().status.encoded, on: .mfi)
+        #expect(await g.runtime.state.info.battery == nil)
+        #expect(await !g.runtime.state.mfiVerified)
+        try await g.authenticate()
+        #expect(await g.runtime.state.info.battery == 91)
+        #expect(await g.runtime.state.mfiVerified)
+    }
+
+    @Test func malformedMFiMessagesDoNotCountAsVerifiedTraffic() async throws {
+        let g = ConnectedGlasses()
+        try await g.connect()
+        await g.runtime.handle(.accessory(g.id, .connected("test")))
+        try await g.receive(15, Data([0xff]), on: .mfi)
+        #expect(await !g.runtime.state.mfiVerified)
+        try await g.receive(6, CapabilityPacket.response("OK", [:]).encoded(), on: .mfi)
+        #expect(await g.runtime.state.mfiVerified)
+    }
+
+    @Test func aPeripheralWakeSpeedsUpPendingRetryForTheCorrectRegistrationOnly() async throws {
+        let g = ConnectedGlasses()
+        try await g.connect()
+        await g.runtime.handle(.problem(g.id, "GATT service interrupted"))
+        #expect(await g.runtime.state.retryAt != nil)
+        await g.runtime.handle(.connectionOpportunity(UUID()))
+        #expect(await g.runtime.state.retryAt != nil)
+        await g.runtime.handle(.connectionOpportunity(g.peer.id))
+        #expect(await g.runtime.state.retryAt == nil)
+        #expect(await g.runtime.state.connection == .connecting(g.peer.name))
+        await g.runtime.handle(.unavailable("Off"))
+        await g.runtime.handle(.connectionOpportunity(g.peer.id))
+        #expect(await g.runtime.state.connection == .disconnected(g.peer.name))
+    }
+
     let peer = Peer(id: UUID(), name: "RayNeo")
-    let address = Data([2,3,4,5,6,7])
+    let address = Data([2, 3, 4, 5, 6, 7])
 
     @Test func anExplicitReconnectResetsTheSessionAndIgnoresOldBytes() async throws {
         let glasses = ConnectedGlasses()
@@ -67,7 +113,7 @@ struct ConnectionTests {
         await runtime.handle(.input(old, .status(address + [0] + address)))
         #expect(await runtime.state.connection == .authenticating(peer.name))
         #expect(await runtime.state.issue == nil)
-        await runtime.handle(.input(new, .status(address + [2] + Data(count:6))))
+        await runtime.handle(.input(new, .status(address + [2] + Data(count: 6))))
         #expect(await runtime.state.issue == PairingError.differentOwner.localizedDescription)
         #expect(await runtime.state.connection == .disconnected(peer.name))
     }
@@ -75,17 +121,17 @@ struct ConnectionTests {
     @Test func bluetoothWriteQueuePreservesFrameOrderAndStopsOnBackpressure() throws {
         var queue = WriteQueue()
         try queue.append(Data(0...8))
-        try queue.append(Data([12,13]))
+        try queue.append(Data([12, 13]))
         #expect(queue.prefix(4) == Data(0...3))
         queue.consume(3)
         #expect(queue.prefix(4) == Data(3...6))
         queue.consume(4)
-        #expect(queue.prefix(4) == Data([7,8]))
+        #expect(queue.prefix(4) == Data([7, 8]))
         queue.consume(2)
-        #expect(queue.prefix(4) == Data([12,13]))
+        #expect(queue.prefix(4) == Data([12, 13]))
         queue.consume(2)
         #expect(queue.prefix(4) == nil)
-        #expect(throws: WireError.tooLarge) { try queue.append(Data(count: 1048577)) }
+        #expect(throws: WireError.tooLarge) { try queue.append(Data(count: 1_048_577)) }
         #expect(queue.prefix(4) == nil)
     }
 }

@@ -46,10 +46,12 @@ final class BluetoothLink: NSObject {
 
     private func activate() {
         if central == nil {
-            central = CBCentralManager(delegate: self, queue: .main, options: [
-                CBCentralManagerOptionRestoreIdentifierKey: "dev.ph0ryn.ReiNeo.glasses",
-                CBCentralManagerOptionShowPowerAlertKey: false,
-            ])
+            central = CBCentralManager(
+                delegate: self, queue: .main,
+                options: [
+                    CBCentralManagerOptionRestoreIdentifierKey: "dev.ph0ryn.ReiNeo.glasses",
+                    CBCentralManagerOptionShowPowerAlertKey: false,
+                ])
         } else if let central {
             centralManagerDidUpdateState(central)
         }
@@ -68,6 +70,7 @@ final class BluetoothLink: NSObject {
                 self?.events.yield(.scanEnded)
             }
         } else if let target {
+            central.registerForConnectionEvents(options: [.peripheralUUIDs: [target.id]])
             if needsDiscovery {
                 needsDiscovery = false
                 peripheral?.discoverServices([Self.service])
@@ -90,10 +93,12 @@ final class BluetoothLink: NSObject {
         switch item.state {
         case .connected: connected(item)
         case .disconnected:
-            central.connect(item, options: [
-                CBConnectPeripheralOptionEnableTransportBridgingKey: true,
-                CBConnectPeripheralOptionEnableAutoReconnect: true,
-            ])
+            central.connect(
+                item,
+                options: [
+                    CBConnectPeripheralOptionEnableTransportBridgingKey: true,
+                    CBConnectPeripheralOptionEnableAutoReconnect: true,
+                ])
         case .connecting, .disconnecting: break
         @unknown default: break
         }
@@ -109,7 +114,10 @@ final class BluetoothLink: NSObject {
     }
 
     private func found(_ item: CBPeripheral, name: String?) {
-        if item.identifier == target?.id, let central { open(item, central); return }
+        if item.identifier == target?.id, let central {
+            open(item, central)
+            return
+        }
         guard searching, let name, name.localizedCaseInsensitiveContains("RayNeo") else { return }
         discovered[item.identifier] = item
         events.yield(.found(Peer(id: item.identifier, name: name)))
@@ -217,13 +225,22 @@ extension BluetoothLink: @preconcurrency CBCentralManagerDelegate {
         if central.state == .poweredOn { resume(central) }
     }
 
-    func centralManager(_ central: CBCentralManager, didDiscover item: CBPeripheral,
-                        advertisementData: [String: Any], rssi RSSI: NSNumber) {
+    func centralManager(
+        _ central: CBCentralManager, didDiscover item: CBPeripheral,
+        advertisementData: [String: Any], rssi RSSI: NSNumber
+    ) {
         found(item, name: advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? item.name)
     }
 
     func centralManager(_ central: CBCentralManager, didConnect item: CBPeripheral) {
         connected(item)
+    }
+
+    func centralManager(
+        _ central: CBCentralManager, connectionEventDidOccur event: CBConnectionEvent, for item: CBPeripheral
+    ) {
+        guard event == .peerConnected, item.identifier == target?.id, connection == nil else { return }
+        events.yield(.connectionOpportunity(item.identifier))
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect item: CBPeripheral, error: Error?) {
@@ -232,8 +249,10 @@ extension BluetoothLink: @preconcurrency CBCentralManagerDelegate {
         events.yield(.failed(target, error?.localizedDescription ?? "Unable to connect to your glasses."))
     }
 
-    func centralManager(_ central: CBCentralManager, didDisconnectPeripheral item: CBPeripheral,
-                        timestamp: CFAbsoluteTime, isReconnecting: Bool, error: Error?) {
+    func centralManager(
+        _ central: CBCentralManager, didDisconnectPeripheral item: CBPeripheral,
+        timestamp: CFAbsoluteTime, isReconnecting: Bool, error: Error?
+    ) {
         guard item === peripheral else { return }
         let id = connection
         clear()
@@ -268,10 +287,13 @@ extension BluetoothLink: @preconcurrency CBPeripheralDelegate {
 
     func peripheral(_ item: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         guard let id = validate(item, error), service.uuid == Self.service else { return }
-        for characteristic in service.characteristics ?? [] { characteristics[characteristic.uuid] = characteristic }
+        for characteristic in service.characteristics ?? [] {
+            characteristics[characteristic.uuid] = characteristic
+        }
         guard characteristics[Self.pairing]?.properties.contains([.read, .write]) == true,
-              characteristics[Self.receive]?.properties.contains(.notify) == true,
-              characteristics[Self.send]?.properties.contains(.writeWithoutResponse) == true else {
+            characteristics[Self.receive]?.properties.contains(.notify) == true,
+            characteristics[Self.send]?.properties.contains(.writeWithoutResponse) == true
+        else {
             events.yield(.problem(id, "These glasses don’t provide the required Bluetooth characteristics."))
             return
         }
@@ -279,7 +301,9 @@ extension BluetoothLink: @preconcurrency CBPeripheralDelegate {
         read(id)
     }
 
-    func peripheral(_ item: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+    func peripheral(
+        _ item: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?
+    ) {
         guard let id = validate(item, error), characteristic.uuid == Self.receive else { return }
         guard characteristic.isNotifying else {
             events.yield(.problem(id, "The glasses stopped sending Bluetooth updates."))
@@ -311,7 +335,9 @@ extension BluetoothLink: @preconcurrency CBPeripheralDelegate {
     }
 
     func peripheral(_ item: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
-        guard let id = validate(item, nil), invalidatedServices.contains(where: { $0.uuid == Self.service }) else { return }
+        guard let id = validate(item, nil), invalidatedServices.contains(where: { $0.uuid == Self.service }) else {
+            return
+        }
         events.yield(.problem(id, "The glasses changed their Bluetooth services. Please reconnect."))
     }
 }

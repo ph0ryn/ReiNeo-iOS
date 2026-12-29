@@ -12,12 +12,22 @@ struct ConnectedGlasses {
     let id = UUID()
 
     func connect() async throws {
+        try await open()
+        try await authenticate()
+    }
+
+    func open() async throws {
         let client = Data([2, 4, 6, 8, 10, 12])
         let address = Data([2, 3, 4, 5, 6, 7])
-        let status = address + [2] + client
         let record = Registration(id: peer.id, name: peer.name, address: address, client: client, confirmed: true)
         await runtime.restore(record)
         await runtime.handle(.opened(id, peer))
+    }
+
+    func authenticate() async throws {
+        let client = Data([2, 4, 6, 8, 10, 12])
+        let address = Data([2, 3, 4, 5, 6, 7])
+        let status = address + [2] + client
         await runtime.handle(.input(id, .status(status)))
         await runtime.handle(.input(id, .subscribed))
         let nonce = Data([1, 2, 3, 4])

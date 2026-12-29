@@ -1,21 +1,36 @@
 import Foundation
 
 public enum AccessoryState: Equatable, Sendable {
-    case disconnected, opening(String), connected(String), unavailable(String)
+    case disconnected
+    case opening(String)
+    case connected(String)
+    case unavailable(String)
 }
 
 enum LinkEvent: Sendable {
-    case unavailable(String), available, found(Peer), scanEnded
-    case opened(UUID, Peer), failed(Peer, String), closed(UUID, String)
-    case input(UUID, DeviceSession.Input), problem(UUID, String)
-    case accessory(UUID, AccessoryState), ancs(UUID, Bool)
+    case connectionOpportunity(UUID)
+    case unavailable(String)
+    case available
+    case found(Peer)
+    case scanEnded
+    case opened(UUID, Peer)
+    case failed(Peer, String)
+    case closed(UUID, String)
+    case input(UUID, DeviceSession.Input)
+    case problem(UUID, String)
+    case accessory(UUID, AccessoryState)
+    case ancs(UUID, Bool)
     case written(UUID, Link, Data)
     case diagnostic(String)
 }
 
 enum LinkCommand: Sendable {
-    case connect(Peer), scan, stopScan, cancel(UUID)
-    case read(UUID), bond(UUID), subscribe(UUID)
+    case connect(Peer)
+    case scan, stopScan
+    case cancel(UUID)
+    case read(UUID)
+    case bond(UUID)
+    case subscribe(UUID)
     case write(UUID, Link, Data)
     case monitorAccessory(UUID, Peer, String?)
     case pickAccessory

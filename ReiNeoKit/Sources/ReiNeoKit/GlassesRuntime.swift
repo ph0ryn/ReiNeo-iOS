@@ -184,6 +184,11 @@ public actor GlassesRuntime {
         let previous = state
         defer { if previous != state { publish() } }
         switch event {
+        case .connectionOpportunity(let peerID):
+            guard state.retryAt != nil, !bluetoothUnavailable, registration?.id == peerID,
+                registration?.confirmed == true, device == nil
+            else { return }
+            reconnect()
         case .available:
             let wasUnavailable = bluetoothUnavailable
             bluetoothUnavailable = false
@@ -208,6 +213,9 @@ public actor GlassesRuntime {
             cancelRetry()
             if device != nil { endConnection() }
             device = DeviceSession(id: id, peer: peer, saved: registration, selected: selected?.id == peer.id)
+            if registration?.confirmed == true {
+                request(.monitorAccessory(id, peer, nil))
+            }
             state.connection = .authenticating(peer.name)
             state.issue = nil
             log("BLE connected. Verifying registration")
@@ -225,6 +233,7 @@ public actor GlassesRuntime {
         case .problem(let id, let issue):
             guard device?.id == id else { return }
             fail(issue)
+            scheduleRetry()
         case .input(let id, let input):
             guard let device, device.id == id else { return }
             if case .bytes(.mfi, _) = input {
@@ -284,6 +293,9 @@ public actor GlassesRuntime {
             notifyMac()
             log("Glasses authenticated")
             request(.monitorAccessory(id, session.peer, session.serial))
+            if case .connected = state.accessory {
+                send(6, try CapabilityPacket.query.encoded(), on: .mfi)
+            }
             sendForeground()
             refresh()
             retryMissingReports(id)
@@ -291,7 +303,6 @@ public actor GlassesRuntime {
         case .write(let link, let data):
             request(.write(id, link, data))
         case .deliver(let link, let frame):
-            if link == .mfi { state.mfiVerified = true }
             dispatch(frame, on: link)
         case .invalid(let link, let error):
             log("Dropped invalid \(link.rawValue) frame (\(error))")
@@ -311,6 +322,8 @@ public actor GlassesRuntime {
     private func expire(_ id: UUID) {
         guard device?.id == id, device?.isReady != true else { return }
         fail("The glasses didn’t finish connecting. Check that they’re powered on and nearby.")
+        scheduleRetry()
+        publish()
     }
 
     private func fail(_ reason: String) {
@@ -407,8 +420,9 @@ public actor GlassesRuntime {
                 if let reply = try networkReply(ProxyEnvelope(message), on: link) {
                     send(25, reply.encoded, on: link)
                 }
-            default: break
+            default: return
             }
+            if link == .mfi { state.mfiVerified = true }
         } catch {
             log("Dropped invalid message on \(link.rawValue) bus \(frame.bus)")
         }
