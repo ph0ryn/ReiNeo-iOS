@@ -162,6 +162,7 @@ extension GlassesRuntime {
         switch session.feature {
         case .assistant: assistantEvent(event, session)
         case .captions: translationEvent(event, session)
+        case .teleprompter: promptVoice(event, session)
         default: return
         }
         publish()
@@ -172,12 +173,16 @@ extension GlassesRuntime {
         let failure = error as? VoiceFailure
         let cloudError = error as? CloudError
         let transient = failure == .disconnected || failure == .timedOut || cloudError == .serviceUnavailable
-        let canRetry = session.feature == .captions || (session.feature == .assistant && !job.ready)
+        let canRetry =
+            session.feature == .captions || session.feature == .teleprompter
+            || (session.feature == .assistant && !job.ready)
         if transient, canRetry, job.attempt < 2 {
             // Discard the previous service's queue without disturbing another subscriber.
             audio.stopListening(session)
             audio.listen(session)
-            if session.feature == .captions {
+            if session.feature == .teleprompter {
+                state.prompt.listening = false
+            } else if session.feature == .captions {
                 state.speech.translation?.phase = .reconnecting
             } else {
                 state.speech.assistant?.phase = .reconnecting
@@ -214,6 +219,7 @@ extension GlassesRuntime {
                 endTranslation(reason: 7)
             }
         case .assistant: endAssistant(reason: 3, error: message)
+        case .teleprompter: stopScript()
         default: break
         }
         speechIssue(message)
@@ -230,6 +236,7 @@ extension GlassesRuntime {
     }
 
     func stopCloudSpeech(notify: Bool) {
+        if notify && state.prompt.mode == .followSpeech { stopScript() }
         endAssistant(reason: notify ? 1 : nil)
         endTranslation(reason: notify ? 2 : nil)
     }

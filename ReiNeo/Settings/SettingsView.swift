@@ -53,12 +53,20 @@ struct SettingsView: View {
                     RowLabel("AI Assistant", "sparkles", .purple)
                 }
                 .accessibilityIdentifier("assistant")
+            }
+            Section("Library") {
                 NavigationLink {
                     HistoryView()
                 } label: {
                     RowLabel("History", "clock.arrow.circlepath", .indigo)
                 }
                 .accessibilityIdentifier("history")
+                NavigationLink {
+                    ScriptsView()
+                } label: {
+                    RowLabel("Scripts", "text.alignleft", .orange)
+                }
+                .accessibilityIdentifier("scripts")
             }
             Section {
                 NavigationLink {

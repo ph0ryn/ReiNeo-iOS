@@ -26,6 +26,8 @@ public actor GlassesRuntime {
     var speechAnnouncement: Task<Void, Never>?
     var captions: TranslationSession?
     var assistant: AssistantSession?
+    public nonisolated let scripts = ScriptLibrary()
+    var prompter: PromptSession?
     var historyDirectory = URL.applicationSupportDirectory.appending(path: "History", directoryHint: .isDirectory)
     var history: Task<SpeechHistory, Error>?
     var historyWrite: Task<Void, Never>?
@@ -297,6 +299,7 @@ public actor GlassesRuntime {
             } else {
                 device.reset(.mfi)
                 stopSpeech(on: .mfi)
+                if prompter?.link == .mfi { disconnectPrompt() }
                 stopNetworking(on: .mfi)
                 state.mfiVerified = false
             }
@@ -402,6 +405,7 @@ public actor GlassesRuntime {
     private func endConnection() {
         speechAnnouncement?.cancel()
         stopCloudSpeech(notify: false)
+        disconnectPrompt()
         audio?.close()
         audio = nil
         disconnectGlassesLogs()
@@ -449,11 +453,17 @@ public actor GlassesRuntime {
             case .message(9, let message):
                 try handleMaintenance(message)
             case .transfer(17, let packet):
-                acceptLogTransfer(packet)
+                if packet.id == state.prompt.transferID {
+                    try receiveScriptTransfer(packet, on: link)
+                } else {
+                    acceptLogTransfer(packet)
+                }
             case .message(15, let message):
                 try handleSettings(message, on: link)
             case .message(19, let message):
                 try receiveCaption(message, on: link)
+            case .message(20, let message):
+                try receivePrompt(message, on: link)
             case .message(13, let message):
                 try receiveAssistant(message, on: link)
             case .message(22, let message):

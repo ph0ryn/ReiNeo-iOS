@@ -2,6 +2,40 @@ import XCTest
 
 @MainActor
 final class ReiNeoUITests: XCTestCase {
+    func testWriteReadAndDeleteAnOfflineTeleprompterScript() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        let scripts = app.buttons["scripts"]
+        if !scripts.isHittable { app.swipeUp() }
+        XCTAssertTrue(scripts.waitForExistence(timeout: 3))
+        scripts.tap()
+        let add = app.buttons["add-script"]
+        XCTAssertTrue(add.waitForExistence(timeout: 3))
+        add.tap()
+        let title = app.textFields["script-title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["save-script"].isEnabled)
+        let name = "Talk " + String(UUID().uuidString.prefix(6))
+        title.tap()
+        title.typeText(name)
+        let text = app.textViews["script-body"]
+        text.tap()
+        text.typeText("First line.\nSecond line.")
+        app.buttons["save-script"].tap()
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 4))
+        row.tap()
+        XCTAssertTrue(app.buttons["send-script"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["send-script"].isEnabled)
+        app.buttons["script-actions"].tap()
+        app.buttons["Delete Script"].tap()
+        app.buttons["Delete"].tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 3))
+        XCTAssertFalse(row.exists)
+    }
+
     func testOfflineSpeechChoicesDoNotStartTheMicrophone() {
         continueAfterFailure = false
         let app = XCUIApplication()

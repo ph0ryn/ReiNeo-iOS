@@ -188,3 +188,33 @@ struct FileSender {
         return .data(response, Data(data.dropFirst(Int(request.offset)).prefix(Int(count))))
     }
 }
+
+/// The receiver chooses the order and may ask for the same range more than once.
+struct FileUpload {
+    let sender: FileSender
+    private var ranges = RangeSet<UInt64>()
+    private(set) var finished = false
+
+    init(_ sender: FileSender) { self.sender = sender }
+
+    var sent: UInt64 {
+        ranges.ranges.reduce(0) { $0 + ($1.upperBound - $1.lowerBound) }
+    }
+
+    mutating func accept(_ packet: Transfer) throws -> Transfer? {
+        guard sender.info.id == packet.id, !finished else { return nil }
+        switch packet {
+        case .ack: return nil
+        case .request(let request):
+            let response = try sender.answer(request)
+            guard case .data(let range, _) = response else { throw WireError.malformed }
+            ranges.insert(contentsOf: range.offset..<(range.offset + UInt64(range.size)))
+            return response
+        case .done(_, nil):
+            guard sent == sender.info.size else { throw WireError.malformed }
+            finished = true
+            return nil
+        default: throw WireError.malformed
+        }
+    }
+}

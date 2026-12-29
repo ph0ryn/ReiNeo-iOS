@@ -74,6 +74,13 @@ struct GlassesView: View {
             }
             if model.connected {
                 SpeechActivity()
+                if let script = model.state.prompt.script {
+                    NavigationLink {
+                        ScriptView(script: script)
+                    } label: {
+                        RowLabel(script.title, "text.alignleft", .orange)
+                    }
+                }
                 Section {
                     NavigationLink {
                         DisplayView()

@@ -32,6 +32,7 @@ public struct GlassesState: Sendable, Equatable {
     public internal(set) var info = GlassesInfo()
     public internal(set) var account = AccountState()
     public internal(set) var speech = SpeechState()
+    public internal(set) var prompt = PromptState()
     public internal(set) var mac = MacState()
     public internal(set) var glassesLogs: GlassesLogs = .idle
     public internal(set) var notifications = NotificationChannel()
