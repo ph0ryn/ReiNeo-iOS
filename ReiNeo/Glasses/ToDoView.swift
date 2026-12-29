@@ -94,8 +94,7 @@ struct ToDoView: View {
         ) { items in
             Button("Cancel", role: .cancel) {}
             Button("Delete \(items.count)", role: .destructive) {
-                let ids = Set(items.map(\.id))
-                Task { await model.runtime.deleteToDos(ids) }
+                Task { await model.runtime.deleteToDos(items) }
                 finishSelecting()
             }
         } message: { items in
@@ -122,7 +121,7 @@ struct ToDoView: View {
                             } else {
                                 Task {
                                     await model.runtime.saveToDo(
-                                        id: item.id, title: item.title,
+                                        replacing: item, title: item.title,
                                         important: item.important, completed: !item.completed)
                                 }
                             }
@@ -176,6 +175,8 @@ struct ToDoView: View {
         let original: ToDo?
         @State private var title: String
         @State private var important: Bool
+        @State private var saving = false
+        @State private var failure: String?
         @FocusState private var typing: Bool
 
         init(original: ToDo?) {
@@ -187,32 +188,57 @@ struct ToDoView: View {
         var body: some View {
             NavigationStack {
                 Form {
-                    TextField("Title", text: $title, axis: .vertical).focused($typing)
-                    Toggle("Important", systemImage: "star", isOn: $important)
+                    Section {
+                        TextField("Title", text: $title, axis: .vertical).focused($typing)
+                            .accessibilityIdentifier("todo-title")
+                        Toggle("Important", systemImage: "star", isOn: $important)
+                    }
+                    .disabled(saving)
+                    if saving {
+                        ProgressView("Checking your glasses…")
+                    } else if let failure {
+                        Text(failure).foregroundStyle(.red)
+                        if model.connected && !model.state.toDos.loaded {
+                            Button("Reload To-Dos") { Task { await model.runtime.loadToDos() } }
+                                .disabled(model.state.toDos.busy)
+                        }
+                    }
                 }
                 .navigationTitle(original == nil ? "New To-Do" : "Edit To-Do")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Cancel", systemImage: "xmark") { dismiss() }
+                            .disabled(saving)
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Save", systemImage: "checkmark") {
+                            saving = true
+                            failure = nil
+                            typing = false
                             Task {
-                                await model.runtime.saveToDo(
-                                    id: original?.id, title: title, important: important,
+                                let confirmed = await model.runtime.saveToDo(
+                                    replacing: original, title: title, important: important,
                                     completed: original?.completed ?? false)
+                                saving = false
+                                if confirmed {
+                                    dismiss()
+                                } else {
+                                    failure =
+                                        await model.runtime.state.issue
+                                        ?? "Couldn’t confirm your changes. Check your glasses before trying again."
+                                }
                             }
-                            dismiss()
                         }
                         .disabled(
                             title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !model.connected
-                                || model.state.toDos.busy)
+                                || saving || model.state.toDos.busy || !model.state.toDos.loaded)
                     }
                 }
                 .onAppear { typing = true }
             }
             .presentationDetents([.medium, .large])
+            .interactiveDismissDisabled(saving)
         }
     }
 }

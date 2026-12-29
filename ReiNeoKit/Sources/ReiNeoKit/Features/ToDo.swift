@@ -29,6 +29,10 @@ public struct ToDo: Identifiable, Equatable, Sendable {
             created: created, modified: Self.now, source: source)
     }
 
+    func matchesSavedFields(_ other: Self) -> Bool {
+        id == other.id && title == other.title && important == other.important && completed == other.completed
+    }
+
     func save() throws -> Message {
         var fields: [String: Any] = [
             "eventType": 1, "eventID": id, "title": title, "isImportant": important,
@@ -73,8 +77,10 @@ public struct ToDoList: Sendable, Equatable {
 struct ToDoSync {
     enum Operation {
         case read
+        case checkEdit(ToDo, original: ToDo?)
+        case checkDeletion([ToDo])
         case save(ToDo)
-        case delete(Set<Int64>)
+        case verifyDeletion(Set<Int64>)
     }
     let operation: Operation
     var reader = ToDoReader()
