@@ -62,6 +62,12 @@ struct SettingsView: View {
                 }
                 .accessibilityIdentifier("recordings")
                 NavigationLink {
+                    LifeLogView()
+                } label: {
+                    RowLabel("Life Log", "clock.arrow.circlepath", .mint)
+                }
+                .accessibilityIdentifier("life-log")
+                NavigationLink {
                     HistoryView()
                 } label: {
                     RowLabel("History", "clock.arrow.circlepath", .indigo)

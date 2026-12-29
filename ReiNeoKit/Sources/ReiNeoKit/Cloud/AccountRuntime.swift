@@ -46,6 +46,7 @@ extension GlassesRuntime {
     }
 
     public func logout() async throws {
+        allowLifeLog(false)
         stopCloudSpeech(notify: true)
         try await cloud.logout()
         stopCloudSpeech(notify: true)

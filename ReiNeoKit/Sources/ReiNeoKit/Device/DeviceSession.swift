@@ -48,6 +48,7 @@ final class DeviceSession {
     private var step = Step.checking
     private var decoders: [Link: FrameDecoder] = [:]
     private var next: UInt16 = 0
+    var lastNumber: UInt16 { next }
     private var waiting: [(Link, Frame)] = []
     private var recent: [Frame] = []
     private struct Request {

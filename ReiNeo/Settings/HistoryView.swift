@@ -74,14 +74,23 @@ struct HistoryView: View {
 
 extension Conversation {
     fileprivate var title: String {
+        if kind == .lifeLog { return "Life Log" }
         if let source, let target { return "\(languageName(source)) → \(languageName(target))" }
         return "AI Assistant"
     }
-    fileprivate var icon: String { kind == .assistant ? "sparkles" : "translate" }
-    fileprivate var transcript: String { entries.map { "\($0.input)\n\($0.output)" }.joined(separator: "\n\n") }
+    fileprivate var icon: String {
+        switch kind {
+        case .assistant: "sparkles"
+        case .translation: "translate"
+        case .lifeLog: "clock.arrow.circlepath"
+        }
+    }
+    fileprivate var transcript: String {
+        entries.map { $0.output.isEmpty ? $0.input : "\($0.input)\n\($0.output)" }.joined(separator: "\n\n")
+    }
 }
 
-private struct ConversationView: View {
+struct ConversationView: View {
     @Environment(GlassesModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let session: Conversation
@@ -95,8 +104,12 @@ private struct ConversationView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(entry.date, format: .dateTime.hour().minute().second()).monospacedDigit()
                             .font(.caption).foregroundStyle(.secondary)
-                        Text(entry.input).foregroundStyle(.secondary)
-                        Text(entry.output).fontWeight(.medium)
+                        if entry.output.isEmpty {
+                            Text(entry.input)
+                        } else {
+                            Text(entry.input).foregroundStyle(.secondary)
+                            Text(entry.output).fontWeight(.medium)
+                        }
                     }.padding(.vertical, 8)
                 }
             } header: {

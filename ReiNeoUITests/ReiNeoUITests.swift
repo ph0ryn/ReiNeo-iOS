@@ -2,6 +2,21 @@ import XCTest
 
 @MainActor
 final class ReiNeoUITests: XCTestCase {
+    func testLifeLogIsReadableOfflineAndCannotArmWithoutAnAccountAndGlasses() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        let lifeLog = app.buttons["life-log"]
+        if !lifeLog.isHittable { app.swipeUp() }
+        XCTAssertTrue(lifeLog.waitForExistence(timeout: 3))
+        lifeLog.tap()
+        XCTAssertTrue(app.navigationBars["Life Log"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.switches["life-log-permission"].exists)
+        XCTAssertFalse(app.switches["life-log-permission"].isEnabled)
+        XCTAssertTrue(app.staticTexts["No Entries"].waitForExistence(timeout: 3))
+    }
+
     func testRecordingLibraryIsAvailableOfflineWithIndependentConsent() {
         continueAfterFailure = false
         let app = XCUIApplication()

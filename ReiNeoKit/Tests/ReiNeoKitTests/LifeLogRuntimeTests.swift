@@ -1,0 +1,121 @@
+import Foundation
+import Testing
+
+@testable import ReiNeoKit
+
+extension GlassesRuntime {
+    func testLifeLogPermission() { state.lifeLog.permitted = true }
+    func lifeLogGuideNumber() -> UInt16? { lifeLogGuide }
+}
+
+struct LifeLogRuntimeTests {
+    let speech = SpeechRuntimeTests()
+    let wake = Message(type: 161)
+    let enabled = Message(type: 21, text: #"{"cmd":"life_log_switch","payload":{"mode":1,"value":1}}"#)
+    let accepted = Message(type: 21, text: #"{"cmd":"life_log_switch_result","payload":{"value":0}}"#)
+
+    @Test func permissionAndDeviceReportsNeverStartRecordingByThemselves() async throws {
+        let g = try await speech.setup()
+        try await g.receive(15, enabled.encoded)
+        try await g.receive(13, wake.encoded)
+        #expect(await g.runtime.state.lifeLog.phase == .idle)
+        #expect(await g.runtime.state.lifeLog.issue != nil)
+        await g.runtime.testLifeLogPermission()
+        try await g.receive(15, enabled.encoded)
+        #expect(await g.runtime.state.info.lifeLog == true)
+        #expect(await speech.service.calls.isEmpty)
+        #expect(await g.runtime.state.lifeLog.phase == .idle)
+    }
+
+    @Test func guideMustBeAcknowledgedAndAcceptanceIsNotAStateReport() async throws {
+        let g = try await speech.setup()
+        await g.runtime.testLifeLogPermission()
+        await g.runtime.setLifeLog(true, delay: 4)
+        let guide = try #require(await g.runtime.lifeLogGuideNumber())
+        let wrong = try Frame(number: guide, bus: 6, payload: Data(), isAck: true).encode()
+        await g.runtime.handle(.input(g.id, .bytes(.ble, wrong)))
+        #expect(await g.runtime.lifeLogGuideNumber() == guide)
+        let right = try Frame(number: guide, bus: 15, payload: Data(), isAck: true).encode()
+        await g.runtime.handle(.input(g.id, .bytes(.ble, right)))
+        #expect(await g.runtime.lifeLogGuideNumber() == nil)
+        try await g.receive(15, accepted.encoded)
+        #expect(await g.runtime.state.info.lifeLog == nil)
+        #expect(await g.runtime.state.lifeLog.pending == true)
+        try await g.receive(15, enabled.encoded)
+        #expect(await g.runtime.state.info.lifeLog == true)
+        #expect(await g.runtime.state.lifeLog.pending == nil)
+        #expect(await speech.service.calls.isEmpty)
+    }
+
+    @Test func foldedGlassesRejectTheChangeWithoutSavingIt() async throws {
+        let g = try await speech.setup()
+        await g.runtime.testLifeLogPermission()
+        await g.runtime.setLifeLog(true, delay: 2)
+        let guide = try #require(await g.runtime.lifeLogGuideNumber())
+        let ack = try Frame(number: guide, bus: 15, payload: Data(), isAck: true).encode()
+        await g.runtime.handle(.input(g.id, .bytes(.ble, ack)))
+        try await g.receive(15, Message.command(21, "life_log_switch_result", value: 2).encoded)
+        #expect(await g.runtime.state.lifeLog.pending == nil)
+        #expect(await g.runtime.state.lifeLog.issue?.contains("temples") == true)
+        #expect(await g.runtime.state.info.lifeLog == nil)
+    }
+
+    @Test func translationTakesTheMicButKeepsPermissionAndConfirmedDictation() async throws {
+        defer { try? FileManager.default.removeItem(at: speech.folder) }
+        let g = try await speech.setup()
+        await g.runtime.testLifeLogPermission()
+        try await g.receive(15, enabled.encoded)
+        try await g.receive(13, wake.encoded)
+        let log = try await speech.service.call(0)
+        guard case .lifeLog(let language, let task) = log.plan else {
+            Issue.record("Expected a Life Log connection")
+            return
+        }
+        #expect(language == "ja-JP")
+        #expect(task.count == 32)
+        try await g.receive(13, Message(type: 3, data: Data([1])).encoded)
+        await log.emit(.ready)
+        try await g.receive(13, wake.encoded)
+        try await g.receive(13, Message(type: 164, data: Data([2])).encoded)
+        try await g.receive(13, Message(type: 163, text: #"{"taskId":"old"}"#, data: Data([3])).encoded)
+        try await g.receive(
+            13, Message(type: 163, text: #"{"frameCount":1,"vpuMask":1,"vadMask":0}"#, data: opusSilence).encoded)
+        var receiver = log.feed.makeAsyncIterator()
+        let packet = try await receiver.nextSample()
+        #expect(packet?.bytes == opusSilence)
+        #expect(packet?.activity == .init(vpu: true, vad: false))
+        await log.emit(.dictation(round: "1", text: "First", final: true))
+        await log.emit(.dictation(round: "1", text: "Repeated", final: true))
+        await log.emit(.dictation(round: "2", text: "Partial", final: false))
+        try await g.receive(19, speech.start.encoded)
+        let translation = try await speech.service.call(1)
+        await translation.emit(.ready)
+        #expect(!log.feed.isOpen && translation.feed.isOpen)
+        #expect(await g.runtime.state.lifeLog.phase == .idle)
+        #expect(await g.runtime.state.info.lifeLog == true)
+        #expect(await g.runtime.state.lifeLog.permitted)
+        await log.emit(.dictation(round: "2", text: "Stale", final: true))
+        let history = try await g.runtime.conversations()
+        #expect(history.first?.kind == .lifeLog)
+        #expect(history.first?.entries.map(\.input) == ["First"])
+        await g.runtime.stopTranslation()
+    }
+
+    @Test func exitOnlyAcceptsTheCurrentTaskAndDrainsFinalText() async throws {
+        defer { try? FileManager.default.removeItem(at: speech.folder) }
+        let g = try await speech.setup()
+        await g.runtime.testLifeLogPermission()
+        try await g.receive(13, wake.encoded)
+        let log = try await speech.service.call(0)
+        await log.emit(.ready)
+        try await g.receive(13, Message(type: 165, text: #"{"taskId":"old","rc":1}"#).encoded)
+        #expect(log.feed.isOpen)
+        try await g.receive(13, Message(type: 165, text: #"{"rc":1}"#).encoded)
+        #expect(!log.feed.isOpen)
+        #expect(await g.runtime.state.lifeLog.phase == .finishing)
+        await log.emit(.dictation(round: "final", text: "Last phrase", final: true))
+        await log.emit(.finished)
+        #expect(await g.runtime.state.lifeLog.phase == .idle)
+        #expect(try await g.runtime.conversations().first?.entries.first?.input == "Last phrase")
+    }
+}

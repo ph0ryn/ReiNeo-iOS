@@ -163,6 +163,7 @@ extension GlassesRuntime {
         case .assistant: assistantEvent(event, session)
         case .captions: translationEvent(event, session)
         case .teleprompter: promptVoice(event, session)
+        case .lifeLog: lifeLogEvent(event, session)
         default: return
         }
         publish()
@@ -199,8 +200,12 @@ extension GlassesRuntime {
         failVoice(session, message)
     }
 
-    func forwardAudio(_ bytes: Data, from source: AudioSession, shareWithAssistant: Bool = true) {
-        let failed = audio?.forward(bytes, from: source, shareWithAssistant: shareWithAssistant) ?? []
+    func forwardAudio(
+        _ bytes: Data, from source: AudioSession, shareWithAssistant: Bool = true,
+        activity: VoiceActivity? = nil
+    ) {
+        let failed =
+            audio?.forward(bytes, from: source, shareWithAssistant: shareWithAssistant, activity: activity) ?? []
         for session in failed where audio?.current(session.feature) == session {
             failVoice(session, "Audio was interrupted because the voice service couldn’t keep up.")
         }
@@ -220,6 +225,10 @@ extension GlassesRuntime {
             }
         case .assistant: endAssistant(reason: 3, error: message)
         case .teleprompter: stopScript()
+        case .lifeLog:
+            endLifeLog(notify: true)
+            lifeLogIssue(message)
+            return
         default: break
         }
         speechIssue(message)
@@ -230,18 +239,22 @@ extension GlassesRuntime {
             switch session.feature {
             case .assistant: endAssistant(reason: 1)
             case .captions: endTranslation(reason: 6)
+            case .lifeLog: endLifeLog(notify: true)
             default: break
             }
         }
     }
 
     func stopCloudSpeech(notify: Bool) {
+        endLifeLog(notify: notify)
+        cancelLifeLogChange()
         if notify && state.prompt.mode == .followSpeech { stopScript() }
         endAssistant(reason: notify ? 1 : nil)
         endTranslation(reason: notify ? 2 : nil)
     }
 
     func stopSpeech(on link: Link) {
+        if lifeLog?.link == link { endLifeLog(notify: false) }
         if assistant?.link == link { endAssistant(reason: nil) }
         if captions?.link == link { endTranslation(reason: nil) }
     }

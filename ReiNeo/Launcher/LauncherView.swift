@@ -114,6 +114,7 @@ struct LauncherView: View {
     @ViewBuilder private func destination(_ app: GlassesApp) -> some View {
         switch app.key {
         case "recorder": RecordingsView()
+        case "ai_memory": LifeLogView()
         case "todo": ToDoView()
         case "translation": TranslationView()
         case "prompter": ScriptsView()

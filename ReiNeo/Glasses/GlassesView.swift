@@ -84,6 +84,17 @@ struct GlassesView: View {
             }
             if model.connected {
                 SpeechActivity()
+                if model.state.lifeLog.phase != .idle {
+                    NavigationLink {
+                        LifeLogView()
+                    } label: {
+                        LabeledContent {
+                            Text(model.state.lifeLog.phase.title)
+                        } label: {
+                            RowLabel("Life Log", "clock.arrow.circlepath", .mint)
+                        }
+                    }
+                }
                 if model.state.recording.phase != .idle {
                     NavigationLink {
                         RecordingsView()

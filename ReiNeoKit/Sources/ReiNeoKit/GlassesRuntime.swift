@@ -16,7 +16,7 @@ public actor GlassesRuntime {
     private var retryTask: Task<Void, Never>?
     private var retryDelay = 2
     private var bluetoothUnavailable = false
-    private var active = false
+    private(set) var active = false
     var device: DeviceSession?
     var verification: Task<Void, Never>?
     var initialSync: Task<Void, Never>?
@@ -31,6 +31,10 @@ public actor GlassesRuntime {
     var prompter: PromptSession?
     public nonisolated let recordings: RecordingLibrary
     var recording: RecordingSession?
+    var lifeLog: LifeLogSession?
+    var lifeLogGuide: UInt16?
+    var lifeLogCheck: Task<Void, Never>?
+    var lifeLogVisible = false
     var historyDirectory = URL.applicationSupportDirectory.appending(path: "History", directoryHint: .isDirectory)
     var history: Task<SpeechHistory, Error>?
     var historyWrite: Task<Void, Never>?
@@ -76,6 +80,7 @@ public actor GlassesRuntime {
 
     func restore(_ saved: Registration) {
         registration = saved
+        restoreLifeLog(for: saved.id)
         if saved.confirmed {
             reconnect()
         } else {
@@ -222,6 +227,7 @@ public actor GlassesRuntime {
         guard active != foreground else { return }
         active = foreground
         if foreground { record(.foreground) }
+        updateLifeLogPage()
         log(foreground ? "App active" : "App in background")
         if device?.isReady == true { sendForeground() }
         publish()
@@ -374,6 +380,8 @@ public actor GlassesRuntime {
             dispatch(frame, on: link)
         case .invalid(let link, let error):
             log("Dropped invalid \(link.rawValue) frame (\(error))")
+        case .acknowledged(_, let number, 15):
+            acknowledgeGuide(number)
         case .acknowledged:
             updateDelivery(session)
         }
@@ -481,12 +489,15 @@ public actor GlassesRuntime {
         notifyMac()
     }
 
-    func send(_ bus: UInt8, _ payload: Data, on link: Link = .ble, needsAck: Bool = true) {
-        guard let device, device.isReady else { return }
+    @discardableResult
+    func send(_ bus: UInt8, _ payload: Data, on link: Link = .ble, needsAck: Bool = true) -> UInt16? {
+        guard let device, device.isReady else { return nil }
         do {
             try apply(device.packet(bus: bus, payload: payload, on: link, needsAck: needsAck), to: device)
+            return device.lastNumber
         } catch {
             report("Unable to send a message on bus \(bus).")
+            return nil
         }
     }
 
@@ -511,6 +522,9 @@ public actor GlassesRuntime {
                 try receiveCaption(message, on: link)
             case .message(20, let message):
                 try receivePrompt(message, on: link)
+            case .message(13, let message)
+            where (161...168).contains(message.type) || (message.type == 3 && lifeLog != nil):
+                try receiveLifeLog(message, on: link)
             case .message(13, let message):
                 try receiveAssistant(message, on: link)
             case .message(14, let message):
