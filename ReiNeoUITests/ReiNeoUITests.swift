@@ -123,6 +123,26 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertFalse(app.buttons["start-captions"].isEnabled)
     }
 
+    func testMuseRequiresGlassesAndSeparateVoiceAccess() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        let muse = app.buttons["muse"]
+        for _ in 0..<3 where !muse.isHittable { app.swipeUp() }
+        XCTAssertTrue(muse.waitForExistence(timeout: 3))
+        muse.tap()
+        XCTAssertTrue(app.navigationBars["Muse"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.switches["allow-muse"].exists)
+        XCTAssertFalse(app.switches["allow-muse"].isEnabled)
+        XCTAssertTrue(app.switches["muse-voice"].exists)
+        XCTAssertFalse(app.switches["muse-voice"].isEnabled)
+        XCTAssertTrue(app.buttons["Sign In to RayNeo"].exists)
+        XCTAssertEqual(app.secureTextFields.count, 0)
+        app.buttons["Sign In to RayNeo"].tap()
+        XCTAssertTrue(app.navigationBars["RayNeo Account"].waitForExistence(timeout: 4))
+    }
+
     func testLiveRewindIsSeparateFromLiveMicrophoneAccess() {
         continueAfterFailure = false
         let app = XCUIApplication()

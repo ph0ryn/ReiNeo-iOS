@@ -104,6 +104,18 @@ struct SettingsView: View {
                 }
                 .accessibilityIdentifier("walks")
             }
+            Section("Connections") {
+                NavigationLink {
+                    MuseView()
+                } label: {
+                    LabeledContent {
+                        if model.state.muse.allowed { Text(model.state.muse.summary) }
+                    } label: {
+                        RowLabel("Muse", "bubble.left.fill", .purple)
+                    }
+                }
+                .accessibilityIdentifier("muse")
+            }
             Section {
                 NavigationLink {
                     DisplayView()

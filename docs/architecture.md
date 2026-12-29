@@ -79,6 +79,14 @@ flowchart TB
 
 バス 19 の翻訳と字幕は集音方向、途中結果の表示、起動許可を個別に保つ。集音の切り替えでは要求の照合、機器の応答、入力形式の変更を区別する。セットアップ進捗の同期では利用許可を変更しない。バス 23 の会話支援は、切断後にグラスが報告した会話、機器、聞き取り状態を照合する。バス 29 の Live Rewind は届いた過去の音声だけを順番に復元し、リアルタイム入力の所有権を取らない。
 
+### Muse の接続と音声入力
+
+中継を許可した機器ごとに `MuseLink` を作る。バス 28 の準備通知には受信した経路で応答する。接続先は `api.muse.ai` と `hatch.metaaivm.com` の TCP 443 に限る。名前解決後に外部向けのアドレスかを確認し、検査したアドレスに接続する。グラスとサービス間の TLS はグラス側が処理する。SDK トークンと中継データは Mac へ転送しない。
+
+`MuseTunnel` は接続ごとに順序と未送信量を管理する。BLE は全接続で最大 8 件の ACK を待つ。MFi では出力ストリームへの書き込み完了を待ってから次を渡す。接続終了時に他の接続で空いた枠を再利用する。送達が不明なまま別の経路へ同じデータを流さない。
+
+`MuseSpeech` は入力中だけマイクを確保する。バス 28 は連続したフレームから順に認識に渡し、バス 13 は発話全体を照合してから 60 ms ごとに渡す。終了時はマイクを解放し、認識中の発話だけを保持する。音声許可の取り消し、ログアウト、切断では未確定の認識を取り消す。
+
 ### 徒歩経路と現在位置
 
 `WalkSession` は案内 ID、対象機器、利用者の経路、進行状況を持つ。`WalkLocationSource` は iPhone の前面で明示的に開始し、[使用中の位置情報](https://developer.apple.com/documentation/corelocation/requesting-authorization-to-use-location-services)を[バックグラウンドで継続](https://developer.apple.com/documentation/corelocation/handling-location-updates-in-the-background)する。常時許可は要求しない。位置情報は ID が一致する案内だけに配信する。

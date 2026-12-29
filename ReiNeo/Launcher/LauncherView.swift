@@ -121,6 +121,7 @@ struct LauncherView: View {
         case "aiSubtitle": TranslationView(captionsOnly: true)
         case "prompter": ScriptsView()
         case "navigation": WalksView()
+        case "musechat": MuseView()
         case "focusmode":
             VerifiedSettings("Focus") {
                 Section {
@@ -135,10 +136,6 @@ struct LauncherView: View {
                     Label(app.name, systemImage: app.icon).foregroundStyle(app.color)
                 } footer: {
                     Text("Open \(app.name) from the launcher on your glasses.")
-                }
-                if ["aiSubtitle", "conversationAssist", "musechat"].contains(app.key) {
-                    NavigationLink("Voice Language") { VoiceLanguageView() }
-                    NavigationLink("RayNeo Account") { AccountView() }
                 }
                 NavigationLink("Crown Shortcuts") { MotionView() }
             }.navigationTitle(app.name)

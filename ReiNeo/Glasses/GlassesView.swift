@@ -102,6 +102,17 @@ struct GlassesView: View {
             }
             if model.connected {
                 SpeechActivity()
+                if model.state.muse.openStreams > 0 || model.state.muse.voice != .idle {
+                    NavigationLink {
+                        MuseView()
+                    } label: {
+                        LabeledContent {
+                            Text(model.state.muse.summary)
+                        } label: {
+                            RowLabel("Muse", "bubble.left.fill", .purple)
+                        }
+                    }
+                }
                 if model.state.rewind.phase != .idle {
                     NavigationLink {
                         RewindView()

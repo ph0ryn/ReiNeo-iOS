@@ -37,6 +37,13 @@ xcodebuild -project ReiNeo.xcodeproj -scheme ReiNeo \
 3. メールアドレスとパスワードでログインし、「Voice Language」で認識言語を選ぶ。グラスからの起動は「Live Translation」「Live Captions」「AI Assistant」「Conversation Assist」「Live Rewind」で個別に許可する。録音と Life Log の許可は各機能の画面で確認する。
 4. 設定変更後はグラスからの読み戻しを待つ。確認できない場合は「Refresh」で状態を取得し直し、意図した値か確認する。
 
+## Muse の接続
+
+1. 対応機を接続し、「Settings」→「Muse」で通信先を確認して「Allow Muse Link」を許可する。グラスが報告する「SDK Token」と「Muse App」の状態を確認する。
+2. トークンが未設定なら「Enter SDK Token」から本人の [Muse SDK トークン](https://gadgets.muse.ai/settings/sdk-tokens)を入力して保存する。既存のトークンはそのまま使える。入力内容は ReiNeo に保存しない。
+3. 未ペアリングなら「Start Pairing」を押す。Muse アプリの「Settings」→「Devices」で該当する「MuseGadget」を追加する。ネットワーク選択では「RayNeo Phone Network」を選ぶ。ReiNeo に戻り「Paired」を確認する。解除は Muse アプリで行う。
+4. 音声入力も使う場合は、RayNeo アカウントと「Voice Language」を確認し、「Allow Voice Input」を許可する。
+
 ## 徒歩経路の準備
 
 1. 「Settings」→「Walking Routes」を開く。地図で作る場合は「Draw a Route」で地図を拡大し、始点、曲がり角、終点の順にタップする。虫眼鏡で地図を移動したり、ピンから緯度・経度を直接入力したりできる。
