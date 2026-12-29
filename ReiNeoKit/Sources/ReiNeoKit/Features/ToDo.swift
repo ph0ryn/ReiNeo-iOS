@@ -42,39 +42,19 @@ public struct ToDo: Identifiable, Equatable, Sendable {
     }
 }
 
-struct ToDoReader {
-    private var next = 1
-    private var total: Int?
-    private var items: [ToDo] = []
+typealias ToDoReader = GlassesEventReader<ToDo>
 
-    static let query = Message(
-        type: 15, text: #"{"queryType":0,"eventType":1,"lastSyncTime":0,"eventIDList":[],"needFullData":true}"#)
+extension ToDo: GlassesEvent {
+    static let eventType = 1
 
-    mutating func append(_ message: Message) throws -> [ToDo]? {
-        let body = try message.object()
-        guard message.type == 16, let batch = body["batchNo"] as? Int, batch == next,
-            let count = body["todoTotal"] as? Int, count >= 0, total == nil || total == count,
-            let last = body.flag("isLastBatch"), body.flag("needFullData") == true,
-            let data = body["dataList"] as? [[String: Any]], items.count + data.count <= count
+    init(id: Int64, fields: [String: Any]) throws {
+        guard let title = fields["title"] as? String, let created = fields["createTime"] as? Int64,
+            let modified = fields["lastModifiedTime"] as? Int64,
+            let important = fields.flag("isImportant"), let completed = fields.flag("status")
         else { throw WireError.malformed }
-        var seen = Set(items.map(\.id))
-        let additions = try data.map { item in
-            guard item["eventType"] as? Int == 1, let id = item["eventID"] as? Int64, seen.insert(id).inserted,
-                let title = item["title"] as? String, let created = item["createTime"] as? Int64,
-                let modified = item["lastModifiedTime"] as? Int64,
-                let important = item.flag("isImportant"), let completed = item.flag("status")
-            else {
-                throw WireError.malformed
-            }
-            return ToDo(
-                id: id, title: title, important: important, completed: completed, created: created,
-                modified: modified, source: item["eventSource"] as? Int)
-        }
-        guard !last || items.count + additions.count == count else { throw WireError.malformed }
-        items.append(contentsOf: additions)
-        total = count
-        next += 1
-        return last ? items : nil
+        self.init(
+            id: id, title: title, important: important, completed: completed, created: created,
+            modified: modified, source: fields.integer("eventSource"))
     }
 }
 
