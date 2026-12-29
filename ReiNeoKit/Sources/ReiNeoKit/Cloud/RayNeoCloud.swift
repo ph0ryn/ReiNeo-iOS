@@ -168,7 +168,7 @@ actor RayNeoCloud {
         case .translation(let settings):
             guard settings.valid, let network, !network.isEmpty else { throw CloudError.invalidResponse }
             let catalog = origin.base.appending(path: "translation/config/engine-capabilities")
-                .appending(queryItems: [URLQueryItem(name: "modeType", value: "TRANSLATION")])
+                .appending(queryItems: [URLQueryItem(name: "modeType", value: settings.serviceMode)])
             let request = try signer().request(url: catalog, token: user.token, accountID: user.accountID)
             let capabilities = try await transport(request)
             guard id == generation else { throw CloudError.cancelled }
@@ -180,7 +180,8 @@ actor RayNeoCloud {
             let response = try await transport(resolve)
             guard id == generation else { throw CloudError.cancelled }
             try Task.checkCancellation()
-            let route = try TranslationRoute(capabilities: capabilities, route: response)
+            let route = try TranslationRoute(
+                capabilities: capabilities, route: response, mode: settings.serviceMode)
             origin = route.origin
             service = .translation(settings, route.engine)
         case .assistant: service = .assistant

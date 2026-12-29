@@ -48,6 +48,12 @@ struct SettingsView: View {
                 }
                 .accessibilityIdentifier("translation")
                 NavigationLink {
+                    TranslationView(captionsOnly: true)
+                } label: {
+                    RowLabel("Live Captions", "captions.bubble.fill", .teal)
+                }
+                .accessibilityIdentifier("captions")
+                NavigationLink {
                     AssistantView()
                 } label: {
                     RowLabel("AI Assistant", "sparkles", .purple)

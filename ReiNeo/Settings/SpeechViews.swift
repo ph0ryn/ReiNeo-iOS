@@ -14,6 +14,16 @@ extension LiveTranslation.Phase {
     }
 }
 
+extension LiveTranslation {
+    fileprivate var label: String {
+        if settings.captionsOnly {
+            if phase == .live { return "Captioning" }
+            if phase == .unavailable { return "Captions Unavailable" }
+        }
+        return phase.label
+    }
+}
+
 extension LiveAssistant.Phase {
     fileprivate var label: String {
         switch self {
@@ -47,12 +57,16 @@ struct SpeechActivity: View {
             Section("In Progress") {
                 if let live = speech.translation {
                     NavigationLink {
-                        TranslationView()
+                        TranslationView(captionsOnly: live.settings.captionsOnly)
                     } label: {
                         LabeledContent {
-                            Text(live.phase.label)
+                            Text(live.label)
                         } label: {
-                            RowLabel("Translation", "translate", .blue)
+                            if live.settings.captionsOnly {
+                                RowLabel("Live Captions", "captions.bubble.fill", .teal)
+                            } else {
+                                RowLabel("Translation", "translate", .blue)
+                            }
                         }
                     }
                 }
@@ -105,6 +119,7 @@ private struct SpeechLinks: View {
 }
 
 struct TranslationView: View {
+    var captionsOnly = false
     @Environment(GlassesModel.self) private var model
     private var preferences: SpeechPreferences { model.state.speech.preferences }
     private var options: CaptionSettings { preferences.translation }
@@ -116,13 +131,13 @@ struct TranslationView: View {
             } else {
                 Section {
                     Button {
-                        Task { await model.runtime.startTranslation() }
+                        Task { await model.runtime.startTranslation(captionsOnly: captionsOnly) }
                     } label: {
-                        Label("Start Translation", systemImage: "play.fill")
+                        Label(captionsOnly ? "Start Captions" : "Start Translation", systemImage: "play.fill")
                             .font(.headline)
                             .frame(maxWidth: .infinity)
                     }
-                    .accessibilityIdentifier("start-translation")
+                    .accessibilityIdentifier(captionsOnly ? "start-captions" : "start-translation")
                     .buttonStyle(.glassProminent)
                     .controlSize(.large)
                     .disabled(!ready)
@@ -133,41 +148,65 @@ struct TranslationView: View {
                 .listRowInsets(EdgeInsets())
             }
             SpeechIssue()
-            Section {
-                languageRow(source: true)
-                languageRow(source: false)
-                Button("Swap Languages", systemImage: "arrow.up.arrow.down", action: swap)
-                    .accessibilityIdentifier("swap-languages")
-            } header: {
-                Text("Languages")
+            if captionsOnly {
+                Section {
+                    NavigationLink {
+                        VoiceLanguageView()
+                    } label: {
+                        LabeledContent(
+                            "Voice Language", value: model.state.account.voice.map(languageName) ?? "Account")
+                    }
+                } footer: {
+                    Text("Your glasses show what’s said in the selected language.")
+                }
+            } else {
+                Section {
+                    languageRow(source: true)
+                    languageRow(source: false)
+                    Button("Swap Languages", systemImage: "arrow.up.arrow.down", action: swap)
+                        .accessibilityIdentifier("swap-languages")
+                } header: {
+                    Text("Languages")
+                }
+                Section {
+                    Toggle("Show Original Text", isOn: model.speechPreference(\.translation.bilingual))
+                } footer: {
+                    Text(
+                        options.bilingual
+                            ? "Show both languages on the glasses." : "Show only the translation on the glasses.")
+                }
             }
             Section {
-                Toggle("Show Original Text", isOn: model.speechPreference(\.translation.bilingual))
+                if captionsOnly {
+                    Toggle("Allow Live Captions", isOn: model.speechPreference(\.allowCaptions))
+                        .accessibilityIdentifier("allow-captions")
+                } else {
+                    Toggle("Allow Live Translation", isOn: model.speechPreference(\.allowTranslation))
+                        .accessibilityIdentifier("allow-translation")
+                }
             } footer: {
                 Text(
-                    options.bilingual
-                        ? "Show both languages on the glasses." : "Show only the translation on the glasses.")
-            }
-            Section {
-                Toggle("Allow Live Translation", isOn: model.speechPreference(\.allowTranslation))
-                    .accessibilityIdentifier("allow-translation")
-            } footer: {
-                Text(
-                    "When you start translation, ReiNeo sends live audio from your glasses to RayNeo, even when iPhone is locked. Completed translations are saved in History on this iPhone."
+                    captionsOnly
+                        ? "When you start captions, ReiNeo sends live audio from your glasses to RayNeo, even when iPhone is locked. Confirmed captions are saved in History on this iPhone."
+                        : "When you start translation, ReiNeo sends live audio from your glasses to RayNeo, even when iPhone is locked. Completed translations are saved in History on this iPhone."
                 )
             }
             SpeechLinks()
         }
-        .navigationTitle("Live Translation")
+        .navigationTitle(captionsOnly ? "Live Captions" : "Live Translation")
         .navigationBarTitleDisplayMode(.inline)
     }
 
     private var ready: Bool { reason == nil }
     private var reason: String? {
-        guard model.state.account.email != nil else { return "Sign in to RayNeo to start translating." }
-        guard preferences.allowTranslation else { return "Turn on Allow Live Translation to get started." }
-        guard model.connected else { return "Connect your glasses to start translating." }
-        guard model.info.supportsTranslation else { return "Waiting for translation support from your glasses." }
+        let title = captionsOnly ? "Live Captions" : "Live Translation"
+        guard model.state.account.email != nil else { return "Sign in to RayNeo to use \(title)." }
+        if captionsOnly && model.state.account.voice == nil { return "Choose a voice language." }
+        guard captionsOnly ? preferences.allowCaptions : preferences.allowTranslation else {
+            return "Turn on Allow \(title) to get started."
+        }
+        guard model.connected else { return "Connect your glasses to use \(title)." }
+        guard model.info.supportsTranslation else { return "Waiting for \(title) support from your glasses." }
         guard model.info.microphone == true else { return "Allow access to the glasses microphone." }
         return nil
     }
@@ -175,13 +214,19 @@ struct TranslationView: View {
     private func live(_ session: LiveTranslation) -> some View {
         Section {
             VStack(alignment: .leading, spacing: 14) {
-                Label(session.phase.label, systemImage: session.phase == .paused ? "pause.circle.fill" : "waveform")
+                Label(session.label, systemImage: session.phase == .paused ? "pause.circle.fill" : "waveform")
                     .font(.headline).foregroundStyle(.blue)
-                Text("\(languageName(session.settings.source)) → \(languageName(session.settings.target))").font(
-                    .caption
-                ).foregroundStyle(.secondary)
+                if session.settings.captionsOnly {
+                    Text("Live Captions · \(languageName(session.settings.source))").font(.caption).foregroundStyle(
+                        .secondary)
+                } else {
+                    Text("\(languageName(session.settings.source)) → \(languageName(session.settings.target))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if let line = session.line {
-                    if !line.original.isEmpty { Text(line.original).foregroundStyle(.secondary) }
+                    if !line.original.isEmpty {
+                        Text(line.original).foregroundStyle(session.settings.captionsOnly ? .primary : .secondary)
+                    }
                     if !line.translation.isEmpty { Text(line.translation).font(.title3.weight(.medium)) }
                 }
                 HStack {
@@ -206,7 +251,13 @@ struct TranslationView: View {
                 .controlSize(.large)
             }.padding(.vertical, 8)
         } footer: {
-            Text("Language and display changes apply to the next translation.")
+            if session.settings.captionsOnly != captionsOnly {
+                Text(
+                    session.settings.captionsOnly
+                        ? "End Live Captions to start translation." : "End translation to start Live Captions.")
+            } else {
+                Text("Language and display changes apply to the next session.")
+            }
         }
     }
 

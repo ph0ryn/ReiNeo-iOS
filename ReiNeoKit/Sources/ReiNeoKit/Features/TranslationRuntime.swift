@@ -26,12 +26,17 @@ extension GlassesInfo {
 }
 
 extension GlassesRuntime {
-    private func translationBlocker() -> Int? {
+    private func captionSettings(_ only: Bool) -> CaptionSettings? {
+        if only { return state.account.voice.map { CaptionSettings(transcribing: $0) } }
+        return state.speech.preferences.translation
+    }
+
+    private func translationBlocker(_ settings: CaptionSettings) -> Int? {
         guard state.connection.ready, let audio else { return 2 }
-        guard state.speech.preferences.allowTranslation else { return 36 }
+        guard state.speech.preferences.permits(captionsOnly: settings.captionsOnly) else { return 36 }
         guard state.account.email != nil, state.info.model != nil, state.info.supportsTranslation else { return 65 }
         guard state.info.microphone == true else { return 8 }
-        guard state.speech.preferences.translation.valid else { return 43 }
+        guard settings.valid else { return 43 }
         if audio.interrupted { return 16 }
         switch audio.owner?.feature {
         case .recording: return 9
@@ -43,34 +48,39 @@ extension GlassesRuntime {
         }
     }
 
-    private func translationError(_ code: Int) -> String {
-        switch code {
-        case 2: "Connect your glasses to start translation."
-        case 3: "Charge your glasses before starting translation."
+    private func translationError(_ code: Int, captionsOnly: Bool) -> String {
+        let feature = captionsOnly ? "live captions" : "translation"
+        return switch code {
+        case 2: "Connect your glasses to start \(feature)."
+        case 3: "Charge your glasses before starting \(feature)."
         case 6, 7, 63, 64: "Check your connection to RayNeo, then try again."
-        case 8: "Allow microphone access on your glasses to translate speech."
-        case 9: "Finish recording before starting translation."
-        case 10: "End the teleprompter before starting translation."
-        case 11, 28: "Open the temples of your glasses to start translation."
-        case 16: "Wait until the call ends to start translation."
-        case 33: "End Conversation Assist before starting translation."
-        case 36: "Allow Live Translation in Speech settings."
-        case 42: "The glasses haven’t confirmed translation support."
-        case 43: "Choose a supported pair of languages."
+        case 8: "Allow microphone access on your glasses."
+        case 9: "Finish recording before starting \(feature)."
+        case 10: "End the teleprompter before starting \(feature)."
+        case 11, 28: "Open the temples of your glasses to start \(feature)."
+        case 16: "Wait until the call ends to start \(feature)."
+        case 33: "End Conversation Assist before starting \(feature)."
+        case 36:
+            captionsOnly ? "Allow Live Captions in Speech settings." : "Allow Live Translation in Speech settings."
+        case 42: "The glasses haven’t confirmed support for \(feature)."
+        case 43: captionsOnly ? "Choose a voice language in Settings." : "Choose a supported pair of languages."
         case 65:
             state.account.email == nil
-                ? "Sign in to RayNeo to use translation." : "Wait for the glasses to confirm translation support."
-        default: "The glasses couldn’t start translation (code \(code))."
+                ? "Sign in to RayNeo to use \(feature)." : "Wait for the glasses to confirm support for \(feature)."
+        default: "The glasses couldn’t start \(feature) (code \(code))."
         }
     }
 
-    public func startTranslation() {
+    public func startTranslation(captionsOnly: Bool = false) {
         guard captions == nil else { return }
-        if let code = translationBlocker() {
-            speechIssue(translationError(code))
+        guard let settings = captionSettings(captionsOnly) else {
+            speechIssue(translationError(43, captionsOnly: true))
             return
         }
-        let settings = state.speech.preferences.translation
+        if let code = translationBlocker(settings) {
+            speechIssue(translationError(code, captionsOnly: captionsOnly))
+            return
+        }
         let session = TranslationSession(
             id: UUID().compact, settings: settings, link: state.mfiVerified ? .mfi : .ble)
         captions = session
@@ -94,22 +104,29 @@ extension GlassesRuntime {
     private func translationStartExpired(_ id: String) {
         guard captions?.id == id, captions?.audio == nil else { return }
         endTranslation(reason: 2)
-        speechIssue("The glasses didn’t confirm the start of translation.")
+        speechIssue("The glasses didn’t confirm the start of the session.")
     }
 
     func receiveCaption(_ message: Message, on link: Link) throws {
         let event = try CaptionEvent(message)
         switch event {
-        case .start(let id):
+        case .start(let id, let only):
             if let captions {
-                let code = captions.id == id && captions.audio != nil ? 1 : 49
+                let code =
+                    captions.id == id && captions.audio != nil && captions.settings.captionsOnly == only ? 1 : 49
                 sendSpeech(19, on: link, try CaptionWire.startResponse(id, code: code, settings: captions.settings))
                 return
             }
-            let settings = state.speech.preferences.translation
-            if let code = translationBlocker() {
+            guard let settings = captionSettings(only) else {
+                sendSpeech(
+                    19, on: link,
+                    try CaptionWire.startResponse(id, code: 43, settings: state.speech.preferences.translation))
+                speechIssue(translationError(43, captionsOnly: true))
+                return
+            }
+            if let code = translationBlocker(settings) {
                 sendSpeech(19, on: link, try CaptionWire.startResponse(id, code: code, settings: settings))
-                speechIssue(translationError(code))
+                speechIssue(translationError(code, captionsOnly: only))
                 return
             }
             let session = TranslationSession(id: id, settings: settings, link: link)
@@ -128,15 +145,15 @@ extension GlassesRuntime {
             }
             guard code == 1 else {
                 endTranslation(reason: nil)
-                speechIssue(translationError(code))
+                speechIssue(translationError(code, captionsOnly: session.settings.captionsOnly))
                 return
             }
-            if let blocked = translationBlocker() {
+            if let blocked = translationBlocker(session.settings) {
                 endTranslation(reason: 6)
-                speechIssue(translationError(blocked))
+                speechIssue(translationError(blocked, captionsOnly: session.settings.captionsOnly))
             } else if !activateTranslation(session) {
                 endTranslation(reason: 6)
-                speechIssue(translationError(49))
+                speechIssue(translationError(49, captionsOnly: session.settings.captionsOnly))
             }
         case .pause(let id):
             if captions?.id == id { pauseTranslation(fromPhone: false) }
@@ -183,11 +200,15 @@ extension GlassesRuntime {
                 guard !incoming.round.isEmpty else { throw VoiceFailure.badReply }
                 let line = CaptionLine(
                     round: "\(captions.streamIndex)-\(incoming.round)", original: incoming.original,
-                    translation: incoming.translation, final: incoming.final, label: incoming.label)
-                guard let message = try captions.stream.render(line, bilingual: settings.bilingual) else { return }
+                    translation: settings.captionsOnly ? "" : incoming.translation, final: incoming.final,
+                    label: incoming.label)
+                guard
+                    let message = try captions.stream.render(
+                        line, bilingual: settings.bilingual, captionsOnly: settings.captionsOnly)
+                else { return }
                 sendSpeech(19, on: captions.link, message)
                 state.speech.translation?.line = line
-                if line.final && !line.original.isEmpty && !line.translation.isEmpty {
+                if line.final && !line.original.isEmpty && (settings.captionsOnly || !line.translation.isEmpty) {
                     let now = Date()
                     archive { try await $0.saveCaption(line, to: session.id, settings: settings, at: now) }
                 }

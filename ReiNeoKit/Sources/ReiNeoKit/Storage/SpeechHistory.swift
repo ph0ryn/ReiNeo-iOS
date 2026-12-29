@@ -2,7 +2,7 @@ import Foundation
 import SwiftData
 
 public struct Conversation: Sendable, Identifiable, Equatable {
-    public enum Kind: String, Codable, Sendable { case translation, assistant, lifeLog }
+    public enum Kind: String, Codable, Sendable { case translation, captions, assistant, lifeLog }
     public struct Entry: Sendable, Identifiable, Equatable {
         public let id: String
         public let date: Date
@@ -40,7 +40,7 @@ private final class SpokenTurn {
         self.input = input
         self.output = output
         source = settings?.source
-        target = settings?.target
+        target = settings?.captionsOnly == true ? nil : settings?.target
     }
 }
 
@@ -68,11 +68,12 @@ actor SpeechHistory {
     }
 
     func saveCaption(_ line: CaptionLine, to session: UUID, settings: CaptionSettings, at date: Date) throws {
-        guard line.final, !line.original.isEmpty, !line.translation.isEmpty else { return }
+        guard line.final, !line.original.isEmpty, settings.captionsOnly || !line.translation.isEmpty else { return }
         try store(
             SpokenTurn(
-                session: session, kind: .translation, round: line.id, date: date,
-                input: line.original, output: line.translation, settings: settings))
+                session: session, kind: settings.captionsOnly ? .captions : .translation, round: line.id,
+                date: date,
+                input: line.original, output: settings.captionsOnly ? "" : line.translation, settings: settings))
     }
 
     func saveAnswer(question: String, answer: String, session: UUID, round: String, at date: Date) throws {

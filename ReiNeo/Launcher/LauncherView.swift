@@ -118,6 +118,7 @@ struct LauncherView: View {
         case "conversationAssist": AnswersView()
         case "todo": ToDoView()
         case "translation": TranslationView()
+        case "aiSubtitle": TranslationView(captionsOnly: true)
         case "prompter": ScriptsView()
         case "focusmode":
             VerifiedSettings("Focus") {

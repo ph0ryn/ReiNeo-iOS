@@ -31,7 +31,8 @@ struct HistoryView: View {
                 if sessions.isEmpty {
                     ContentUnavailableView(
                         "No Conversations", systemImage: "text.bubble",
-                        description: Text("Completed translations and AI answers will appear here on this iPhone."))
+                        description: Text(
+                            "Completed captions, translations and AI answers will appear here on this iPhone."))
                 } else {
                     let visible = results
                     List(visible) { session in
@@ -75,6 +76,7 @@ struct HistoryView: View {
 extension Conversation {
     fileprivate var title: String {
         if kind == .lifeLog { return "Life Log" }
+        if kind == .captions { return source.map { "Captions · \(languageName($0))" } ?? "Live Captions" }
         if let source, let target { return "\(languageName(source)) → \(languageName(target))" }
         return "AI Assistant"
     }
@@ -82,6 +84,7 @@ extension Conversation {
         switch kind {
         case .assistant: "sparkles"
         case .translation: "translate"
+        case .captions: "captions.bubble.fill"
         case .lifeLog: "clock.arrow.circlepath"
         }
     }

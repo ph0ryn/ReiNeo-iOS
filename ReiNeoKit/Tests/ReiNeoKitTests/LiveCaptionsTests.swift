@@ -1,0 +1,109 @@
+import Foundation
+import Testing
+
+@testable import ReiNeoKit
+
+extension GlassesRuntime {
+    func allowOnlySubtitlesForTest() {
+        state.speech.preferences.allowCaptions = true
+        state.speech.preferences.allowTranslation = false
+    }
+}
+
+struct LiveCaptionsTests {
+    private let settings = CaptionSettings(transcribing: "ja-JP")
+    private let start = Message(
+        type: 1, text: #"{"sid":"subtitles","trigger":2,"settings":{"mode":"transcription"}}"#)
+
+    @Test func malformedOrAmbiguousStartsCannotChooseTheMorePermissiveSetting() throws {
+        for fields in [
+            #""settings":[] "#,
+            #""settings":{"mode":1}"#,
+            #""business":"other","settings":{"mode":"transcription"}"#,
+            #""business":"transcription","settings":{"mode":"classic"}"#,
+            #""business":"translation","settings":{"mode":"transcription"}"#,
+            #""audio_source":"unsupported""#,
+        ] {
+            let request = Message(type: 1, text: #"{"sid":"s","trigger":2,\#(fields)}"#)
+            #expect(throws: WireError.self) { try CaptionEvent(request) }
+        }
+        let caption = Message(type: 1, text: #"{"sid":"s","trigger":2,"business":"transcription"}"#)
+        #expect(try CaptionEvent(caption) == .start("s", captionsOnly: true))
+    }
+
+    @Test func captionSettingsUseOneLanguageAndPreviouslySavedPreferencesDoNotOptIn() throws {
+        let old = Data(
+            #"{"allowTranslation":true,"allowAssistant":false,"translation":{"source":"en-US","target":"ja-JP","bilingual":true}}"#
+                .utf8)
+        let restored = try JSONDecoder().decode(SpeechPreferences.self, from: old)
+        #expect(restored.translation == CaptionSettings())
+        #expect(!restored.allowCaptions)
+        #expect(restored.allowTranslation)
+        #expect(!CaptionSettings(source: "en-US", target: "en-US").valid)
+        #expect(settings.valid)
+        #expect(settings.captionsOnly)
+        #expect(try CaptionEvent(start) == .start("subtitles", captionsOnly: true))
+        let bad = Message(type: 1, text: #"{"sid":"s","trigger":2,"settings":{"mode":"conversation"}}"#)
+        #expect(throws: WireError.unsupported) { try CaptionEvent(bad) }
+        let reply = try CaptionWire.startResponse("s", code: 1, settings: settings).object()
+        #expect(reply["stepSet"] as? [Int] == [4, 5])
+        let body = try #require(try reply.nested("final_settings"))
+        #expect(body["mode"] as? String == "transcription")
+        #expect(body["language_pair_arrow"] == nil)
+        #expect(body["source_language"] as? String == "ja-JP")
+    }
+
+    @Test func originalOnlySegmentsAreFinalInTranscriptionAndNeverInTranslation() throws {
+        let line = CaptionLine(round: "1", original: "おはよう", translation: "", final: true)
+        var stream = CaptionStream(sid: "s")
+        let first = try #require(try stream.render(line, bilingual: false, captionsOnly: true))
+        #expect(first.type == 12)
+        #expect(try first.object()["mode"] as? Int == 3)
+        #expect(try first.object()["status"] as? Int == 1)
+        #expect(try first.object()["display_mode"] as? Int == 1)
+        #expect(try stream.render(line, bilingual: false, captionsOnly: true) == nil)
+        var translation = CaptionStream(sid: "t")
+        let other = try #require(try translation.render(line, bilingual: true))
+        #expect(try other.object()["mode"] as? Int == 1)
+        #expect(try other.object()["status"] as? Int == 0)
+    }
+
+    @Test func separateServiceModeSelectsTheTranscriptionEngine() throws {
+        let catalog = Data(
+            #"{"code":0,"data":{"default":{"TRANSCRIPTION":"SONIOX_ASR","TRANSLATION":"SONIOX"}}}"#.utf8)
+        let route = Data(
+            #"{"code":0,"data":{"translationEndpoint":["https://xr-api-eu-p.rayneo.com"],"accessMode":"DIRECT"}}"#
+                .utf8)
+        let decision = try TranslationRoute(capabilities: catalog, route: route, mode: settings.serviceMode)
+        #expect(decision.engine.vendor == "SONIOX_ASR")
+        let stream = VoiceWire(
+            service: .translation(settings, decision.engine), language: "ja-JP", account: "account")
+        let config = try Protobuf(Protobuf(Protobuf(stream.config()).bytes(7)).bytes(3))
+        #expect(try config.text(1) == "ja-JP")
+        #expect(try config.text(9) == "TRANSCRIPTION")
+        #expect(try config.text(12) == "SONIOX_ASR")
+    }
+
+    @Test func translationConsentDoesNotAuthorizeCaptionsAndCaptionsUseTheSelectedVoiceLanguage() async throws {
+        let fixture = SpeechRuntimeTests()
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
+        let g = try await fixture.setup()
+        try await g.receive(19, start.encoded)
+        #expect(await g.runtime.state.speech.translation == nil)
+        await g.runtime.allowOnlySubtitlesForTest()
+        try await g.receive(19, fixture.start.encoded)
+        #expect(await g.runtime.state.speech.translation == nil)
+        try await g.receive(19, start.encoded)
+        let run = try await fixture.service.call(0)
+        #expect(run.plan == .translation(settings))
+        await run.emit(.ready)
+        await run.emit(.caption(.init(round: "1", original: "おはよう", translation: "", final: true)))
+        #expect(await g.runtime.state.speech.translation?.settings.captionsOnly == true)
+        await g.runtime.stopTranslation()
+        let history = try await g.runtime.conversations()
+        #expect(history.first?.kind == .captions)
+        #expect(history.first?.target == nil)
+        #expect(history.first?.entries.first?.input == "おはよう")
+        #expect(history.first?.entries.first?.output == "")
+    }
+}

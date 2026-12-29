@@ -3,6 +3,7 @@ import Foundation
 /// iOS can restore a subscribed link before the account and the first device reports.
 struct WakeRequest {
     let feature: AudioFeature
+    private(set) var captionsOnly = false
     let id: String?
     let link: Link
     let message: Message
@@ -11,7 +12,8 @@ struct WakeRequest {
     init?(_ bus: UInt8, _ message: Message, link: Link) throws {
         switch (bus, message.type) {
         case (19, 1):
-            guard case .start(let sid) = try CaptionEvent(message) else { return nil }
+            guard case .start(let sid, let only) = try CaptionEvent(message) else { return nil }
+            captionsOnly = only
             feature = .captions
             id = sid
         case (23, 1):
@@ -62,7 +64,7 @@ extension GlassesRuntime {
         }
         guard message.type == 1 || message.type == 161, audio != nil,
             !state.info.hasSettings || !state.info.hasCapabilities || restoringAccount,
-            let request = try WakeRequest(bus, message, link: link), needsReports(request.feature)
+            let request = try WakeRequest(bus, message, link: link), needsReports(request)
         else { return false }
         // One short-lived start per feature. Never enqueue audio or extend a deadline on a retransmission.
         if let current = wakes.first(where: { $0.feature == request.feature }) {
@@ -75,14 +77,18 @@ extension GlassesRuntime {
         return true
     }
 
-    private func needsReports(_ feature: AudioFeature) -> Bool {
+    private func needsReports(_ request: WakeRequest) -> Bool {
+        let feature = request.feature
         let deviceSettings = !state.info.hasSettings
         switch feature {
         case .captions, .answers:
-            let allowed = feature == .captions ? state.speech.preferences.allowTranslation : state.answers.permitted
+            let allowed =
+                feature == .captions
+                ? state.speech.preferences.permits(captionsOnly: request.captionsOnly) : state.answers.permitted
             let supported = feature == .captions ? state.info.supportsTranslation : state.info.supportsAnswers
             let checkingSupport = !supported && !state.info.hasCapabilities
-            return allowed && (deviceSettings || checkingSupport || restoringAccount && state.account.email == nil)
+            let accountMissing = state.account.email == nil || request.captionsOnly && state.account.voice == nil
+            return allowed && (deviceSettings || checkingSupport || restoringAccount && accountMissing)
         case .recording: return state.recording.allowFromGlasses && deviceSettings
         case .assistant, .lifeLog:
             let allowed = feature == .assistant ? state.speech.preferences.allowAssistant : state.lifeLog.permitted
@@ -116,7 +122,7 @@ extension GlassesRuntime {
                 if now >= request.deadline {
                     try declineWake(request)
                     log("Expired \(request.feature.rawValue) request waiting for initial reports")
-                } else if needsReports(request.feature) {
+                } else if needsReports(request) {
                     wakes.append(request)
                 } else {
                     let message = request.message

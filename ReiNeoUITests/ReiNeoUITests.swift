@@ -2,6 +2,22 @@ import XCTest
 
 @MainActor
 final class ReiNeoUITests: XCTestCase {
+    func testOfflineCaptionsOfferOneLanguageAndCannotUseTranslationConsent() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        let captions = app.buttons["captions"]
+        XCTAssertTrue(captions.waitForExistence(timeout: 3))
+        captions.tap()
+        XCTAssertTrue(app.navigationBars["Live Captions"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.switches["allow-captions"].exists)
+        XCTAssertFalse(app.switches["allow-translation"].exists)
+        XCTAssertFalse(app.buttons["swap-languages"].exists)
+        XCTAssertTrue(app.buttons["start-captions"].exists)
+        XCTAssertFalse(app.buttons["start-captions"].isEnabled)
+    }
+
     func testLiveRewindIsSeparateFromLiveMicrophoneAccess() {
         continueAfterFailure = false
         let app = XCUIApplication()

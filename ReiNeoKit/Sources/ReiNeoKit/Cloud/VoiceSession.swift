@@ -22,10 +22,10 @@ struct TranslationRoute: Sendable {
     let origin: APIOrigin
     let engine: TranslationEngine
 
-    init(capabilities: Data, route: Data) throws {
+    init(capabilities: Data, route: Data, mode: String = "TRANSLATION") throws {
         let options = try CloudAccount.response(capabilities, business: true, failure: .invalidResponse)
         guard let defaults = options["default"] as? [String: Any],
-            let vendor = defaults["TRANSLATION"] as? String, !vendor.isEmpty
+            let vendor = defaults[mode] as? String, !vendor.isEmpty
         else { throw CloudError.invalidResponse }
         let resolved = try CloudAccount.response(route, business: true, failure: .invalidResponse)
         guard let destinations = resolved["translationEndpoint"] as? [String], let destination = destinations.first

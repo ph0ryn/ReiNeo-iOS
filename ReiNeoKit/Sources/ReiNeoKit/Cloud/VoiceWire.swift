@@ -124,6 +124,7 @@ struct VoiceWire: Sendable {
             role.append(contentsOf: [16, 0])
             config.blob(6, role)
             config.string(7, session)
+            if settings.captionsOnly { config.string(9, settings.serviceMode) }
             config.integer(10, engine.access.rawValue)
             config.string(11, engine.token)
             config.string(12, engine.vendor)

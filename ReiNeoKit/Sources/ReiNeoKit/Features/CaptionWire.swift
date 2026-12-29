@@ -4,14 +4,35 @@ public struct CaptionSettings: Codable, Sendable, Equatable {
     public var source: String
     public var target: String
     public var bilingual: Bool
+    public let captionsOnly: Bool
+
     public init(source: String = "en-US", target: String = "ja-JP", bilingual: Bool = true) {
         self.source = source
         self.target = target
         self.bilingual = bilingual
+        captionsOnly = false
     }
 
+    public init(transcribing language: String) {
+        source = language
+        target = language
+        bilingual = false
+        captionsOnly = true
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        source = try values.decode(String.self, forKey: .source)
+        target = try values.decode(String.self, forKey: .target)
+        bilingual = try values.decode(Bool.self, forKey: .bilingual)
+        captionsOnly = try values.decodeIfPresent(Bool.self, forKey: .captionsOnly) ?? false
+    }
+
+    var business: CaptionBusiness { captionsOnly ? .transcription : .translation }
+    var serviceMode: String { business.rawValue.uppercased() }
+
     public var valid: Bool {
-        source != target
+        (captionsOnly ? source == target && !bilingual : source != target)
             && [source, target].allSatisfy { code in
                 (2...32).contains(code.utf8.count)
                     && code.utf8.allSatisfy {
@@ -21,15 +42,41 @@ public struct CaptionSettings: Codable, Sendable, Equatable {
     }
 
     fileprivate var json: [String: Any] {
-        [
+        if captionsOnly {
+            return [
+                "mode": "transcription", "source_language": source, "target_language": target,
+                "direction": "omni_single", "save_audio": false,
+            ]
+        }
+        return [
             "mode": bilingual ? "bilingual" : "classic", "source_language": source, "target_language": target,
             "direction": "omni_single", "save_audio": false, "language_pair_arrow": "one-way",
         ]
     }
 }
 
+enum CaptionBusiness: String, Sendable {
+    case translation, transcription
+
+    static func requested(in json: [String: Any]) throws -> Self {
+        let settings = try json.nested("settings")
+        guard json["settings"] == nil || settings != nil else { throw WireError.malformed }
+        let business = (json["business"] as? String).flatMap(Self.init)
+        guard json["business"] == nil || business != nil else { throw WireError.unsupported }
+        guard let mode = settings?["mode"] else { return business ?? .translation }
+        let inferred: Self
+        switch mode as? String {
+        case "classic", "bilingual", "multi_classic", "multi_bilingual": inferred = .translation
+        case "transcription": inferred = .transcription
+        default: throw WireError.unsupported
+        }
+        guard business == nil || business == inferred else { throw WireError.unsupported }
+        return inferred
+    }
+}
+
 enum CaptionEvent: Equatable, Sendable {
-    case start(String)
+    case start(String, captionsOnly: Bool = false)
     case result(String, Int)
     case pause(String)
     case resume(String)
@@ -48,10 +95,12 @@ enum CaptionEvent: Equatable, Sendable {
         }
         switch message.type {
         case 1:
-            guard json["trigger"] as? Int == 2, json["audio_source"] as? String != "phone" else {
+            guard json["trigger"] as? Int == 2,
+                json["audio_source"] == nil || json["audio_source"] as? String == "glasses"
+            else {
                 throw WireError.unsupported
             }
-            self = .start(sid)
+            self = .start(sid, captionsOnly: try CaptionBusiness.requested(in: json) == .transcription)
         case 2:
             guard let code = json["code"] as? Int else { throw WireError.malformed }
             self = .result(sid, code)
@@ -94,7 +143,7 @@ enum CaptionWire {
         if code == 1 {
             guard settings.valid else { throw WireError.malformed }
             body["currentStep"] = 1000
-            body["stepSet"] = [1, 2, 3, 4, 5]
+            body["stepSet"] = settings.captionsOnly ? [4, 5] : [1, 2, 3, 4, 5]
             body["final_settings"] = settings.json
             body["runtime"] = runtime
         }
@@ -139,28 +188,29 @@ struct CaptionStream {
         return bytes
     }
 
-    mutating func render(_ line: CaptionLine, bilingual: Bool) throws -> Message? {
+    mutating func render(_ line: CaptionLine, bilingual: Bool, captionsOnly: Bool = false) throws -> Message? {
         guard !line.round.isEmpty, line.round.utf8.count <= 128, (0...1).contains(line.label),
             line.original.utf8.count <= 8192, line.translation.utf8.count <= 8192
         else { throw WireError.malformed }
         guard !confirmed.contains(line.id), !line.original.isEmpty || !line.translation.isEmpty else { return nil }
-        let finished = line.final && !line.original.isEmpty && !line.translation.isEmpty
+        let finished = line.final && !line.original.isEmpty && (captionsOnly || !line.translation.isEmpty)
         var content: [String: Any] = [
             "source_transcript": line.original, "target_translation": line.translation,
             "label": line.label, "round_id": line.round,
         ]
-        var json: [String: Any] = ["sid": sid, "mode": 1, "status": finished ? 1 : 0]
+        var json: [String: Any] = ["sid": sid, "mode": captionsOnly ? 3 : 1, "status": finished ? 1 : 0]
         if let revision { json["stream_revision"] = revision }
-        if bilingual {
+        let segmented = bilingual || captionsOnly
+        if segmented {
             if segments[line.id] == nil { segments[line.id] = segments.count + 1 }
             content["segment_id"] = segments[line.id]
-            json["display_mode"] = 2
+            json["display_mode"] = captionsOnly ? 1 : 2
             json["mode_revision"] = 1
         } else {
             content["keyword_info"] = ""
         }
         json["content"] = content
-        let type: UInt32 = revision == nil ? (bilingual ? 12 : 5) : (bilingual ? 16 : 15)
+        let type: UInt32 = revision == nil ? (segmented ? 12 : 5) : (segmented ? 16 : 15)
         let outgoing = try Message(type: type, object: json)
         guard outgoing.encoded.count <= 65531 else { throw WireError.tooLarge }
         if finished {
