@@ -21,6 +21,7 @@ public actor GlassesRuntime {
     var toDoSync: ToDoSync?
     var logJob: GlassesLogJob?
     var maintenanceTimer: Task<Void, Never>?
+    var networkRequests: [String: ForwardedRequest] = [:]
     var notificationCheck: Task<Void, Never>?
     var macPreferences: RelayPreferences?
     var macGeneration = UUID()
@@ -223,6 +224,7 @@ public actor GlassesRuntime {
             if case .connected = status {
             } else {
                 device.reset(.mfi)
+                stopNetworking(on: .mfi)
                 state.mfiVerified = false
             }
             state.accessory = status
@@ -322,6 +324,7 @@ public actor GlassesRuntime {
         disconnectGlassesLogs()
         maintenanceTimer?.cancel()
         state.maintenance = MaintenanceInfo()
+        stopNetworking()
         cancelToDos()
         state.toDos.items.removeAll()
         cancelRetry()
@@ -370,6 +373,10 @@ public actor GlassesRuntime {
                 handleToDos(message)
             case .message(21, let message):
                 try receiveNotification(message)
+            case .message(25, let message) where message.type != 2:
+                if let reply = try networkReply(ProxyEnvelope(message), on: link) {
+                    send(25, reply.encoded, on: link)
+                }
             default: break
             }
         } catch {

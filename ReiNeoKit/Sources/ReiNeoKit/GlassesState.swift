@@ -35,6 +35,7 @@ public struct GlassesState: Sendable, Equatable {
     public internal(set) var glassesLogs: GlassesLogs = .idle
     public internal(set) var notifications = NotificationChannel()
     public internal(set) var maintenance = MaintenanceInfo()
+    public internal(set) var network = GlassesNetwork()
     public internal(set) var toDos = ToDoList()
     public internal(set) var lastLauncherRequest: [String]?
     public internal(set) var pendingChange: DeviceChange?

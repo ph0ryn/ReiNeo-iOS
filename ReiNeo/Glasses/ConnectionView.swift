@@ -43,6 +43,7 @@ struct ConnectionView: View {
                 )
             }
             if model.connected {
+                GlassesNetworkControls()
                 Section {
                     let details = model.state.maintenance
                     if let version = details.version { LabeledContent("System", value: version) }
@@ -81,6 +82,46 @@ struct ConnectionView: View {
         .navigationTitle("Connection")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { RefreshButton() }
+    }
+}
+
+private struct GlassesNetworkControls: View {
+    @Environment(GlassesModel.self) private var model
+    @State private var proposed: String?
+    private var network: GlassesNetwork { model.state.network }
+
+    var body: some View {
+        if network.allowed != nil || network.requested != nil {
+            Section {
+                if let allowed = network.allowed {
+                    LabeledContent("Allowed", value: allowed)
+                    LabeledContent("Active Requests", value: network.active.formatted())
+                    Button("Stop Sharing", role: .destructive) { Task { await model.runtime.revokeSite() } }
+                }
+                if let site = network.requested {
+                    LabeledContent("Blocked", value: site)
+                    Button("Review Access") { proposed = site }
+                }
+            } header: {
+                Text("Glasses Internet Access")
+            } footer: {
+                Text(
+                    "You can allow new requests to one RayNeo site until the glasses disconnect. Blocked requests won’t be repeated."
+                )
+            }
+            .confirmationDialog(
+                "Allow \(proposed ?? "")?",
+                isPresented: Binding(
+                    get: { proposed != nil }, set: { if !$0 { proposed = nil } }), titleVisibility: .visible,
+                presenting: proposed
+            ) { site in
+                Button("Allow Until Disconnect") { Task { await model.runtime.allowSite(site) } }
+            } message: { _ in
+                Text(
+                    "Your glasses will be able to send and receive data through this iPhone. This replaces any previously allowed site."
+                )
+            }
+        }
     }
 }
 
