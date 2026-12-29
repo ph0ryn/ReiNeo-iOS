@@ -73,7 +73,7 @@ enum Muse: Equatable, Sendable {
             let status = try bytes.little(UInt8.self)
             let part = try bytes.little(UInt16.self)
             let count = try bytes.little(UInt16.self)
-            guard let text = String(data: bytes, encoding: .utf8) else { throw WireError.malformed }
+            guard part < count, let text = String(data: bytes, encoding: .utf8) else { throw WireError.malformed }
             self = .voiceText(turn, status, part: part, count: count, text: text)
             return
         case 16:
@@ -146,6 +146,7 @@ enum Muse: Equatable, Sendable {
             body.append(flag)
             body.append(audio)
         case .voiceText(let turn, let status, let part, let count, let text):
+            guard part < count else { throw WireError.malformed }
             type = 15
             body.appendLE(turn)
             body.append(status)

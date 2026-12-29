@@ -167,8 +167,9 @@ extension GlassesRuntime {
         } catch { speechIssue("Couldn’t send a speech update to the glasses.") }
     }
 
-    func startVoice(_ plan: VoicePlan, for session: AudioSession, attempt: Int = 0) {
-        guard let feed = audio?.feed(session), let model = state.info.model else { return }
+    func startVoice(_ plan: VoicePlan, for session: AudioSession, attempt: Int = 0, feed detached: AudioFeed? = nil)
+    {
+        guard let feed = detached ?? audio?.feed(session), let model = state.info.model else { return }
         cancelVoice(session.feature)
         let id = UUID()
         let task = Task { [weak self, voice] in
@@ -193,7 +194,8 @@ extension GlassesRuntime {
 
     private func currentVoice(_ session: AudioSession, _ id: UUID) -> VoiceJob? {
         guard let job = voices[session.feature], job.id == id, job.session == session,
-            device?.id == session.connection, audio?.current(session.feature) == session
+            device?.id == session.connection,
+            audio?.current(session.feature) == session || museVoice?.session == session
         else { return nil }
         return job
     }
@@ -212,6 +214,7 @@ extension GlassesRuntime {
         case .teleprompter: promptVoice(event, session)
         case .lifeLog: lifeLogEvent(event, session)
         case .answers: answerEvent(event, session)
+        case .muse: museVoiceEvent(event, session)
         default: return
         }
         publish()
@@ -219,6 +222,10 @@ extension GlassesRuntime {
 
     private func voiceFailed(_ error: Error, _ session: AudioSession, _ id: UUID) {
         guard let job = currentVoice(session, id), let audio else { return }
+        if session.feature == .muse {
+            endMuseVoice(MuseVoiceStatus(error))
+            return
+        }
         let failure = error as? VoiceFailure
         let cloudError = error as? CloudError
         let transient = failure == .disconnected || failure == .timedOut || cloudError == .serviceUnavailable
@@ -279,6 +286,9 @@ extension GlassesRuntime {
             answerIssue(message)
             return
         case .teleprompter: stopScript()
+        case .muse:
+            endMuseVoice(.invalid)
+            return
         case .lifeLog:
             endLifeLog(notify: true)
             lifeLogIssue(message)
@@ -300,6 +310,7 @@ extension GlassesRuntime {
     }
 
     func stopCloudSpeech(notify: Bool) {
+        endMuseVoice(notify ? .invalid : nil)
         endRewind(notify ? .unavailable : nil)
         if notify { endAnswers(reason: 14) } else { disconnectAnswers() }
         endLifeLog(notify: notify)
@@ -310,6 +321,7 @@ extension GlassesRuntime {
     }
 
     func stopSpeech(on link: Link) {
+        if museVoice?.source.link == link { endMuseVoice() }
         if rewind?.link == link { endRewind() }
         if answers?.link == link { disconnectAnswers() }
         if lifeLog?.link == link { endLifeLog(notify: false) }

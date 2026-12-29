@@ -168,6 +168,7 @@ extension GlassesRuntime {
             case 7: stopScript()
             case 8: stopAnswers()
             case 9: stopTranslation()
+            case 54: endMuseVoice(.invalid)
             default: break
             }
         }

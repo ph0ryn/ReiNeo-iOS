@@ -1,12 +1,16 @@
 import Foundation
 
 public struct MuseState: Equatable, Sendable {
+    public enum Voice: Equatable, Sendable { case idle, listening, transcribing }
     public enum Pending: Equatable, Sendable {
         case token
         case pairing(Bool)
     }
 
     public internal(set) var allowed = false
+    public internal(set) var voiceAllowed = false
+    public internal(set) var voice: Voice = .idle
+    public internal(set) var voiceIssue: String?
     public internal(set) var ready = false
     public internal(set) var status: UInt8?
     public internal(set) var tokenSaved: Bool?
@@ -40,6 +44,8 @@ extension GlassesRuntime {
 
     func restoreMuse(for peer: UUID) {
         state.muse.allowed = defaults.string(forKey: Self.musePeerKey) == peer.uuidString
+        state.muse.voiceAllowed =
+            state.muse.allowed && defaults.string(forKey: Self.museVoiceKey) == peer.uuidString
     }
 
     public func allowMuse(_ allowed: Bool) {
@@ -54,6 +60,7 @@ extension GlassesRuntime {
             activateMuseIfAllowed()
         } else {
             defaults.removeObject(forKey: Self.musePeerKey)
+            allowMuseVoice(false)
             if museLink != nil {
                 if state.muse.pairingMode == true || state.muse.pending == .pairing(true) {
                     sendMuse(.pairing(false))
@@ -67,6 +74,10 @@ extension GlassesRuntime {
     }
 
     func activateMuseIfAllowed() {
+        if museLink != nil && !state.info.supportsMuse {
+            disconnectMuse()
+            return
+        }
         guard state.muse.allowed, state.info.supportsMuse, state.connection.ready,
             registeredPeer == device?.peer.id, museLink == nil
         else { return }
@@ -89,6 +100,7 @@ extension GlassesRuntime {
         let old = state.muse.online
         state.muse.online = online
         if !online {
+            endMuseVoice(.network)
             closeMuseStreams()
             state.muse.ready = false
             sendMuse(.offline)
@@ -153,9 +165,11 @@ extension GlassesRuntime {
 
     func disconnectMuse() {
         pendingMuseReady = nil
+        endMuseVoice()
+        rejectedMuseVoice = nil
         closeMuseStreams()
         museLink = nil
-        state.muse = MuseState(allowed: state.muse.allowed)
+        state.muse = MuseState(allowed: state.muse.allowed, voiceAllowed: state.muse.voiceAllowed)
     }
 
     var preferredMuseLink: Link { state.mfiVerified ? .mfi : .ble }
@@ -186,6 +200,7 @@ extension GlassesRuntime {
                 state.muse.ready = sendMuse(.readyAck, on: link) != nil
             } else {
                 state.muse.ready = false
+                endMuseVoice()
                 closeMuseStreams()
                 if ready { sendMuse(.offline, on: link) }
             }
@@ -193,6 +208,7 @@ extension GlassesRuntime {
             state.muse.status = status
             if enabled == false {
                 state.muse.ready = false
+                endMuseVoice()
                 closeMuseStreams()
             }
         case .tokenStatus(let token, let pairing):
@@ -221,6 +237,10 @@ extension GlassesRuntime {
             } else {
                 state.muse.issue = "Muse pairing wasn’t confirmed (code \(code))."
             }
+        case .voice:
+            receiveMuseVoice(message, legacy: false, on: link)
+        case .reset:
+            endMuseVoice()
         case .open, .close, .data, .error:
             handleMuseStream(message, on: link)
         default: break

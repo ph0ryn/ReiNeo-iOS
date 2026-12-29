@@ -57,6 +57,7 @@ extension GlassesRuntime {
         revokeSpeechPermission()
         if state.answers.permitted { allowAnswers(false) }
         if state.rewind.permitted { allowRewind(false) }
+        if state.muse.voiceAllowed { allowMuseVoice(false) }
         if state.lifeLog.permitted { allowLifeLog(false) }
         stopCloudSpeech(notify: true)
     }

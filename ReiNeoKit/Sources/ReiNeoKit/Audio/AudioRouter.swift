@@ -79,6 +79,15 @@ final class AudioRouter {
         owner = nil
     }
 
+    /// The last sample has arrived. Only the sole consumer may keep the queue
+    /// open to drain pending samples and wait for a final transcript.
+    func releaseInput(_ key: AudioSession) -> Bool {
+        guard owner == key, consumers.count == 1, feed(key) != nil else { return false }
+        consumers[key.feature] = nil
+        owner = nil
+        return true
+    }
+
     func pause(_ key: AudioSession) {
         guard current(key.feature) == key else { return }
         consumers[key.feature]?.paused = true

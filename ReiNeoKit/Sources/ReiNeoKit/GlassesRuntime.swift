@@ -44,6 +44,8 @@ public actor GlassesRuntime {
     var rewind: RewindSession?
     var walk: WalkSession?
     var museLink: MuseLink?
+    var museVoice: MuseSpeech?
+    var rejectedMuseVoice: (MuseSpeech.Source, MuseVoiceStatus)?
     var pendingMuseReady: Link?
     var completedRewinds: [String] = []
     var lifeLogGuide: UInt16?
@@ -587,6 +589,8 @@ public actor GlassesRuntime {
             case .message(13, let message)
             where (161...168).contains(message.type) || (message.type == 3 && lifeLog != nil):
                 try receiveLifeLog(message, on: link)
+            case .message(13, let message) where message.type == 14:
+                receiveMuseVoice(try Muse(assistantVoice: message.data), legacy: true, on: link)
             case .message(13, let message):
                 try receiveAssistant(message, on: link)
             case .message(14, let message):
