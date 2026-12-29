@@ -35,11 +35,21 @@ extension GlassesRuntime {
     private static let recordingKey = "recording.allowFromGlasses"
 
     func restoreRecordingPreferences() {
-        state.recording.allowFromGlasses = UserDefaults.standard.bool(forKey: Self.recordingKey)
+        state.recording.allowFromGlasses =
+            registeredPeer != nil
+            && defaults.string(forKey: Self.recordingKey) == registeredPeer?.uuidString
     }
 
     public func allowRecordingFromGlasses(_ enabled: Bool) {
-        UserDefaults.standard.set(enabled, forKey: Self.recordingKey)
+        if enabled {
+            guard let peer = registeredPeer, peer == device?.peer.id, state.connection.ready else {
+                recordingIssue("Connect your glasses to allow recording starts.")
+                return
+            }
+            defaults.set(peer.uuidString, forKey: Self.recordingKey)
+        } else {
+            defaults.removeObject(forKey: Self.recordingKey)
+        }
         state.recording.allowFromGlasses = enabled
         state.recording.issue = nil
         if !enabled {

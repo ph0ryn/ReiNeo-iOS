@@ -50,6 +50,7 @@ struct RecordingsView: View {
                         set: { value in Task { await model.runtime.allowRecordingFromGlasses(value) } })
                 )
                 .accessibilityIdentifier("allow-recording")
+                .disabled(!state.allowFromGlasses && !model.connected)
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
                     if !model.connected {

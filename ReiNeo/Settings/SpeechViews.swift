@@ -38,6 +38,8 @@ extension LiveAssistant.Phase {
 }
 
 extension GlassesModel {
+    fileprivate var canAllowSpeech: Bool { connected && state.account.email != nil }
+
     fileprivate func speechPreference<Value>(_ key: WritableKeyPath<SpeechPreferences, Value>) -> Binding<Value> {
         Binding(
             get: { self.state.speech.preferences[keyPath: key] },
@@ -180,9 +182,11 @@ struct TranslationView: View {
                 if captionsOnly {
                     Toggle("Allow Live Captions", isOn: model.speechPreference(\.allowCaptions))
                         .accessibilityIdentifier("allow-captions")
+                        .disabled(!preferences.allowCaptions && !model.canAllowSpeech)
                 } else {
                     Toggle("Allow Live Translation", isOn: model.speechPreference(\.allowTranslation))
                         .accessibilityIdentifier("allow-translation")
+                        .disabled(!preferences.allowTranslation && !model.canAllowSpeech)
                 }
             } footer: {
                 Text(
@@ -201,11 +205,11 @@ struct TranslationView: View {
     private var reason: String? {
         let title = captionsOnly ? "Live Captions" : "Live Translation"
         guard model.state.account.email != nil else { return "Sign in to RayNeo to use \(title)." }
+        guard model.connected else { return "Connect your glasses to use \(title)." }
         if captionsOnly && model.state.account.voice == nil { return "Choose a voice language." }
         guard captionsOnly ? preferences.allowCaptions : preferences.allowTranslation else {
             return "Turn on Allow \(title) to get started."
         }
-        guard model.connected else { return "Connect your glasses to use \(title)." }
         guard model.info.supportsTranslation else { return "Waiting for \(title) support from your glasses." }
         guard model.info.microphone == true else { return "Allow access to the glasses microphone." }
         return nil
@@ -323,7 +327,11 @@ struct AssistantView: View {
             Section {
                 Toggle("Allow AI Assistant", isOn: model.speechPreference(\.allowAssistant))
                     .accessibilityIdentifier("allow-assistant")
+                    .disabled(!model.state.speech.preferences.allowAssistant && !model.canAllowSpeech)
             } footer: {
+                if !model.canAllowSpeech && !model.state.speech.preferences.allowAssistant {
+                    Text("Connect your glasses and sign in to RayNeo to allow voice questions.")
+                }
                 Text(
                     "When you ask a question from your glasses, ReiNeo sends live audio to RayNeo until you finish speaking. Questions and answers are saved in History on this iPhone."
                 )

@@ -5,6 +5,7 @@ public struct SpeechPreferences: Codable, Sendable, Equatable {
     public var allowCaptions = false
     public var allowAssistant = false
     public var translation = CaptionSettings()
+    fileprivate var authorizedGlasses: UUID?
     public init() {}
 
     public init(from decoder: Decoder) throws {
@@ -13,9 +14,19 @@ public struct SpeechPreferences: Codable, Sendable, Equatable {
         allowAssistant = try values.decode(Bool.self, forKey: .allowAssistant)
         translation = try values.decode(CaptionSettings.self, forKey: .translation)
         allowCaptions = try values.decodeIfPresent(Bool.self, forKey: .allowCaptions) ?? false
+        authorizedGlasses = try values.decodeIfPresent(UUID.self, forKey: .authorizedGlasses)
     }
 
     func permits(captionsOnly: Bool) -> Bool { captionsOnly ? allowCaptions : allowTranslation }
+
+    fileprivate var usesCloudAudio: Bool { allowAssistant || allowCaptions || allowTranslation }
+
+    fileprivate mutating func revoke() {
+        authorizedGlasses = nil
+        allowTranslation = false
+        allowCaptions = false
+        allowAssistant = false
+    }
 }
 
 public struct LiveTranslation: Sendable, Equatable, Identifiable {
@@ -59,22 +70,49 @@ extension GlassesRuntime {
     private static let speechKey = "speech.preferences"
 
     func restoreSpeech() {
-        guard let data = UserDefaults.standard.data(forKey: Self.speechKey) else { return }
+        guard let data = defaults.data(forKey: Self.speechKey) else { return }
         do {
-            let settings = try JSONDecoder().decode(SpeechPreferences.self, from: data)
+            var settings = try JSONDecoder().decode(SpeechPreferences.self, from: data)
             guard settings.translation.valid, !settings.translation.captionsOnly else { throw WireError.malformed }
+            if registeredPeer == nil || settings.authorizedGlasses != registeredPeer {
+                settings.revoke()
+            }
             state.speech.preferences = settings
         } catch { speechIssue("Review speech settings before using the glasses microphone.") }
     }
 
-    public func updateSpeech(_ preferences: SpeechPreferences) {
+    func revokeSpeechPermission() {
+        var settings = state.speech.preferences
+        guard settings.usesCloudAudio else { return }
+        settings.revoke()
+        updateSpeech(settings)
+    }
+
+    public func updateSpeech(_ choices: SpeechPreferences) {
+        var preferences = choices
         guard preferences.translation.valid, !preferences.translation.captionsOnly else {
             speechIssue("Choose two different languages.")
             return
         }
+        let previous = state.speech.preferences
+        let granting =
+            preferences.allowTranslation && !previous.allowTranslation
+            || preferences.allowAssistant && !previous.allowAssistant
+            || preferences.allowCaptions && !previous.allowCaptions
+        if granting {
+            guard let peer = registeredPeer, peer == device?.peer.id, state.connection.ready,
+                state.account.email != nil
+            else {
+                speechIssue("Connect your glasses and sign in to RayNeo to allow live audio.")
+                return
+            }
+            preferences.authorizedGlasses = peer
+        } else {
+            preferences.authorizedGlasses = preferences.usesCloudAudio ? previous.authorizedGlasses : nil
+        }
         do {
             let data = try JSONEncoder().encode(preferences)
-            UserDefaults.standard.set(data, forKey: Self.speechKey)
+            defaults.set(data, forKey: Self.speechKey)
         } catch {
             speechIssue("Couldn’t save your speech settings.")
             return

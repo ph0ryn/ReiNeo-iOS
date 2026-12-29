@@ -14,7 +14,7 @@ extension GlassesRuntime {
     private static let lifeLogKey = "lifeLog.authorizedGlasses"
 
     func restoreLifeLog(for peer: UUID) {
-        state.lifeLog.permitted = UserDefaults.standard.string(forKey: Self.lifeLogKey) == peer.uuidString
+        state.lifeLog.permitted = defaults.string(forKey: Self.lifeLogKey) == peer.uuidString
     }
 
     public func allowLifeLog(_ enabled: Bool) {
@@ -23,9 +23,9 @@ extension GlassesRuntime {
                 lifeLogIssue("Connect your glasses and sign in to RayNeo first.")
                 return
             }
-            UserDefaults.standard.set(peer.uuidString, forKey: Self.lifeLogKey)
+            defaults.set(peer.uuidString, forKey: Self.lifeLogKey)
         } else {
-            UserDefaults.standard.removeObject(forKey: Self.lifeLogKey)
+            defaults.removeObject(forKey: Self.lifeLogKey)
             cancelWake(.lifeLog)
             if state.lifeLog.pending == true { cancelLifeLogChange() }
             endLifeLog(notify: true)

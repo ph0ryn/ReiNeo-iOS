@@ -31,7 +31,7 @@ extension GlassesRuntime {
     private static let rewindKey = "rewind.authorizedGlasses"
 
     func restoreRewind(for peer: UUID) {
-        state.rewind.permitted = UserDefaults.standard.string(forKey: Self.rewindKey) == peer.uuidString
+        state.rewind.permitted = defaults.string(forKey: Self.rewindKey) == peer.uuidString
     }
 
     public func allowRewind(_ enabled: Bool) {
@@ -43,9 +43,9 @@ extension GlassesRuntime {
                 publish()
                 return
             }
-            UserDefaults.standard.set(id.uuidString, forKey: Self.rewindKey)
+            defaults.set(id.uuidString, forKey: Self.rewindKey)
         } else {
-            UserDefaults.standard.removeObject(forKey: Self.rewindKey)
+            defaults.removeObject(forKey: Self.rewindKey)
             endRewind(.unavailable)
         }
         state.rewind.permitted = enabled

@@ -6,10 +6,12 @@ public actor GlassesRuntime {
     private var observers: [UUID: AsyncStream<GlassesState>.Continuation] = [:]
     private let commands = AsyncStream<LinkCommand>.makeStream()
     private let keychain = Keychain()
+    let defaults: UserDefaults
     let cloud: RayNeoCloud
     let voice: VoiceClient
     private let logger = Logger(subsystem: "dev.ph0ryn.ReiNeo", category: "Runtime")
     private var registration: Registration?
+    var registeredPeer: UUID? { registration?.confirmed == true ? registration?.id : nil }
     private var selected: Peer?
     private var deadline: Task<Void, Never>?
     private var deliveryCheck: Task<Void, Never>?
@@ -55,24 +57,27 @@ public actor GlassesRuntime {
     var recorderQueueDepth = 0
 
     public init() {
+        defaults = .standard
         recordings = RecordingLibrary()
         let cloud = RayNeoCloud(vault: Keychain())
         self.cloud = cloud
         voice = .live(cloud)
     }
 
-    init(voice: VoiceClient, recordings: RecordingLibrary = RecordingLibrary()) {
+    init(
+        voice: VoiceClient, recordings: RecordingLibrary = RecordingLibrary(),
+        cloud: RayNeoCloud = RayNeoCloud(vault: Keychain()), defaults: sending UserDefaults = .standard
+    ) {
         self.recordings = recordings
-        cloud = RayNeoCloud(vault: Keychain())
+        self.cloud = cloud
+        self.defaults = defaults
         self.voice = voice
     }
 
     nonisolated var output: AsyncStream<LinkCommand> { commands.stream }
 
     func start() {
-        restoreSpeech()
         restoreAnswerSettings()
-        restoreRecordingPreferences()
         startRecorder()
         restoringAccount = true
         Task { await restoreAccount() }
@@ -84,6 +89,8 @@ public actor GlassesRuntime {
         } catch {
             report("Unable to read registration. " + error.localizedDescription)
         }
+        restoreSpeech()
+        restoreRecordingPreferences()
     }
 
     func restore(_ saved: Registration) {

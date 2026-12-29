@@ -27,17 +27,17 @@ extension GlassesRuntime {
     private static let answerPeerKey = "answers.authorizedGlasses"
 
     func restoreAnswerPermission(for peer: UUID) {
-        state.answers.permitted = UserDefaults.standard.string(forKey: Self.answerPeerKey) == peer.uuidString
+        state.answers.permitted = defaults.string(forKey: Self.answerPeerKey) == peer.uuidString
     }
 
     func restoreAnswerSettings() {
-        guard let bytes = UserDefaults.standard.data(forKey: Self.answerSettingsKey) else { return }
+        guard let bytes = defaults.data(forKey: Self.answerSettingsKey) else { return }
         do {
             let settings = try JSONDecoder().decode(AnswerSettings.self, from: bytes)
             guard settings.valid else { throw WireError.malformed }
             state.answers.settings = settings
         } catch {
-            UserDefaults.standard.removeObject(forKey: Self.answerPeerKey)
+            defaults.removeObject(forKey: Self.answerPeerKey)
             answerIssue("Review your Conversation Assist settings before enabling it again.")
         }
     }
@@ -48,9 +48,9 @@ extension GlassesRuntime {
                 answerIssue("Connect your glasses and sign in to RayNeo first.")
                 return
             }
-            UserDefaults.standard.set(id.uuidString, forKey: Self.answerPeerKey)
+            defaults.set(id.uuidString, forKey: Self.answerPeerKey)
         } else {
-            UserDefaults.standard.removeObject(forKey: Self.answerPeerKey)
+            defaults.removeObject(forKey: Self.answerPeerKey)
             endAnswers(reason: 14)
             cancelWake(.answers)
         }
@@ -71,7 +71,7 @@ extension GlassesRuntime {
         }
         let previous = state.answers.settings
         do {
-            UserDefaults.standard.set(try JSONEncoder().encode(settings), forKey: Self.answerSettingsKey)
+            defaults.set(try JSONEncoder().encode(settings), forKey: Self.answerSettingsKey)
         } catch {
             answerIssue("Couldn’t save Conversation Assist settings.")
             return

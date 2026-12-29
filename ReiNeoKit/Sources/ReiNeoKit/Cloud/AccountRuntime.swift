@@ -22,11 +22,12 @@ extension GlassesRuntime {
             restoringAccount = false
             drainWakes()
         }
-        state.account.voiceOverride = UserDefaults.standard.string(forKey: "speech.voiceLanguage")
+        state.account.voiceOverride = defaults.string(forKey: "speech.voiceLanguage")
         do {
             try await cloud.restore()
             state.account.configured = await cloud.configured
             state.account.email = await cloud.email
+            if state.account.email == nil { revokeCloudPermissions() }
             drainWakes()
             if !speechCapabilities.isEmpty { announceSpeech() }
             publish()
@@ -44,20 +45,26 @@ extension GlassesRuntime {
 
     public func login(email: String, password: String) async throws {
         try await cloud.login(email: email, password: password)
+        revokeCloudPermissions()
         state.account.email = await cloud.email
         announceSpeech()
         publish()
         Task { await refreshVoiceLanguages() }
     }
 
-    public func logout() async throws {
+    private func revokeCloudPermissions() {
         wakes.removeAll { $0.feature != .recording }
-        allowAnswers(false)
-        allowRewind(false)
-        allowLifeLog(false)
+        revokeSpeechPermission()
+        if state.answers.permitted { allowAnswers(false) }
+        if state.rewind.permitted { allowRewind(false) }
+        if state.lifeLog.permitted { allowLifeLog(false) }
         stopCloudSpeech(notify: true)
+    }
+
+    public func logout() async throws {
+        revokeCloudPermissions()
         try await cloud.logout()
-        stopCloudSpeech(notify: true)
+        revokeCloudPermissions()
         state.account.email = nil
         state.account.languages = []
         state.account.languageIssue = nil
@@ -85,7 +92,7 @@ extension GlassesRuntime {
             return
         }
         state.account.voiceOverride = choice
-        UserDefaults.standard.set(choice, forKey: "speech.voiceLanguage")
+        defaults.set(choice, forKey: "speech.voiceLanguage")
         publish()
     }
 }
