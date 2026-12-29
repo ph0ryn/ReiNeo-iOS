@@ -23,7 +23,8 @@ public struct GlassesInfo: Sendable, Equatable {
     public private(set) var screenOn: Bool?
     public private(set) var firmware: String?
     public private(set) var model: String?
-    public private(set) var caseFirmware: String?
+    public private(set) var chargingCase = ChargingCase()
+    public var caseFirmware: String? { chargingCase.firmware }
     public private(set) var storage: Storage?
     public private(set) var language: String?
     public private(set) var languages: [String] = []
@@ -50,7 +51,7 @@ public struct GlassesInfo: Sendable, Equatable {
     public private(set) var assistantEnabled: Bool?
     public private(set) var voiceLanguage: String?
     public private(set) var lifeLog: Bool?
-    public private(set) var caseBattery: Int?
+    public var caseBattery: Int? { chargingCase.battery }
     public private(set) var apps: [String] = []
     public internal(set) var capabilities: [String: String] = [:]
     public internal(set) var refreshedAt: Date?
@@ -91,7 +92,9 @@ public struct GlassesInfo: Sendable, Equatable {
             try applySettings(settings)
             hasSettings = true
             refreshedAt = .now
-        case 3, 6, 17, 21, 77, 100:
+        case 77:
+            try chargingCase.apply(body)
+        case 3, 6, 17, 21, 100:
             guard let payload = try body.nested("payload") else { return }
             let cmd = body["cmd"] as? String
             let value = payload["value"] as? Int
@@ -123,10 +126,6 @@ public struct GlassesInfo: Sendable, Equatable {
             case "crown_config":
                 naturalScroll = payload.flag("value")
                 if let data = try payload.nested("data") { updateCrown(data) }
-            case "glasses_box_state", "", nil:
-                guard message.type == 77 else { return }
-                let data = try payload.nested("data") ?? payload
-                if let level = data["boxBatteryLevel"] as? Int, (0...100).contains(level) { caseBattery = level }
             case "sync_apps" where message.type == 100:
                 guard let content = try payload.nested("data"),
                       let entries = content["apps"] as? [[String:Any]] else { throw WireError.malformed }
@@ -153,7 +152,7 @@ public struct GlassesInfo: Sendable, Equatable {
 
     private mutating func applySettings(_ settings: [String:Any]) throws {
         firmware = settings["firmwareVersion"] as? String
-        caseFirmware = settings["boxVersion"] as? String
+        if let version = settings["boxVersion"] as? String, !version.isEmpty { chargingCase.firmware = version }
         model = settings["productModel"] as? String
         language = settings["language"] as? String
         languages = settings["supportedLanguages"] as? [String] ?? []

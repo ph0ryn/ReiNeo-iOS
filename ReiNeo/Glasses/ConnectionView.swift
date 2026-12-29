@@ -121,7 +121,14 @@ struct ConnectionView: View {
                 Section("Device") {
                     if let model = model.info.model { LabeledContent("Model", value: model) }
                     if let fw = model.info.firmware { LabeledContent("Firmware", value: fw) }
-                    if let fw = model.info.caseFirmware { LabeledContent("Charging Case", value: fw) }
+                    if model.info.chargingCase.reported {
+                        NavigationLink {
+                            ChargingCaseView()
+                        } label: {
+                            LabeledContent("Charging Case", value: model.info.caseFirmware ?? "")
+                        }
+                        .accessibilityIdentifier("charging-case")
+                    }
                     if !model.info.capabilities.isEmpty {
                         NavigationLink("Capabilities") {
                             List(model.info.capabilities.keys.sorted(), id: \.self) { name in
