@@ -37,6 +37,10 @@ xcodebuild -project ReiNeo.xcodeproj -scheme ReiNeo \
 3. メールアドレスとパスワードでログインし、「Voice Language」で認識言語を選ぶ。グラスからの起動は「Live Translation」「Live Captions」「AI Assistant」「Conversation Assist」「Live Rewind」で個別に許可する。録音と Life Log の許可は各機能の画面で確認する。
 4. 設定変更後はグラスからの読み戻しを待つ。確認できない場合は「Refresh」で状態を取得し直し、意図した値か確認する。
 
+## 予定を共有する
+
+「Schedule」→「Choose Events」を開く。iOS ではイベントの読み取りに[カレンダーのフルアクセス](https://developer.apple.com/documentation/eventkit/accessing-the-event-store)が必要。送信対象を選び、「Include Titles」と「Include Locations」で内容を選ぶ。「Review」で置き換える予定の件数を確認する。「Share」または「Replace」を押すと、グラスの予定一覧を再照会して送る。ダッシュボードへ表示するには「Dashboard」で「Schedule」を追加する。
+
 ## Muse の接続
 
 1. 対応機を接続し、「Settings」→「Muse」で通信先を確認して「Allow Muse Link」を許可する。グラスが報告する「SDK Token」と「Muse App」の状態を確認する。

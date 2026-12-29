@@ -176,6 +176,8 @@ struct GlassesView: View {
                     RowLabel("To-Dos", "checklist", .blue)
                 }
                 .disabled(!model.connected)
+                ScheduleLink()
+                    .disabled(!model.connected)
                 NavigationLink {
                     StorageView()
                 } label: {

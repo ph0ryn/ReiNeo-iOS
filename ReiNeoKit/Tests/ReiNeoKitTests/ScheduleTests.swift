@@ -4,6 +4,18 @@ import Testing
 @testable import ReiNeoKit
 
 struct ScheduleTests {
+    @Test func sharedCopiesCanHideTitlesAndLocationsWithoutChangingCalendarEvents() throws {
+        let event = appointments(1)[0]
+        let hidden = event.forGlasses(titles: false, locations: false)
+        #expect(hidden.title == "Busy" && hidden.location.isEmpty)
+        #expect(hidden.start == event.start && hidden.end == event.end)
+        #expect(event.forGlasses(titles: true, locations: false).title == "First 0")
+        #expect(event.location == "Library")
+        let share = try ScheduleShare([hidden], excluding: [], now: now, calendar: calendar)
+        let text = try #require(share.packets.first?.text)
+        #expect(!text.contains("Library") && !text.contains("First"))
+    }
+
     let now = Date(timeIntervalSince1970: 1_730_563_200)
     var calendar: Calendar {
         var cal = Calendar(identifier: .gregorian)

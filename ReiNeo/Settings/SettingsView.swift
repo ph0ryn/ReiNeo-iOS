@@ -105,6 +105,7 @@ struct SettingsView: View {
                 .accessibilityIdentifier("walks")
             }
             Section("Connections") {
+                ScheduleLink()
                 NavigationLink {
                     MuseView()
                 } label: {

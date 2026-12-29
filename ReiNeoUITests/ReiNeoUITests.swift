@@ -123,6 +123,23 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertFalse(app.buttons["start-captions"].isEnabled)
     }
 
+    func testScheduleDoesNotPromptForCalendarAccessWithoutGlasses() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        let schedule = app.buttons["schedule"]
+        for _ in 0..<3 where !schedule.isHittable { app.swipeUp() }
+        XCTAssertTrue(schedule.waitForExistence(timeout: 3))
+        schedule.tap()
+        XCTAssertTrue(app.navigationBars["Schedule"].waitForExistence(timeout: 4))
+        let choose = app.buttons["choose-events"]
+        XCTAssertTrue(choose.exists)
+        XCTAssertFalse(choose.isEnabled)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        XCTAssertFalse(app.buttons["replace-schedule"].exists)
+    }
+
     func testMuseRequiresGlassesAndSeparateVoiceAccess() {
         continueAfterFailure = false
         let app = XCUIApplication()

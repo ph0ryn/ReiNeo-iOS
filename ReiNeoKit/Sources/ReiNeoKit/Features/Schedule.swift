@@ -23,6 +23,12 @@ public struct Appointment: Identifiable, Sendable, Equatable {
         guard let end = calendar.date(byAdding: .day, value: 2, to: today) else { return nil }
         return DateInterval(start: now, end: end)
     }
+
+    public func forGlasses(titles: Bool, locations: Bool) -> Self {
+        Self(
+            title: titles ? title : "Busy", location: locations ? location : "",
+            start: start, end: end, allDay: allDay)
+    }
 }
 
 public struct ScheduledItem: Sendable, Equatable, Identifiable {
