@@ -23,37 +23,9 @@ struct Message: Equatable, Sendable {
 
 extension Message {
     init(decoding bytes: Data) throws {
-        self.init(version: 0, type: 0)
-        var buffer = bytes
-        while !buffer.isEmpty {
-            let key = try buffer.varint()
-            guard key >= 8, key <= UInt32.max else { throw WireError.malformed }
-            let field = key >> 3
-            switch key & 7 {
-            case 0:
-                let raw = try buffer.varint()
-                guard [1, 2, 5, 6].contains(field) else { continue }
-                guard let value = UInt32(exactly: raw) else { throw WireError.malformed }
-                switch field {
-                case 1: version = value
-                case 2: type = value
-                case 5: sequence = value
-                default: mode = value
-                }
-            case 1: _ = try buffer.take(8)
-            case 2:
-                guard let length = Int(exactly: try buffer.varint()) else { throw WireError.tooLarge }
-                let value = try buffer.take(length)
-                if field == 3 {
-                    guard let string = String(data: value, encoding: .utf8) else { throw WireError.malformed }
-                    text = string
-                } else if field == 4 {
-                    data = Data(value)
-                }
-            case 5: _ = try buffer.take(4)
-            default: throw WireError.unsupported
-            }
-        }
+        let fields = try Protobuf(bytes)
+        try self.init(version: fields.unsigned(1), type: fields.unsigned(2), text: fields.text(3),
+                      data: fields.bytes(4), sequence: fields.unsigned(5), mode: fields.unsigned(6))
     }
 }
 
