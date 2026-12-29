@@ -184,6 +184,7 @@ actor RayNeoCloud {
             origin = route.origin
             service = .translation(settings, route.engine)
         case .assistant: service = .assistant
+        case .answers(_, let streaming): service = .answers(streaming: streaming)
         case .lifeLog(_, let task): service = .lifeLog(task)
         case .recognition: service = .recognition
         }

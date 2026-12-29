@@ -13,12 +13,13 @@ struct TranslationEngine: Equatable, Sendable {
 enum VoiceService: Equatable, Sendable {
     case translation(CaptionSettings, TranslationEngine)
     case assistant, recognition
+    case answers(streaming: Bool)
     case lifeLog(String)
     var number: UInt32 {
         switch self {
         case .translation: 6
         case .assistant: 8
-        case .recognition: 1
+        case .recognition, .answers: 1
         case .lifeLog: 9
         }
     }
@@ -26,7 +27,7 @@ enum VoiceService: Equatable, Sendable {
         switch self {
         case .translation: "TR_"
         case .assistant: "A2_"
-        case .recognition: "SR_"
+        case .recognition, .answers: "SR_"
         case .lifeLog: "AW_"
         }
     }
@@ -35,6 +36,7 @@ enum VoiceService: Equatable, Sendable {
 enum VoiceEvent: Sendable, Equatable {
     case ready
     case caption(CaptionLine)
+    case hint(AnswerHint)
     case transcript(String, final: Bool)
     case dictation(round: String, text: String, final: Bool)
     case answer(String, final: Bool)
@@ -110,15 +112,27 @@ struct VoiceWire: Sendable {
             config.string(13, "partial")
             body.integer(2, UInt32(1))
             body.blob(3, config)
-        case .recognition:
+        case .recognition, .answers:
             body.blob(1, header())
             body.integer(2, UInt32(1))
             config.integer(1, UInt32(1))
             config.integer(2, UInt32(16000))
-            config.integer(3, UInt32(1))
             config.integer(4, UInt32(16))
             config.string(5, language)
-            config.string(6, "TELEPROMPTER")
+            if case .answers(let streaming) = service {
+                config.integer(3, UInt32(2))
+                config.string(6, "MEETING_ASSISTANT")
+                for (index, role) in ["host", "guest"].enumerated() {
+                    var channel = Data()
+                    channel.string(1, role)
+                    channel.append(contentsOf: [16, UInt8(index)])
+                    config.blob(7, channel)
+                }
+                if streaming { config.integer(10, UInt32(1)) }
+            } else {
+                config.integer(3, UInt32(1))
+                config.string(6, "TELEPROMPTER")
+            }
             body.blob(3, config)
         case .assistant:
             // V2 uses the default request type (0) for configuration.
@@ -142,10 +156,10 @@ struct VoiceWire: Sendable {
         var body = Data()
         var input = Data()
         switch service {
-        case .translation, .recognition:
-            if service == .recognition { body.blob(1, header()) }
+        case .translation, .recognition, .answers:
+            if service.number == 1 { body.blob(1, header()) }
             body.integer(2, UInt32(2))
-            input.blob(service == .recognition ? 2 : 1, data)
+            input.blob(service.number == 1 ? 2 : 1, data)
             body.blob(4, input)
         case .assistant:
             body.integer(1, UInt32(1))
@@ -164,7 +178,7 @@ struct VoiceWire: Sendable {
     func finish() -> Data? {
         guard service != .assistant else { return nil }
         var body = Data()
-        if service == .recognition { body.blob(1, header()) }
+        if service.number == 1 { body.blob(1, header()) }
         if case .lifeLog = service {
             body.integer(1, UInt32(3))
         } else {
@@ -212,11 +226,12 @@ struct VoiceWire: Sendable {
             case 3: return [.ready]
             default: return []
             }
-        case .recognition:
+        case .recognition, .answers:
             switch try body.unsigned(2, as: UInt32.self) {
-            case 1: return try transcript(body.bytes(3))
+            case 1 where service == .recognition: return try transcript(body.bytes(3))
             case 3: return [.ready]
             case 4: return [.finished]
+            case 5 where service != .recognition: return try [.hint(AnswerHint.decode(Protobuf(body.bytes(3))))]
             default: return []
             }
         case .assistant:

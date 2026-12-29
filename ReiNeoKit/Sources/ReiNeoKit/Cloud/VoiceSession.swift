@@ -5,12 +5,13 @@ enum VoicePlan: Equatable, Sendable {
     case translation(CaptionSettings)
     case assistant(String)
     case recognition(String)
+    case answers(language: String, streaming: Bool)
     case lifeLog(language: String, task: String)
 
     var language: String {
         switch self {
         case .translation(let settings): settings.source
-        case .assistant(let value), .recognition(let value), .lifeLog(let value, _): value
+        case .assistant(let value), .recognition(let value), .lifeLog(let value, _), .answers(let value, _): value
         }
     }
 }
