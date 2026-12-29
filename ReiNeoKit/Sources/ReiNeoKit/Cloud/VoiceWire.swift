@@ -13,11 +13,13 @@ struct TranslationEngine: Equatable, Sendable {
 enum VoiceService: Equatable, Sendable {
     case translation(CaptionSettings, TranslationEngine)
     case assistant, recognition
+    case lifeLog(String)
     var number: UInt32 {
         switch self {
         case .translation: 6
         case .assistant: 8
         case .recognition: 1
+        case .lifeLog: 9
         }
     }
     var prefix: String {
@@ -25,6 +27,7 @@ enum VoiceService: Equatable, Sendable {
         case .translation: "TR_"
         case .assistant: "A2_"
         case .recognition: "SR_"
+        case .lifeLog: "AW_"
         }
     }
 }
@@ -33,6 +36,7 @@ enum VoiceEvent: Sendable, Equatable {
     case ready
     case caption(CaptionLine)
     case transcript(String, final: Bool)
+    case dictation(round: String, text: String, final: Bool)
     case answer(String, final: Bool)
     case speechBegan, speechEnded, thinking, responding, finished
 }
@@ -61,7 +65,11 @@ struct VoiceWire: Sendable {
     let service: VoiceService
     let language: String
     let account: String
-    let dialog = UUID().compact
+    private let exchange = UUID().compact
+    var dialog: String {
+        if case .lifeLog(let task) = service { return task }
+        return exchange
+    }
     let session = UUID().compact
 
     private func packet(_ payload: Data, kind: String, index: Int) -> Data {
@@ -118,11 +126,19 @@ struct VoiceWire: Sendable {
             config.integer(2, UInt32(16000))
             config.string(3, language)
             body.blob(2, config)
+        case .lifeLog(let task):
+            config.string(1, task)
+            config.integer(2, UInt32(1))
+            config.integer(3, UInt32(16000))
+            config.integer(4, UInt32(1))
+            config.string(5, language)
+            body.integer(1, UInt32(1))
+            body.blob(2, config)
         }
         return packet(body, kind: "C", index: 0)
     }
 
-    func audio(_ data: Data, index: Int) -> Data {
+    func audio(_ data: Data, index: Int, activity: VoiceActivity? = nil) -> Data {
         var body = Data()
         var input = Data()
         switch service {
@@ -135,6 +151,12 @@ struct VoiceWire: Sendable {
             body.integer(1, UInt32(1))
             input.blob(1, data)
             body.blob(3, input)
+        case .lifeLog:
+            body.integer(1, UInt32(2))
+            input.blob(1, data)
+            input.integer(3, UInt32(activity?.vpu == true ? 1 : 2))
+            if let activity { input.integer(4, UInt32(activity.vad ? 2 : 1)) }
+            body.blob(3, input)
         }
         return packet(body, kind: "A", index: index)
     }
@@ -143,7 +165,11 @@ struct VoiceWire: Sendable {
         guard service != .assistant else { return nil }
         var body = Data()
         if service == .recognition { body.blob(1, header()) }
-        body.integer(2, UInt32(3))
+        if case .lifeLog = service {
+            body.integer(1, UInt32(3))
+        } else {
+            body.integer(2, UInt32(3))
+        }
         return packet(body, kind: "E", index: 0)
     }
 
@@ -160,6 +186,17 @@ struct VoiceWire: Sendable {
         let payload = try packet.bytes(6)
         let body = try Protobuf(payload)
         switch service {
+        case .lifeLog:
+            let responses = try body.messages(2)
+            var events = try responses.map { item -> VoiceEvent in
+                let round = try item.stringOrNumber(4)
+                guard !round.isEmpty else { throw VoiceFailure.badReply }
+                return try .dictation(
+                    round: round, text: item.text(2), final: item.unsigned(3, as: UInt32.self) == 1)
+            }
+            if try body.unsigned(3, as: UInt32.self) == 1 { events.append(.finished) }
+            if events.isEmpty, try body.unsigned(1, as: UInt32.self) == 3 { events.append(.ready) }
+            return events
         case .translation:
             switch try body.unsigned(2, as: UInt32.self) {
             case 1:

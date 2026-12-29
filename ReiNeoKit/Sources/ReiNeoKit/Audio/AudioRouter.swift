@@ -124,14 +124,14 @@ final class AudioRouter {
     @discardableResult
     func forward(
         _ data: Data, from source: AudioSession, shareWithAssistant: Bool = true,
-        now: ContinuousClock.Instant = .now
+        now: ContinuousClock.Instant = .now, activity: VoiceActivity? = nil
     ) -> [AudioSession] {
         guard source == owner, !data.isEmpty, !interrupted else { return [] }
         var failed: [AudioSession] = []
         for (feature, consumer) in consumers {
             if !shareWithAssistant && feature == .assistant && source != consumer.session { continue }
             guard let feed = consumer.feed else { continue }
-            if !feed.send(data, at: now) {
+            if !feed.send(data, at: now, activity: activity) {
                 failed.append(consumer.session)
                 consumers[feature]?.feed = nil
                 consumers[feature]?.listening = false

@@ -1,6 +1,11 @@
 import Foundation
 import Synchronization
 
+struct VoiceActivity: Sendable, Equatable {
+    let vpu: Bool
+    let vad: Bool
+}
+
 /// A single consumer has a bounded queue. Revocation invalidates its buffered samples
 /// immediately, even though an AsyncStream normally drains before finishing.
 final class AudioFeed: AsyncSequence, Sendable {
@@ -10,9 +15,10 @@ final class AudioFeed: AsyncSequence, Sendable {
         case open, closed
         case failed(FeedError)
     }
-    fileprivate struct Sample: Sendable {
+    struct Sample: Sendable {
         let received: ContinuousClock.Instant
         let bytes: Data
+        let activity: VoiceActivity?
     }
 
     private let samples: AsyncStream<Sample>
@@ -32,7 +38,7 @@ final class AudioFeed: AsyncSequence, Sendable {
         }
     }
 
-    fileprivate func next(_ sample: Sample?) throws -> Data? {
+    fileprivate func next(_ sample: Sample?) throws -> Sample? {
         try Task.checkCancellation()
         return try status.withLock { state in
             switch state {
@@ -44,14 +50,14 @@ final class AudioFeed: AsyncSequence, Sendable {
                     state = .failed(.expired)
                     throw FeedError.expired
                 }
-                return sample.bytes
+                return sample
             }
         }
     }
 
-    func send(_ bytes: Data, at time: ContinuousClock.Instant) -> Bool {
+    func send(_ bytes: Data, at time: ContinuousClock.Instant, activity: VoiceActivity? = nil) -> Bool {
         guard isOpen else { return false }
-        switch sender.yield(Sample(received: time, bytes: bytes)) {
+        switch sender.yield(Sample(received: time, bytes: bytes, activity: activity)) {
         case .enqueued: return true
         case .dropped:
             close(.overrun)
@@ -72,6 +78,9 @@ final class AudioFeed: AsyncSequence, Sendable {
         fileprivate let feed: AudioFeed
         fileprivate var samples: AsyncStream<Sample>.Iterator
         mutating func next() async throws -> Data? {
+            try await nextSample()?.bytes
+        }
+        mutating func nextSample() async throws -> Sample? {
             let value = await samples.next()
             return try feed.next(value)
         }

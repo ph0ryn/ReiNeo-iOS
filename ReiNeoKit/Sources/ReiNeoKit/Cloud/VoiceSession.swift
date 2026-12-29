@@ -5,11 +5,12 @@ enum VoicePlan: Equatable, Sendable {
     case translation(CaptionSettings)
     case assistant(String)
     case recognition(String)
+    case lifeLog(language: String, task: String)
 
     var language: String {
         switch self {
         case .translation(let settings): settings.source
-        case .assistant(let value), .recognition(let value): value
+        case .assistant(let value), .recognition(let value), .lifeLog(let value, _): value
         }
     }
 }
@@ -137,11 +138,12 @@ struct VoiceSocket: Sendable {
                 }
                 tasks.addTask {
                     var index = 0
-                    for try await bytes in feed {
+                    var samples = feed.makeAsyncIterator()
+                    while let sample = try await samples.nextSample() {
                         try Task.checkCancellation()
                         guard feed.isOpen else { break }
                         index += 1
-                        try await send(wire.audio(bytes, index: index))
+                        try await send(wire.audio(sample.bytes, index: index, activity: sample.activity))
                     }
                     try Task.checkCancellation()
                     if let end = wire.finish() { try await send(end) }
