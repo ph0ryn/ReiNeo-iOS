@@ -34,6 +34,7 @@ public actor GlassesRuntime {
     var lastCaptionPackets: (sid: String, count: Int)?
     var assistant: AssistantSession?
     public nonisolated let scripts = ScriptLibrary()
+    public nonisolated let walks = WalkLibrary()
     var prompter: PromptSession?
     public nonisolated let recordings: RecordingLibrary
     var recording: RecordingSession?

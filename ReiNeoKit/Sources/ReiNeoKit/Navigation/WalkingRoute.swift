@@ -1,7 +1,7 @@
 import Foundation
 
 public enum WalkingRouteError: LocalizedError, Sendable {
-    case coordinate, name, shape, tooLong, invalidGPX
+    case coordinate, name, shape, tooLong, invalidGPX, largeGPX, inconsistent
 
     public var errorDescription: String? {
         switch self {
@@ -10,6 +10,8 @@ public enum WalkingRouteError: LocalizedError, Sendable {
         case .shape: "Choose at least two different points."
         case .tooLong: "Choose a shorter route with up to 4,096 points."
         case .invalidGPX: "Choose a GPX file containing a route or track."
+        case .largeGPX: "Choose a GPX file of up to 4 MB with up to 256 routes or track sections."
+        case .inconsistent: "The saved route didn’t match its file."
         }
     }
 }
@@ -33,6 +35,7 @@ public struct WalkingRoute: Equatable, Sendable, Identifiable {
     public let id: UUID
     public let name: String
     public let points: [GeoPoint]
+    public let distance: Double
     let polyline: String
     let hashString: String
     private let bounds: [String: Int]
@@ -47,6 +50,7 @@ public struct WalkingRoute: Equatable, Sendable, Identifiable {
         self.id = id
         self.name = name
         self.points = unique
+        distance = zip(unique, unique.dropFirst()).reduce(0) { $0 + $1.0.distance(to: $1.1) }
         self.polyline = Self.encode(unique)
         self.hashString = String(format: "%08x", NavigationFragments.crc32(Data("2\n\(polyline)".utf8)))
         var south = unique[0].latitudeE6
@@ -126,5 +130,27 @@ struct RouteIdentity: Equatable, Sendable {
     func matches(_ body: [String: Any]) -> Bool {
         body["sid"] as? String == sid && body["route_token"] as? String == token
             && body["route_generation"] as? Int == generation && body["route_revision"] as? Int == revision
+    }
+}
+
+extension GeoPoint: Codable {
+    private enum CodingKeys: CodingKey { case latitudeE6, longitudeE6 }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            latitude: Double(values.decode(Int.self, forKey: .latitudeE6)) / 1_000_000,
+            longitude: Double(values.decode(Int.self, forKey: .longitudeE6)) / 1_000_000)
+    }
+}
+
+extension WalkingRoute: Codable {
+    private enum CodingKeys: CodingKey { case id, name, points }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            id: values.decode(UUID.self, forKey: .id), name: values.decode(String.self, forKey: .name),
+            points: values.decode([GeoPoint].self, forKey: .points))
     }
 }
