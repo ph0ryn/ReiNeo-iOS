@@ -72,6 +72,16 @@ struct SettingsView: View {
             .disabled(!model.connected)
             Section {
                 NavigationLink {
+                    MacLinkView()
+                } label: {
+                    LabeledContent {
+                        Text(model.state.mac.status.label)
+                    } label: {
+                        RowLabel("Mac Link", "laptopcomputer", .gray)
+                    }
+                }
+                .accessibilityIdentifier("mac-link")
+                NavigationLink {
                     StorageView()
                 } label: {
                     RowLabel("Storage & Logs", "internaldrive.fill", .indigo)

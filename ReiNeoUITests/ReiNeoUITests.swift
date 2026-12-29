@@ -2,6 +2,20 @@ import XCTest
 
 @MainActor
 final class ReiNeoUITests: XCTestCase {
+    func testAnUnconfiguredMacCannotControlGlassesOrReceiveLogs() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        let row = app.buttons["mac-link"]
+        if !row.isHittable { app.swipeUp() }
+        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        row.tap()
+        XCTAssertTrue(app.buttons["import-mac"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.switches["mac-control"].exists)
+        XCTAssertFalse(app.switches["log-forwarding"].exists)
+    }
+
     func testGettingStartedAndAccountAccessWithoutHardware() {
         continueAfterFailure = false
         let app = XCUIApplication()

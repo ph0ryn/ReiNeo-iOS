@@ -59,22 +59,38 @@ struct Frame: Equatable, Sendable {
 }
 
 struct FrameDecoder {
+    struct Piece {
+        let result: Result<Frame, WireError>
+        var length: Int
+    }
+
     private var buffer = Data()
 
     mutating func append(_ bytes: Data) -> [Result<Frame, WireError>] {
+        pieces(bytes).map(\.result)
+    }
+
+    mutating func pieces(_ bytes: Data) -> [Piece] {
         buffer.append(bytes)
-        var results: [Result<Frame, WireError>] = []
+        var results: [Piece] = []
+        func malformed(_ count: Int) {
+            if results.last?.result == .failure(.malformed) {
+                results[results.count - 1].length += count
+            } else {
+                results.append(Piece(result: .failure(.malformed), length: count))
+            }
+        }
         while buffer.count >= 4 {
             let start = buffer.startIndex
             let magic = buffer.word(at: start)
             guard magic == 0xaa55 || magic == 0x55aa else {
                 buffer.removeFirst()
-                if results.last != .failure(.malformed) { results.append(.failure(.malformed)) }
+                malformed(1)
                 continue
             }
             let size = Int(buffer.word(at: start + 2))
             guard size >= 4 else {
-                results.append(.failure(.malformed))
+                malformed(2)
                 buffer.removeFirst(2)
                 continue
             }
@@ -82,19 +98,22 @@ struct FrameDecoder {
             defer { buffer.removeFirst(size + 6) }
             let body = buffer[start + 4..<start + 4 + size]
             guard Frame.checksum(body) == buffer.word(at: body.endIndex) else {
-                results.append(.failure(.checksum))
+                results.append(Piece(result: .failure(.checksum), length: size + 6))
                 continue
             }
             let flags = buffer[start + 6]
             let bus = start + 7 + Int((flags & 2) >> 1) + Int(flags >> 5)
             guard bus < body.endIndex else {
-                results.append(.failure(.malformed))
+                malformed(size + 6)
                 continue
             }
-            results.append(.success(Frame(
-                number: body.word(at: body.startIndex), bus: body[bus],
-                payload: Data(body[(bus + 1)...]), needsAck: flags & 1 != 0, isAck: magic == 0x55aa
-            )))
+            results.append(
+                Piece(
+                    result: .success(
+                        Frame(
+                            number: body.word(at: body.startIndex), bus: body[bus],
+                            payload: Data(body[(bus + 1)...]), needsAck: flags & 1 != 0, isAck: magic == 0x55aa
+                        )), length: size + 6))
         }
         return results
     }

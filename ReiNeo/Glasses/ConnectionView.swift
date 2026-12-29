@@ -92,6 +92,8 @@ struct ActivityView: View {
 
 struct StorageView: View {
     @Environment(GlassesModel.self) private var model
+    @State private var deleting = false
+    private var mac: MacState { model.state.mac }
     var body: some View {
         List {
             Section("Glasses") {
@@ -109,14 +111,36 @@ struct StorageView: View {
                 }
             }
             Section("This iPhone") {
+                LabeledContent(
+                    "Communication Logs",
+                    value: ByteCountFormatter.string(fromByteCount: mac.stats.bytes, countStyle: .file))
+                LabeledContent("Waiting for Mac", value: "\(mac.stats.pending)")
+                LabeledContent("Sent to Mac", value: "\(mac.stats.sent)")
+                if mac.stats.omitted > 0 { LabeledContent("Excluded Ranges", value: "\(mac.stats.omitted)") }
+                if mac.missed > 0 { LabeledContent("Missed Events", value: "\(mac.missed)") }
                 NavigationLink {
                     ActivityView()
                 } label: {
                     LabeledContent("Recent Activity", value: "\(model.state.diagnostics.count)")
                 }
             }
+            Section {
+                Button("Delete Sent Logs", role: .destructive) { deleting = true }
+                    .disabled(mac.stats.sent == 0)
+            } footer: {
+                Text(
+                    "Only logs acknowledged by your Mac are removed. This keeps pending records, the Mac archive and the glasses unchanged."
+                )
+            }
+            if let issue = mac.error { Text(issue).foregroundStyle(.red) }
         }
         .navigationTitle("Storage & Logs")
+        .confirmationDialog(
+            "Delete \(mac.stats.sent) sent records from this iPhone?", isPresented: $deleting,
+            titleVisibility: .visible
+        ) {
+            Button("Delete Sent Logs", role: .destructive) { Task { await model.runtime.clearSentLogs() } }
+        }
         .toolbar { RefreshButton() }
     }
 }

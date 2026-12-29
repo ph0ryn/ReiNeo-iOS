@@ -2,7 +2,10 @@ import Foundation
 
 public enum Connection: Sendable, Equatable {
     case unpaired, scanning
-    case connecting(String), authenticating(String), connected(String), disconnected(String)
+    case connecting(String)
+    case authenticating(String)
+    case connected(String)
+    case disconnected(String)
 
     public var name: String? {
         switch self {
@@ -28,6 +31,7 @@ public struct GlassesState: Sendable, Equatable {
     public internal(set) var connection: Connection = .unpaired
     public internal(set) var info = GlassesInfo()
     public internal(set) var account = AccountState()
+    public internal(set) var mac = MacState()
     public internal(set) var toDos = ToDoList()
     public internal(set) var lastLauncherRequest: [String]?
     public internal(set) var pendingChange: DeviceChange?

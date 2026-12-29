@@ -6,7 +6,7 @@ public actor GlassesRuntime {
     private var observers: [UUID: AsyncStream<GlassesState>.Continuation] = [:]
     private let commands = AsyncStream<LinkCommand>.makeStream()
     private let keychain = Keychain()
-    let cloud = RayNeoCloud(vault:Keychain())
+    let cloud = RayNeoCloud(vault: Keychain())
     private let logger = Logger(subsystem: "dev.ph0ryn.ReiNeo", category: "Runtime")
     private var registration: Registration?
     private var selected: Peer?
@@ -19,12 +19,19 @@ public actor GlassesRuntime {
     var verification: Task<Void, Never>?
     var initialSync: Task<Void, Never>?
     var toDoSync: ToDoSync?
+    var macPreferences: RelayPreferences?
+    var macGeneration = UUID()
+    var remoteControl = RelayControl()
+    var recorder: AsyncStream<RelayInput>.Continuation?
+    var droppedRecords = 0
+    var recorderQueueDepth = 0
 
     public init() {}
 
     nonisolated var output: AsyncStream<LinkCommand> { commands.stream }
 
     func start() {
+        startRecorder()
         Task { await restoreAccount() }
         do {
             if let saved = try keychain.read(.registration, as: Registration.self) {
@@ -66,8 +73,10 @@ public actor GlassesRuntime {
     func request(_ command: LinkCommand) { commands.continuation.yield(command) }
 
     func log(_ text: String) {
-        logger.info("\(text, privacy: .public)")
-        let entry = Diagnostic(id: UUID(), date: .now, connection: device?.id, message: text)
+        let message = TraceCapture.sensitive(text) ? "Authentication data excluded" : text
+        logger.info("\(message, privacy: .private)")
+        let entry = Diagnostic(id: UUID(), date: .now, connection: device?.id, message: message)
+        if state.mac.logs { record(.diagnostic(entry)) }
         state.diagnostics.append(entry)
         if state.diagnostics.count > 80 { state.diagnostics.removeFirst() }
     }
@@ -117,7 +126,10 @@ public actor GlassesRuntime {
             request(.cancel(device.id))
             endConnection()
         }
-        guard registration.confirmed else { findGlasses(); return }
+        guard registration.confirmed else {
+            findGlasses()
+            return
+        }
         selected = nil
         connect(Peer(id: registration.id, name: registration.name))
     }
@@ -133,6 +145,7 @@ public actor GlassesRuntime {
     public func setForeground(_ foreground: Bool) {
         guard active != foreground else { return }
         active = foreground
+        if foreground { record(.foreground) }
         log(foreground ? "App active" : "App in background")
         if device?.isReady == true { sendForeground() }
         publish()
@@ -165,7 +178,10 @@ public actor GlassesRuntime {
             stopSearching()
             if state.nearby.isEmpty { report("No glasses found. Put your glasses in pairing mode and try again.") }
         case .opened(let id, let peer):
-            guard peer.id == (selected?.id ?? registration?.id) else { request(.cancel(id)); return }
+            guard peer.id == (selected?.id ?? registration?.id) else {
+                request(.cancel(id))
+                return
+            }
             cancelRetry()
             if device != nil { endConnection() }
             device = DeviceSession(id: id, peer: peer, saved: registration, selected: selected?.id == peer.id)
@@ -191,6 +207,9 @@ public actor GlassesRuntime {
             if case .bytes(.mfi, _) = input {
                 guard case .connected = state.accessory else { return }
             }
+            if case .bytes(let link, let bytes) = input, state.mac.enabled {
+                record(.bytes(id, link, .received, bytes, .now))
+            }
             do {
                 for action in try device.accept(input) { try apply(action, to: device) }
             } catch {
@@ -198,17 +217,19 @@ public actor GlassesRuntime {
             }
         case .accessory(let id, let status):
             guard let device, device.id == id else { return }
-            if case .connected = status {} else {
+            if case .connected = status {
+            } else {
                 device.reset(.mfi)
                 state.mfiVerified = false
             }
             state.accessory = status
+            notifyMac()
             log("MFi: \(status)")
             if case .connected = status { send(6, Data(#"{"type":1}"#.utf8), on: .mfi) }
         case .ancs(let id, let allowed):
             if device?.id == id { state.ancs = allowed }
-        case .written:
-            break
+        case .written(let id, let link, let bytes):
+            if state.mac.enabled && device?.id == id { record(.bytes(id, link, .written, bytes, .now)) }
         case .diagnostic(let text):
             log(text)
         }
@@ -234,6 +255,7 @@ public actor GlassesRuntime {
             retryDelay = 2
             selected = nil
             state.connection = .connected(session.peer.name)
+            notifyMac()
             log("Glasses authenticated")
             request(.monitorAccessory(id, session.peer, session.serial))
             sendForeground()
@@ -311,6 +333,7 @@ public actor GlassesRuntime {
         state.accessory = .disconnected
         state.mfiVerified = false
         state.connection = registration.map { .disconnected($0.name) } ?? .unpaired
+        notifyMac()
     }
 
     func send(_ bus: UInt8, _ payload: Data, on link: Link = .ble, needsAck: Bool = true) {

@@ -3,7 +3,11 @@ import Foundation
 /// Transport messages here use singular unsigned integers, UTF-8 strings and byte fields.
 /// Unknown fixed-width fields are skipped according to the protobuf wire type.
 struct Protobuf {
-    private enum Field { case integer(UInt64), bytes(Data), skipped }
+    private enum Field {
+        case integer(UInt64)
+        case bytes(Data)
+        case skipped
+    }
     private var fields: [Int: Field] = [:]
     let fieldCount: Int
 
@@ -16,11 +20,15 @@ struct Protobuf {
             let field = Int(key >> 3)
             switch key & 7 {
             case 0: fields[field] = .integer(try buffer.varint())
-            case 1: _ = try buffer.take(8); fields[field] = .skipped
+            case 1:
+                _ = try buffer.take(8)
+                fields[field] = .skipped
             case 2:
                 guard let length = Int(exactly: try buffer.varint()) else { throw WireError.tooLarge }
                 fields[field] = .bytes(Data(try buffer.take(length)))
-            case 5: _ = try buffer.take(4); fields[field] = .skipped
+            case 5:
+                _ = try buffer.take(4)
+                fields[field] = .skipped
             default: throw WireError.unsupported
             }
             count += 1
@@ -29,6 +37,10 @@ struct Protobuf {
     }
 
     var onlyField: Int? { fieldCount == 1 ? fields.keys.first : nil }
+
+    func containsOnlySingularFields(in range: ClosedRange<Int>) -> Bool {
+        fieldCount == fields.count && fields.keys.allSatisfy(range.contains)
+    }
 
     func unsigned<T: UnsignedInteger>(_ number: Int, as type: T.Type = T.self) throws -> T {
         guard let field = fields[number] else { return 0 }
