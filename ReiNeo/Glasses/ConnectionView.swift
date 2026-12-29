@@ -43,6 +43,22 @@ struct ConnectionView: View {
                 )
             }
             if model.connected {
+                Section {
+                    let details = model.state.maintenance
+                    if let version = details.version { LabeledContent("System", value: version) }
+                    if let power = details.battery { LabeledContent("Battery", value: "\(power)%") }
+                    if let idle = details.idle { LabeledContent("Activity", value: idle ? "Idle" : "Busy") }
+                    if details.checking {
+                        ProgressView("Checking glasses…")
+                    } else {
+                        Button("Read System Status", systemImage: "cpu") {
+                            Task { await model.runtime.readMaintenanceInfo() }
+                        }
+                    }
+                    if details.timedOut { Text("Some details weren’t reported.").foregroundStyle(.secondary) }
+                } header: {
+                    Text("Glasses System")
+                }
                 Section("Device") {
                     if let model = model.info.model { LabeledContent("Model", value: model) }
                     if let fw = model.info.firmware { LabeledContent("Firmware", value: fw) }

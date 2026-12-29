@@ -20,6 +20,7 @@ public actor GlassesRuntime {
     var initialSync: Task<Void, Never>?
     var toDoSync: ToDoSync?
     var logJob: GlassesLogJob?
+    var maintenanceTimer: Task<Void, Never>?
     var notificationCheck: Task<Void, Never>?
     var macPreferences: RelayPreferences?
     var macGeneration = UUID()
@@ -319,6 +320,8 @@ public actor GlassesRuntime {
 
     private func endConnection() {
         disconnectGlassesLogs()
+        maintenanceTimer?.cancel()
+        state.maintenance = MaintenanceInfo()
         cancelToDos()
         state.toDos.items.removeAll()
         cancelRetry()
@@ -357,6 +360,8 @@ public actor GlassesRuntime {
                 try handleCapabilities(packet, on: link)
             case .message(11, let message):
                 acceptLogStatus(message)
+            case .message(9, let message):
+                try handleMaintenance(message)
             case .transfer(17, let packet):
                 acceptLogTransfer(packet)
             case .message(15, let message):
