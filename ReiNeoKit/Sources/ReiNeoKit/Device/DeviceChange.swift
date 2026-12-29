@@ -31,7 +31,8 @@ public enum DeviceChange: Sendable, Equatable {
         switch self {
         case .brightness(let level, let automatic):
             guard (0...34).contains(level) else { throw Issue.unsupported }
-            return try .command(2, "brightness_change", value: level, mode: automatic ? 2 : 1)
+            // A write uses 1 for automatic and 2 for manual. Verify with generalStatus.
+            return try .command(2, "brightness_change", value: level, mode: automatic ? 1 : 2)
         case .language(let code):
             guard info.languages.contains(code) else { throw Issue.unsupported }
             return try .command(5, "language_change", data: Message.json(["currentLang": code]))

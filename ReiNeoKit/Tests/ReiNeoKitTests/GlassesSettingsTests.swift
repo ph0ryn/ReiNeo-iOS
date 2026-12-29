@@ -3,6 +3,14 @@ import Testing
 @testable import ReiNeoKit
 
 struct GlassesSettingsTests {
+    @Test func outgoingBrightnessModesAreDifferentFromIncomingReports() throws {
+        let state = GlassesInfo()
+        let automatic = try DeviceChange.brightness(1, automatic:true).message(for:state)
+        let manual = try DeviceChange.brightness(2, automatic:false).message(for:state)
+        #expect(try automatic.object().nested("payload")?["mode"] as? Int == 1)
+        #expect(try manual.object().nested("payload")?["mode"] as? Int == 2)
+    }
+
     let status = Message(type: 1, text: """
     {"generalStatus":{"battery":91,"brightness":5,"automaticBrightness":true,"isCharging":false,
       "focusMode":{"enable":0,"enableGlassClose":1,"policy":{"auto":0,"begin":"11:00","end":"13:00","weekday":[1,4]}}}}
