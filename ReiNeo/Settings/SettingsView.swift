@@ -122,6 +122,7 @@ struct SettingsView: View {
                 } label: {
                     RowLabel("Display & Brightness", "sun.max.fill", .blue)
                 }
+                DashboardLink()
                 NavigationLink {
                     MotionView()
                 } label: {

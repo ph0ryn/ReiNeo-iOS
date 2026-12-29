@@ -166,6 +166,7 @@ struct GlassesView: View {
                         }
                     }
                     FocusControl()
+                    DashboardLink()
                 }
             }
             Section {
