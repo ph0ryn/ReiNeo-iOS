@@ -1,0 +1,90 @@
+import Foundation
+import Testing
+
+@testable import ReiNeoKit
+
+struct CaptionProtocolTests {
+    let sid = "session-1"
+    @Test func acceptsAGlassesRequestWithoutAnInnerVersionAndReturnsCompleteSettings() throws {
+        let json =
+            #"{"sid":"session-1","trigger":2,"code":0,"force":false,"settings":{"mode":"classic"},"runtime":{}}"#
+        let packet = try CaptionEvent(Message(type: 1, text: json))
+        #expect(packet == .start(sid))
+        let preferences = CaptionSettings(source: "en-US", target: "ja-JP", bilingual: true)
+        let result = try CaptionWire.startResponse(sid, code: 1, settings: preferences)
+        let body = try result.object()
+        #expect(result.type == 2)
+        #expect(body["sid"] as? String == sid && body["currentStep"] as? Int == 1000)
+        #expect(body["stepSet"] as? [Int] == [1, 2, 3, 4, 5])
+        let settings = try #require(try body.nested("final_settings"))
+        #expect(settings["mode"] as? String == "bilingual")
+        #expect(settings["language_pair_arrow"] as? String == "one-way")
+        #expect(
+            settings["source_language"] as? String == "en-US" && settings["target_language"] as? String == "ja-JP")
+        let runtime = try #require(try body.nested("runtime"))
+        #expect(runtime["recent_source_languages"] as? [String] == [])
+        #expect(runtime["shortcut_action"] as? String == "pickup")
+        let start = try CaptionWire.start(sid, settings: preferences).object()
+        #expect(start["trigger"] as? Int == 1 && start["audio_source"] == nil)
+        #expect(throws: (any Error).self) { try CaptionEvent(Message(type: 1, object: ["sid": "", "trigger": 2])) }
+    }
+
+    @Test func aRevisionAndSequenceIdentifyAudioBeforeItCanReachAnyConsumer() throws {
+        var stream = CaptionStream(sid: sid)
+        func frame(_ seq: Int, _ revision: Int, _ name: String = "session-1") throws -> CaptionEvent {
+            try CaptionEvent(
+                Message(
+                    type: 14, object: ["sid": name, "seq": seq, "stream_revision": revision], data: Data([1, 2, 3]))
+            )
+        }
+        #expect(try stream.accept(frame(3, 1)) == Data([1, 2, 3]))
+        #expect(try stream.accept(frame(3, 1)) == nil)
+        #expect(try stream.accept(frame(2, 1)) == nil)
+        #expect(try stream.accept(frame(4, 1, "old")) == nil)
+        #expect(try stream.accept(frame(1, 2)) != nil)
+        #expect(try stream.accept(frame(5, 1)) == nil)
+        #expect(stream.revision == 2)
+    }
+
+    @Test func partialTextReusesTheSameSegmentAndFinalTextSealsIt() throws {
+        var stream = CaptionStream(sid: sid)
+        let partial = CaptionLine(round: "one", original: "H", translation: "", final: false)
+        let firstMessage = try stream.render(partial, bilingual: true)
+        let first = try #require(firstMessage)
+        #expect(first.type == 12)
+        let next = try CaptionEvent(
+            Message(type: 14, object: ["sid": sid, "seq": 0, "stream_revision": 1], data: Data([1])))
+        _ = stream.accept(next)
+        let final = CaptionLine(round: "one", original: "Hello", translation: "こんにちは", final: true)
+        let lastMessage = try stream.render(final, bilingual: true)
+        let last = try #require(lastMessage)
+        let body = try last.object()
+        #expect(last.type == 16 && body["display_mode"] as? Int == 2 && body["status"] as? Int == 1)
+        #expect(try body.nested("content")?["segment_id"] as? Int == 1)
+        #expect(try stream.render(partial, bilingual: true) == nil)
+        #expect(try stream.render(final, bilingual: true) == nil)
+        let line = CaptionLine(round: "two", original: "Yes", translation: "はい", final: true)
+        let classicMessage = try stream.render(line, bilingual: false)
+        let classic = try #require(classicMessage)
+        #expect(classic.type == 15)
+        #expect(try classic.object().nested("content")?["target_translation"] as? String == "はい")
+        #expect(stream.completed == [final, line])
+    }
+
+    @Test func controlsAndAssistantWakesRecognizeDedicatedAndSharedInput() throws {
+        #expect(try CaptionEvent(CaptionWire.control(sid, reason: 8)) == .pause(sid))
+        #expect(try CaptionEvent(CaptionWire.control(sid, reason: 9)) == .resume(sid))
+        #expect(try CaptionEvent(CaptionWire.control(sid, reason: 2)) == .stop(sid))
+        #expect(try AssistantEvent(Message(type: 1, object: ["rc": 1])) == .prepare)
+        #expect(try AssistantEvent(Message(type: 1, object: ["rc": 3])) == .wake(nil))
+        #expect(try AssistantEvent(Message(type: 1, object: ["rc": 7, "mode": 2])) == .wake(.captions))
+        #expect(throws: WireError.self) { try AssistantEvent(Message(type: 1, object: ["rc": 7, "mode": 4])) }
+        let data = Data(repeating: 9, count: 480)
+        #expect(try AssistantEvent(Message(type: 3, data: data)) == .audio(data))
+        let answer = try AssistantWire.answer(
+            sid: sid, round: "1", question: "How far?", text: "19 km", final: true)
+        #expect(answer.type == 32)
+        #expect(try answer.object().nested("answer")?["isFinal"] as? Bool == true)
+        #expect(try AssistantWire.asr("test", final: true).object()["final"] as? Bool == true)
+    }
+}
