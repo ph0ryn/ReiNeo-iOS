@@ -27,6 +27,16 @@ final class GlassesModel {
         return state.systemSetup == .authorizationRequired || state.systemSetup == .unavailable
     }
 
+    var showingNearby = false
+
+    func findGlasses() {
+        if setup.canBrowseAuthorized && state.systemSetup != .authorizationRequired {
+            showingNearby = true
+        } else {
+            setup.find()
+        }
+    }
+
     func apply(_ change: DeviceChange) {
         Task { await runtime.change(change) }
     }
@@ -41,6 +51,7 @@ struct RootView: View {
     }
 
     var body: some View {
+        @Bindable var model = model
         TabView {
             Tab("Glasses", systemImage: "eyeglasses") {
                 NavigationStack { GlassesView() }
@@ -52,10 +63,23 @@ struct RootView: View {
                 NavigationStack { SettingsView() }
             }
         }
-        .environment(model)
         .task { await model.observe() }
         .onChange(of: scene == .active ? model.state.systemSetup : .unavailable, initial: true) { _, setup in
             model.setup.activateIfNeeded(setup)
+        }
+        .sheet(isPresented: $model.showingNearby, onDismiss: { Task { await model.runtime.stopSearching() } }) {
+            NearbyView()
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .environment(model)
+        .alert(
+            "Glasses Setup",
+            isPresented: Binding(get: { model.setup.issue != nil }, set: { if !$0 { model.setup.issue = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.setup.issue ?? "")
         }
         .alert(
             "Start Walking Directions?",

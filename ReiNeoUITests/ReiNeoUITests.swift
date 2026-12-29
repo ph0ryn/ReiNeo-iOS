@@ -364,6 +364,48 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Sign in with Apple"].exists)
     }
 
+    func testSearchDistinguishesVoiceTranslationAndGlassesLanguage() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 3))
+        search.tap()
+        search.typeText("language")
+        let display = app.buttons["glasses-language"]
+        XCTAssertTrue(display.waitForExistence(timeout: 3))
+        XCTAssertFalse(display.isEnabled)
+        XCTAssertTrue(app.buttons["translation"].isEnabled)
+        XCTAssertFalse(app.buttons["account"].exists)
+        let voice = app.buttons["voice-language"]
+        XCTAssertTrue(voice.isEnabled)
+        voice.tap()
+        XCTAssertTrue(app.navigationBars["Voice Language"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["voice-ja-JP"].exists)
+    }
+
+    func testSettingsSearchFindsNestedControlsWithoutStartingPairing() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 3))
+        search.tap()
+        search.typeText("double tap")
+        let crown = app.buttons["motion"]
+        XCTAssertTrue(crown.waitForExistence(timeout: 3))
+        XCTAssertFalse(crown.isEnabled)
+        XCTAssertFalse(app.buttons["translation"].exists)
+        search.buttons.firstMatch.tap()
+        search.typeText("bluetooth")
+        XCTAssertTrue(app.buttons["connection"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["connection"].label.contains("Find Nearby Glasses"))
+        XCTAssertFalse(crown.exists)
+        XCTAssertFalse(app.buttons["Search Again"].exists)
+    }
+
     func testVoiceLanguageIsAvailableWithLargeText() {
         continueAfterFailure = false
         let app = XCUIApplication()

@@ -16,6 +16,8 @@ ReiNeo は RayNeo iO 用の iPhone アプリである。グラスの登録、各
 
 背景は無地とし、タブバーやツールバー、シートの操作部分に [Liquid Glass](https://developer.apple.com/design/human-interface-guidelines/materials) を使う。グラスの画像や画面プレビューは表示しない。
 
+「Settings」の検索では、項目名のほか「Double Tap」「Auto-Lock」のような設定内容や言語名でも探せる。「Bluetooth」から未登録時は「Find Nearby Glasses」、登録後は「Connection Details」を開ける。検索しただけでペアリングは始まらない。グラスの接続が必要な項目は、未接続の間も無効な状態で表示する。
+
 ### グラスの接続と待機画面
 
 | 状態 | 「グラス」タブでできること |

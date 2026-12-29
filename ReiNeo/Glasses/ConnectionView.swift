@@ -3,7 +3,6 @@ import SwiftUI
 
 struct ConnectionView: View {
     @Environment(GlassesModel.self) private var model
-    let repair: () -> Void
 
     @ViewBuilder private var systemSetup: some View {
         switch model.state.systemSetup {
@@ -58,7 +57,8 @@ struct ConnectionView: View {
                     .disabled(model.state.pendingChange != nil)
                 }
                 if !model.connected {
-                    Button("Find Nearby Glasses", systemImage: "magnifyingglass", action: repair)
+                    Button("Find Nearby Glasses", systemImage: "magnifyingglass", action: model.findGlasses)
+                        .disabled(model.setup.showing || model.state.systemSetup.waitingForPicker)
                 }
             }
             systemSetup
