@@ -43,6 +43,7 @@ extension GlassesRuntime {
         state.info = updated
         if updated.microphone == false {
             stopCloudSpeech(notify: true)
+            stopRecording()
         } else if updated.assistantEnabled == false {
             endAssistant(reason: 1)
         }

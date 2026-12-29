@@ -2,6 +2,22 @@ import XCTest
 
 @MainActor
 final class ReiNeoUITests: XCTestCase {
+    func testRecordingLibraryIsAvailableOfflineWithIndependentConsent() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        let recordings = app.buttons["recordings"]
+        if !recordings.isHittable { app.swipeUp() }
+        XCTAssertTrue(recordings.waitForExistence(timeout: 3))
+        recordings.tap()
+        XCTAssertTrue(app.navigationBars["Recordings"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.switches["allow-recording"].exists)
+        XCTAssertTrue(app.buttons["start-recording"].exists)
+        XCTAssertFalse(app.buttons["start-recording"].isEnabled)
+        XCTAssertTrue(app.staticTexts["No Recordings"].waitForExistence(timeout: 3))
+    }
+
     func testWriteReadAndDeleteAnOfflineTeleprompterScript() {
         continueAfterFailure = false
         let app = XCUIApplication()

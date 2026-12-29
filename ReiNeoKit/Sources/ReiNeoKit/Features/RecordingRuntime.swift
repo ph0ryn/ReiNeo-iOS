@@ -1,0 +1,345 @@
+import Foundation
+
+public struct RecordingState: Sendable, Equatable {
+    public enum Phase: Sendable, Equatable {
+        case idle, preparing, starting, recording, pausing, paused, resuming, stopping
+    }
+    public internal(set) var phase: Phase = .idle
+    public internal(set) var allowFromGlasses = false
+    public internal(set) var seconds = 0
+    public internal(set) var markers = 0
+    public internal(set) var inventory: RecordingInventory?
+    public internal(set) var pendingSaves = 0
+    public internal(set) var revision = 0
+    public internal(set) var issue: String?
+}
+
+final class RecordingSession {
+    let request: RecordingStart
+    let audio: AudioSession
+    let link: Link
+    let fromGlasses: Bool
+    var sink: RecordingSink?
+    var deadline: Task<Void, Never>?
+    var samples = 0
+
+    init(request: RecordingStart, audio: AudioSession, link: Link, fromGlasses: Bool) {
+        self.request = request
+        self.audio = audio
+        self.link = link
+        self.fromGlasses = fromGlasses
+    }
+}
+
+extension GlassesRuntime {
+    private static let recordingKey = "recording.allowFromGlasses"
+
+    func restoreRecordingPreferences() {
+        state.recording.allowFromGlasses = UserDefaults.standard.bool(forKey: Self.recordingKey)
+    }
+
+    public func allowRecordingFromGlasses(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: Self.recordingKey)
+        state.recording.allowFromGlasses = enabled
+        state.recording.issue = nil
+        if !enabled, recording?.fromGlasses == true { stopRecording() }
+        publish()
+    }
+
+    public func checkRecordings() {
+        guard state.connection.ready else { return }
+        sendSpeech(14, on: .ble, try RecordingWire.inventory())
+    }
+
+    public func deleteRecording(_ id: UUID) async throws {
+        try await recordings.delete(id)
+        state.recording.revision += 1
+        publish()
+    }
+
+    public func startRecording() {
+        guard state.connection.ready, recording == nil else { return }
+        beginRecording(RecordingStart(), on: state.mfiVerified ? .mfi : .ble, fromGlasses: false)
+    }
+
+    private func beginRecording(_ request: RecordingStart, on link: Link, fromGlasses: Bool) {
+        guard let audio else { return }
+        func decline(_ code: Int, _ reason: String) {
+            if fromGlasses { sendSpeech(14, on: link, try request.message(result: code)) }
+            recordingIssue(reason)
+        }
+        guard !fromGlasses || state.recording.allowFromGlasses else {
+            decline(20, "Allow starts from your glasses in Recordings.")
+            return
+        }
+        guard state.info.microphone == true else {
+            decline(21, "Allow microphone access on your glasses.")
+            return
+        }
+        guard recording == nil else {
+            decline(20, "A recording is already in progress.")
+            return
+        }
+        let session: RecordingSession
+        do {
+            let allocation = try audio.start(.recording)
+            guard !allocation.duplicate else { return }
+            // Write to the local spool directly. Only an active assistant needs a live feed.
+            audio.stopListening(allocation.session)
+            audio.pause(allocation.session)
+            session = RecordingSession(
+                request: request, audio: allocation.session, link: link, fromGlasses: fromGlasses)
+        } catch {
+            decline(20, "Another feature is using the glasses microphone.")
+            return
+        }
+        recording = session
+        state.recording.issue = nil
+        state.recording.seconds = 0
+        state.recording.markers = 0
+        checkRecordings()
+        setRecordingPhase(.preparing)
+        let key = session.audio
+        Task { await prepareRecording(key) }
+    }
+
+    private func prepareRecording(_ key: AudioSession) async {
+        guard let session = recording, session.audio == key else { return }
+        let request = session.request
+        let link = session.link
+        let fromGlasses = session.fromGlasses
+        do {
+            let sink = try await recordings.begin(kind: .recording)
+            guard let current = recording, current.audio == key else {
+                sink.finish(complete: false)
+                _ = try await sink.result.value
+                return
+            }
+            current.sink = sink
+            state.recording.pendingSaves += 1
+            if fromGlasses {
+                sendSpeech(14, on: link, try request.message(result: 1))
+                setRecordingPhase(.recording)
+            } else {
+                sendSpeech(14, on: link, try request.message())
+                setRecordingPhase(.starting)
+            }
+            let result = await sink.result.result
+            state.recording.pendingSaves -= 1
+            if try result.get() != nil { state.recording.revision += 1 }
+            publish()
+        } catch {
+            if recording?.audio == key {
+                if state.recording.phase == .preparing {
+                    if fromGlasses { sendSpeech(14, on: link, try request.message(result: 3)) }
+                } else {
+                    sendSpeech(14, on: link, try RecordingWire.Control.stop.message(request.id, code: 3))
+                }
+                finishRecording(complete: false)
+            }
+            recordingIssue((error as? RecordingError ?? .unavailable).localizedDescription)
+        }
+    }
+
+    private func setRecordingPhase(_ phase: RecordingState.Phase) {
+        guard let recording else { return }
+        recording.deadline?.cancel()
+        state.recording.phase = phase
+        if phase == .recording {
+            audio?.resume(recording.audio)
+        } else {
+            if audio?.current(.assistant) != nil, audio?.owner == recording.audio { endAssistant(reason: 1) }
+            audio?.pause(recording.audio)
+        }
+        if phase != .paused {
+            let key = recording.audio
+            let samples = recording.samples
+            recording.deadline = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(10)) } catch { return }
+                await self?.expireRecording(key, phase, samples: samples)
+            }
+        }
+        log("Recording \(phase)")
+        publish()
+    }
+
+    private func expireRecording(_ id: AudioSession, _ phase: RecordingState.Phase, samples: Int) {
+        guard !Task.isCancelled, let recording, recording.audio == id, state.recording.phase == phase else {
+            return
+        }
+        if phase == .recording, samples != recording.samples { return }
+        if phase == .preparing, recording.fromGlasses {
+            sendSpeech(14, on: recording.link, try recording.request.message(result: 27))
+        } else if phase != .stopping && phase != .preparing {
+            sendSpeech(14, on: recording.link, try RecordingWire.Control.stop.message(recording.request.id))
+        }
+        finishRecording(complete: false)
+        recordingIssue(
+            phase == .recording
+                ? "No audio arrived. Check the recorder on your glasses."
+                : "No recording confirmation. Check the recorder on your glasses.")
+    }
+
+    public func pauseRecording() {
+        guard let recording, state.recording.phase == .recording else { return }
+        setRecordingPhase(.pausing)
+        sendSpeech(14, on: recording.link, try RecordingWire.Control.pause.message(recording.request.id))
+    }
+
+    public func resumeRecording() {
+        guard let recording, state.recording.phase == .paused, state.info.microphone == true else { return }
+        setRecordingPhase(.resuming)
+        sendSpeech(14, on: recording.link, try RecordingWire.Control.resume.message(recording.request.id))
+    }
+
+    public func markRecording() {
+        guard let recording, state.recording.phase == .recording else { return }
+        do {
+            try recording.sink?.mark()
+            state.recording.markers += 1
+            publish()
+        } catch { storageBacklog() }
+    }
+
+    public func stopRecording() {
+        guard let recording, state.recording.phase != .stopping else { return }
+        if state.recording.phase == .preparing {
+            if recording.fromGlasses {
+                sendSpeech(14, on: recording.link, try recording.request.message(result: 20))
+            }
+            finishRecording(complete: false)
+            return
+        }
+        setRecordingPhase(.stopping)
+        sendSpeech(14, on: recording.link, try RecordingWire.Control.stop.message(recording.request.id))
+    }
+
+    private func recordingIssue(_ issue: String) {
+        state.recording.issue = issue
+        log(issue)
+        publish()
+    }
+
+    func interruptRecording() {
+        guard recording != nil else { return }
+        finishRecording(complete: false)
+        recordingIssue("Recording was interrupted. Check your glasses for any remaining audio.")
+    }
+
+    private func storageBacklog() {
+        stopRecording()
+        finishRecording(complete: false)
+        recordingIssue(RecordingError.backlog.localizedDescription)
+    }
+
+    private func finishRecording(complete: Bool) {
+        guard let recording else { return }
+        self.recording = nil
+        recording.deadline?.cancel()
+        if audio?.owner == recording.audio, audio?.current(.assistant) != nil { endAssistant(reason: 1) }
+        audio?.end(recording.audio)
+        recording.sink?.finish(complete: complete)
+        state.recording.phase = .idle
+        if complete, recording.samples == 0 {
+            recordingIssue("No audio arrived. Check for an offline copy on your glasses.")
+        }
+        log(complete ? "Recording finished" : "Recording interrupted")
+        publish()
+    }
+
+    func receiveRecording(_ message: Message, on link: Link) throws {
+        switch message.type {
+        case 1:
+            let request = try RecordingStart(message)
+            if let result = request.result {
+                guard let recording, recording.link == link, request.id == recording.request.id,
+                    request.sid == nil || request.sid == recording.request.sid,
+                    state.recording.phase == .starting
+                else { return }
+                if result == 1 {
+                    setRecordingPhase(.recording)
+                } else {
+                    finishRecording(complete: false)
+                    recordingIssue(RecordingWire.startError(result))
+                }
+            } else if let recording, request.id == recording.request.id, recording.fromGlasses {
+                if recording.sink != nil, recording.link == link, state.recording.phase != .stopping {
+                    sendSpeech(14, on: link, try recording.request.message(result: 1))
+                }
+            } else {
+                beginRecording(request, on: link, fromGlasses: true)
+            }
+        case 3:
+            guard let recording, recording.link == link, state.recording.phase == .recording,
+                let sink = recording.sink
+            else { return }
+            let data = try RecordingData(message)
+            guard data.id == nil || data.id == recording.request.id,
+                data.sid == nil || data.sid == recording.request.sid,
+                data.isLive(pending: state.recording.inventory?.pending ?? true)
+            else { return }
+            let batch: OpusBatch
+            do { batch = try OpusBatch(message.data) } catch {
+                stopRecording()
+                finishRecording(complete: false)
+                recordingIssue("An audio packet was damaged. Check your glasses for a copy.")
+                throw error
+            }
+            do { try sink.append(batch) } catch {
+                storageBacklog()
+                return
+            }
+            recording.samples += batch.samples
+            state.recording.seconds = recording.samples / OpusBatch.rate
+            if audio?.current(.assistant) != nil {
+                for packet in batch.individualPackets { forwardAudio(packet, from: recording.audio) }
+            }
+        case 12:
+            state.recording.inventory = try RecordingInventory(message)
+        case 5, 7:
+            checkRecordings()
+        case 6:
+            guard let recording, recording.link == link, state.recording.phase == .stopping,
+                try message.object()["uuid"] as? String == recording.request.id
+            else { return }
+            finishRecording(complete: true)
+        default:
+            try receiveRecordingControl(message, on: link)
+        }
+    }
+
+    private func receiveRecordingControl(_ message: Message, on link: Link) throws {
+        guard let recording, recording.link == link,
+            let command = RecordingWire.Control(rawValue: message.type)
+        else { return }
+        let body = try message.object()
+        let id = recording.request.id
+        guard body["uuid"] as? String == id, let action = body["action"] as? Int, action == 1 || action == 2 else {
+            return
+        }
+        let phase = state.recording.phase
+        let code = body["code"] as? Int
+        switch command {
+        case .stop:
+            guard action == 1 || phase == .stopping else { return }
+            guard let code else { throw WireError.malformed }
+            let issue = RecordingWire.stopError(code)
+            finishRecording(complete: issue == nil)
+            if let issue { recordingIssue(issue) }
+        case .pause:
+            guard phase == .pausing || (action == 1 && phase == .recording) else { return }
+            setRecordingPhase(.paused)
+        case .resume:
+            guard phase == .resuming || (action == 1 && phase == .paused), state.info.microphone == true else {
+                return
+            }
+            setRecordingPhase(.recording)
+        case .mark:
+            guard action == 1, phase == .recording else { return }
+            markRecording()
+        }
+        if action == 1 {
+            sendSpeech(14, on: link, try command.message(id, response: true, code: command == .stop ? code : 1))
+        }
+    }
+}

@@ -56,6 +56,12 @@ struct SettingsView: View {
             }
             Section("Library") {
                 NavigationLink {
+                    RecordingsView()
+                } label: {
+                    RowLabel("Recordings", "waveform", .red)
+                }
+                .accessibilityIdentifier("recordings")
+                NavigationLink {
                     HistoryView()
                 } label: {
                     RowLabel("History", "clock.arrow.circlepath", .indigo)

@@ -84,6 +84,17 @@ struct GlassesView: View {
             }
             if model.connected {
                 SpeechActivity()
+                if model.state.recording.phase != .idle {
+                    NavigationLink {
+                        RecordingsView()
+                    } label: {
+                        LabeledContent {
+                            Text(model.state.recording.phase.title)
+                        } label: {
+                            RowLabel("Recorder", "waveform", .red)
+                        }
+                    }
+                }
                 if let script = model.state.prompt.script {
                     NavigationLink {
                         ScriptView(script: script)

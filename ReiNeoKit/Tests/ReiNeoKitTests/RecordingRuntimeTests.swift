@@ -1,0 +1,158 @@
+import Foundation
+import Testing
+
+@testable import ReiNeoKit
+
+extension GlassesRuntime {
+    func allowGlassesRecordingForTest() { state.recording.allowFromGlasses = true }
+    func recordingRequestForTest() -> RecordingStart? { recording?.request }
+}
+
+struct RecordingRuntimeTests {
+    let speech = SpeechRuntimeTests()
+    var root: URL { speech.folder }
+    let begin = Message(type: 1, text: #"{"uuid":"g","sid":"s","action":1,"type":1,"mode":1}"#)
+    let end = Message(type: 4, text: #"{"uuid":"g","action":1,"code":1}"#)
+    let wake = Message(type: 1, text: #"{"rc":7,"mode":1}"#)
+    let sample = Message(type: 3, text: #"{"uuid":"g","sid":"s","dataType":" 1 "}"#, data: opusSilence)
+    let idle = Message(type: 12, text: #"{"action":2,"total_items":0,"hasPendingData":false,"items":[]}"#)
+
+    func setup(allowed: Bool = true) async throws -> ConnectedGlasses {
+        let g = ConnectedGlasses(
+            runtime: GlassesRuntime(
+                voice: speech.service.client, recordings: RecordingLibrary(directory: root)))
+        await g.runtime.configureSpeechFixture(history: root)
+        if allowed { await g.runtime.allowGlassesRecordingForTest() }
+        try await g.connect()
+        try await g.receive(15, speech.settings.encoded)
+        return g
+    }
+
+    func wait(_ g: ConnectedGlasses, for phase: RecordingState.Phase) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while ContinuousClock.now < deadline {
+            let snapshot = await g.runtime.state.recording
+            if snapshot.phase == phase && (phase != .idle || snapshot.pendingSaves == 0) { return }
+            try await Task.sleep(for: .milliseconds(4))
+        }
+        Issue.record("Expected recording to reach \(phase)")
+    }
+
+    @Test func noUnsolicitedAudioOrAutomaticResume() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let g = try await setup(allowed: false)
+        try await g.receive(14, begin.encoded)
+        try await g.receive(14, sample.encoded)
+        #expect(await g.runtime.state.recording.issue != nil)
+        #expect(await g.runtime.state.recording.phase == .idle)
+        await g.runtime.allowGlassesRecordingForTest()
+        try await g.receive(14, Message(type: 5, text: #"{"uuid":"g","state":1}"#).encoded)
+        try await g.receive(14, sample.encoded)
+        #expect(await g.runtime.state.recording.phase == .idle)
+        #expect(try await g.runtime.recordings.list().isEmpty)
+    }
+
+    @Test func staleDamagedPacketsDontInterruptANewRecordingOrHideMissingAudio() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let g = try await setup()
+        try await g.receive(14, begin.encoded)
+        try await wait(g, for: .recording)
+        let stale = Message(type: 3, text: #"{"uuid":"old","dataType":1}"#, data: Data([0]))
+        try await g.receive(14, stale.encoded)
+        #expect(await g.runtime.state.recording.phase == .recording)
+        try await g.receive(14, end.encoded)
+        try await wait(g, for: .idle)
+        #expect(await g.runtime.state.recording.issue?.contains("No audio") == true)
+    }
+
+    @Test func deniedOrStaleStartsCannotActivateAnAssistantInput() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let g = try await setup()
+        await g.runtime.startRecording()
+        try await wait(g, for: .starting)
+        let request = try #require(await g.runtime.recordingRequestForTest())
+        let stale = try Message(type: 1, object: ["action": 2, "code": 1, "sid": "other", "uuid": request.id])
+        try await g.receive(14, stale.encoded)
+        try await g.receive(13, wake.encoded)
+        #expect(await g.runtime.state.speech.assistant == nil)
+        try await g.receive(14, request.message(result: 14).encoded)
+        #expect(await g.runtime.state.recording.issue?.contains("temples") == true)
+        await g.runtime.handle(.closed(g.id, "offline"))
+        try await wait(g, for: .idle)
+    }
+
+    @Test func phoneInitiatedCaptureWaitsForMatchingResponsesAndIgnoresPausedSamples() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let g = try await setup(allowed: false)
+        await g.runtime.startRecording()
+        try await wait(g, for: .starting)
+        let request = try #require(await g.runtime.recordingRequestForTest())
+        try await g.receive(14, Message(type: 1, text: #"{"uuid":"other","action":2,"code":1}"#).encoded)
+        let packet = try Message(type: 3, object: ["uuid": request.id, "dataType": 1], data: opusSilence)
+        try await g.receive(14, packet.encoded)
+        #expect(await g.runtime.state.recording.phase == .starting)
+        try await g.receive(14, request.message(result: 1).encoded)
+        try await g.receive(14, packet.encoded)
+        await g.runtime.pauseRecording()
+        try await g.receive(14, RecordingWire.Control.pause.message(request.id, response: true).encoded)
+        #expect(await g.runtime.state.recording.phase == .paused)
+        try await g.receive(14, packet.encoded)
+        await g.runtime.resumeRecording()
+        try await g.receive(14, RecordingWire.Control.resume.message(request.id, response: true).encoded)
+        await g.runtime.markRecording()
+        try await g.receive(14, packet.encoded)
+        await g.runtime.stopRecording()
+        try await g.receive(14, packet.encoded)
+        try await g.receive(14, RecordingWire.Control.stop.message(request.id, response: true).encoded)
+        try await wait(g, for: .idle)
+        let items = try await g.runtime.recordings.list()
+        #expect(items.count == 1)
+        #expect(items.first?.duration == 0.04)
+        #expect(items.first?.markers == [0.02])
+        #expect(items.first?.complete == true)
+    }
+
+    @Test func assistantGetsOnlyLivePacketsDuringItsQuestionAndReleasesOnPause() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let g = try await setup()
+        try await g.receive(14, begin.encoded)
+        try await wait(g, for: .recording)
+        try await g.receive(14, sample.encoded)
+        try await g.receive(14, begin.encoded)
+        try await g.receive(13, wake.encoded)
+        let ai = try await speech.service.call(0)
+        await ai.emit(.ready)
+        let stale = Data([0xf8, 9]) + Data(count: 238)
+        try await g.receive(14, Message(type: 3, text: #"{"uuid":"old","dataType":1}"#, data: stale).encoded)
+        try await g.receive(14, Message(type: 3, text: #"{"uuid":"g","dataType":2}"#, data: stale).encoded)
+        try await g.receive(
+            14, Message(type: 3, text: #"{"uuid":"g","dataType":3}"#, data: opusSilence + opusSilence).encoded)
+        var listener = ai.feed.makeAsyncIterator()
+        #expect(try await listener.next() == opusSilence)
+        #expect(try await listener.next() == opusSilence)
+        try await g.receive(14, RecordingWire.Control.pause.message("g").encoded)
+        #expect(!ai.feed.isOpen)
+        #expect(await g.runtime.state.speech.assistant == nil)
+        #expect(await g.runtime.state.recording.phase == .paused)
+        try await g.receive(14, end.encoded)
+        try await wait(g, for: .idle)
+        #expect(try await g.runtime.recordings.list().first?.duration == 0.06)
+    }
+
+    @Test func linkLossEndsCaptureWithoutDiscardingQueuedAudioOrReplayingIt() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let g = try await setup()
+        await g.runtime.handle(.accessory(g.id, .connected("test")))
+        try await g.receive(14, begin.encoded, on: .mfi)
+        try await wait(g, for: .recording)
+        try await g.receive(14, sample.encoded, on: .mfi)
+        await g.runtime.handle(.accessory(g.id, .disconnected))
+        try await wait(g, for: .idle)
+        let saved = try await g.runtime.recordings.list()
+        #expect(saved.first?.complete == false)
+        #expect(saved.first?.duration == 0.02)
+        #expect(await g.runtime.state.connection.ready)
+        try await g.receive(14, idle.encoded)
+        #expect(await g.runtime.state.recording.inventory?.total == 0)
+    }
+}

@@ -28,6 +28,8 @@ public actor GlassesRuntime {
     var assistant: AssistantSession?
     public nonisolated let scripts = ScriptLibrary()
     var prompter: PromptSession?
+    public nonisolated let recordings: RecordingLibrary
+    var recording: RecordingSession?
     var historyDirectory = URL.applicationSupportDirectory.appending(path: "History", directoryHint: .isDirectory)
     var history: Task<SpeechHistory, Error>?
     var historyWrite: Task<Void, Never>?
@@ -42,12 +44,14 @@ public actor GlassesRuntime {
     var recorderQueueDepth = 0
 
     public init() {
+        recordings = RecordingLibrary()
         let cloud = RayNeoCloud(vault: Keychain())
         self.cloud = cloud
         voice = .live(cloud)
     }
 
-    init(voice: VoiceClient) {
+    init(voice: VoiceClient, recordings: RecordingLibrary = RecordingLibrary()) {
+        self.recordings = recordings
         cloud = RayNeoCloud(vault: Keychain())
         self.voice = voice
     }
@@ -56,6 +60,7 @@ public actor GlassesRuntime {
 
     func start() {
         restoreSpeech()
+        restoreRecordingPreferences()
         startRecorder()
         Task { await restoreAccount() }
         do {
@@ -223,6 +228,9 @@ public actor GlassesRuntime {
 
     private func sendForeground() {
         send(16, TLV(0x1f, [active ? 2 : 1]).encoded, needsAck: false)
+        if let recording {
+            sendSpeech(14, on: recording.link, try RecordingWire.foreground(active, viewing: false))
+        }
     }
 
     public func pairAccessory() { request(.pickAccessory) }
@@ -306,6 +314,7 @@ public actor GlassesRuntime {
             } else {
                 device.reset(.mfi)
                 stopSpeech(on: .mfi)
+                if recording?.link == .mfi { interruptRecording() }
                 if prompter?.link == .mfi { disconnectPrompt() }
                 stopNetworking(on: .mfi)
                 state.mfiVerified = false
@@ -412,6 +421,8 @@ public actor GlassesRuntime {
     private func endConnection() {
         speechAnnouncement?.cancel()
         stopCloudSpeech(notify: false)
+        interruptRecording()
+        state.recording.inventory = nil
         disconnectPrompt()
         audio?.close()
         audio = nil
@@ -473,6 +484,8 @@ public actor GlassesRuntime {
                 try receivePrompt(message, on: link)
             case .message(13, let message):
                 try receiveAssistant(message, on: link)
+            case .message(14, let message):
+                try receiveRecording(message, on: link)
             case .message(22, let message):
                 handleToDos(message)
             case .message(21, let message):
