@@ -2,9 +2,17 @@ import Foundation
 
 public enum AccessoryState: Equatable, Sendable {
     case disconnected
+    case authenticating
     case opening(String)
     case connected(String)
     case unavailable(String)
+
+    public var canPair: Bool {
+        switch self {
+        case .disconnected, .unavailable: true
+        case .authenticating, .opening, .connected: false
+        }
+    }
 }
 
 enum LinkEvent: Sendable {

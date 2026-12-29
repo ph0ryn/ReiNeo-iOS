@@ -4,6 +4,55 @@ import Testing
 @testable import ReiNeoKit
 
 struct ConnectionTests {
+    @Test func foregroundAndRefreshRecheckMFiWithoutASecondBLEConnection() async throws {
+        let g = ConnectedGlasses()
+        try await g.connect()
+        func checks() async -> Int {
+            await g.runtime.request(.stopScan)
+            var result = 0
+            for await action in g.runtime.output {
+                if case .stopScan = action { break }
+                if case .monitorAccessory(let id, let peer, _) = action {
+                    #expect(id == g.id && peer.id == g.peer.id)
+                    result += 1
+                }
+            }
+            return result
+        }
+        _ = await checks()
+        await g.runtime.handle(.accessory(g.id, .unavailable("Not ready")))
+        await g.runtime.setForeground(true)
+        #expect(await checks() == 1)
+        await g.runtime.setForeground(false)
+        #expect(await checks() == 0)
+        await g.runtime.refresh()
+        #expect(await checks() == 1)
+        #expect(await g.runtime.state.connection.ready)
+    }
+
+    @Test func anAccessoryPickerIsInteractiveAndOnlyForAnAuthenticatedPeer() async throws {
+        let g = ConnectedGlasses()
+        func requested() async -> Bool {
+            await g.runtime.pairAccessory()
+            await g.runtime.request(.stopScan)
+            var picked = false
+            for await action in g.runtime.output {
+                if case .stopScan = action { break }
+                if case .pickAccessory = action { picked = true }
+            }
+            return picked
+        }
+        await g.runtime.setForeground(true)
+        #expect(await !requested())
+        try await g.connect()
+        #expect(await requested())
+        await g.runtime.setForeground(false)
+        #expect(await !requested())
+        await g.runtime.handle(.accessory(g.id, .connected("proto")))
+        await g.runtime.setForeground(true)
+        #expect(await !requested())
+    }
+
     @Test func deliveryAccountingIsScopedToTheAuthenticatedConnection() async throws {
         let g = ConnectedGlasses()
         try await g.connect()

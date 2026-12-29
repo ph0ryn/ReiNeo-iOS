@@ -68,6 +68,7 @@ extension GlassesRuntime {
 
     public func refresh() {
         guard state.connection.ready else { return }
+        checkAccessory()
         send(6, Data(#"{"type":1}"#.utf8))
         query(1)
         query(4)

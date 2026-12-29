@@ -239,7 +239,10 @@ public actor GlassesRuntime {
         if foreground { record(.foreground) }
         updateLifeLogPage()
         log(foreground ? "App active" : "App in background")
-        if device?.isReady == true { sendForeground() }
+        if device?.isReady == true {
+            if foreground { checkAccessory() }
+            sendForeground()
+        }
         publish()
     }
 
@@ -250,7 +253,18 @@ public actor GlassesRuntime {
         }
     }
 
-    public func pairAccessory() { request(.pickAccessory) }
+    public func pairAccessory() {
+        guard active, state.connection.ready, state.accessory.canPair else { return }
+        request(.pickAccessory)
+    }
+
+    func checkAccessory() {
+        guard let device, device.isReady else { return }
+        request(.monitorAccessory(device.id, device.peer, device.serial))
+        if case .connected = state.accessory, !state.mfiVerified {
+            send(6, Data(#"{"type":1}"#.utf8), on: .mfi)
+        }
+    }
 
     func handle(_ event: LinkEvent) {
         let previous = state
@@ -329,9 +343,8 @@ public actor GlassesRuntime {
                 fail(error.localizedDescription)
             }
         case .accessory(let id, let status):
-            guard let device, device.id == id else { return }
-            if case .connected = status {
-            } else {
+            guard let device, device.id == id, status != state.accessory else { return }
+            if case .connected = state.accessory {
                 device.reset(.mfi)
                 wakes.removeAll { $0.link == .mfi }
                 stopSpeech(on: .mfi)
@@ -377,10 +390,6 @@ public actor GlassesRuntime {
             state.connection = .connected(session.peer.name)
             notifyMac()
             log("Glasses authenticated")
-            request(.monitorAccessory(id, session.peer, session.serial))
-            if case .connected = state.accessory {
-                send(6, try CapabilityPacket.query.encoded(), on: .mfi)
-            }
             sendForeground()
             refresh()
             retryMissingReports(id)

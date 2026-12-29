@@ -23,13 +23,14 @@ struct ConnectionView: View {
             Section {
                 switch model.state.accessory {
                 case .disconnected: LabeledContent("Connection", value: "Not connected")
+                case .authenticating: ProgressView("Waiting for iOS authentication…")
                 case .unavailable(let reason): Text(reason).foregroundStyle(.secondary)
                 case .opening: ProgressView("Opening session…")
                 case .connected(let name):
                     LabeledContent("Connection", value: model.state.mfiVerified ? "Verified" : "Session open")
                     LabeledContent("Protocol", value: name).font(.subheadline)
                 }
-                if !model.state.mfiVerified {
+                if model.state.accessory.canPair {
                     Button("Find Accessory", systemImage: "magnifyingglass") {
                         Task { await model.runtime.pairAccessory() }
                     }

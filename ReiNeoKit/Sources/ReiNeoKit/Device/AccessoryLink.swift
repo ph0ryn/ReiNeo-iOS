@@ -5,11 +5,22 @@ struct AccessoryDescriptor {
     let serial: String
     let protocols: [String]
 
-    func select(name expectedName: String, serial expectedSerial: String?, supported: [String]) -> String? {
-        // The BLE and MFi serial numbers can be distinct. Never pair by model alone.
-        let sameSerial = !serial.isEmpty && serial == expectedSerial
-        guard sameSerial || (!name.isEmpty && name == expectedName) else { return nil }
-        return supported.first(where: protocols.contains)
+    enum Match: Equatable {
+        case absent, authenticating, ambiguous, unsupported
+        case selected(Int, String)
+    }
+
+    static func resolve(_ connected: [Self], name: String, serial: String?, supported: [String]) -> Match {
+        // The BLE and MFi serials can differ. Only use the full advertised name if it is unique.
+        let exact = connected.indices.filter { !connected[$0].serial.isEmpty && connected[$0].serial == serial }
+        let matches =
+            exact.isEmpty ? connected.indices.filter { !name.isEmpty && connected[$0].name == name } : exact
+        guard let index = matches.first else { return .absent }
+        guard matches.count == 1 else { return .ambiguous }
+        let protocols = connected[index].protocols
+        guard !protocols.isEmpty else { return .authenticating }
+        guard let selected = supported.first(where: protocols.contains) else { return .unsupported }
+        return .selected(index, selected)
     }
 }
 
@@ -27,6 +38,7 @@ final class AccessoryLink: NSObject {
     private var opened: Set<ObjectIdentifier> = []
     private var retry: Task<Void, Never>?
     private var attempts = 0
+    private var picking = false
 
     init(events: AsyncStream<LinkEvent>.Continuation) {
         self.events = events
@@ -57,20 +69,33 @@ final class AccessoryLink: NSObject {
     }
 
     func pick() {
-        guard let target else { return }
+        guard let target, !picking, session == nil else { return }
+        picking = true
         let name = NSPredicate(format: "SELF BEGINSWITH[c] %@", "RayNeo")
         manager.showBluetoothAccessoryPicker(withNameFilter: name) { [weak self] error in
             Task { @MainActor in
-                guard let self, self.target?.id == target.id else { return }
-                if let error {
-                    self.events.yield(.diagnostic("MFi picker closed (\((error as NSError).code))"))
-                }
-                self.changed()
+                guard let self else { return }
+                self.picking = false
+                guard self.target?.id == target.id else { return }
+                self.reconcile(pickerMessage: error.flatMap(Self.message))
             }
         }
     }
 
+    private static func message(_ error: Error) -> String? {
+        switch (error as? EABluetoothAccessoryPickerError)?.code {
+        case .alreadyConnected: "Bluetooth is connected. No compatible MFi session is available yet."
+        case .resultNotFound: "No MFi accessory found. Open the temples and keep your glasses nearby."
+        case .resultCancelled: nil
+        default: "iOS couldn’t pair the MFi accessory. Try again when your glasses are nearby."
+        }
+    }
+
     @objc private func changed() {
+        reconcile(pickerMessage: nil)
+    }
+
+    private func reconcile(pickerMessage: String?) {
         guard let target else {
             if let watched,
                 manager.connectedAccessories.contains(where: { $0.isConnected && $0.name == watched.name })
@@ -79,32 +104,57 @@ final class AccessoryLink: NSObject {
             }
             return
         }
-        if let accessory = session?.accessory, accessory.isConnected,
-            let name = session?.protocolString, accessory.protocolStrings.contains(name)
-        {
-            return
-        }
-        close()
         guard
             let supported = Bundle.main.object(forInfoDictionaryKey: "UISupportedExternalAccessoryProtocols")
-                as? [String]
+                as? [String], !supported.isEmpty
         else {
+            close()
             events.yield(.accessory(target.id, .unavailable("No accessory protocols configured.")))
             return
         }
 
-        let matches = manager.connectedAccessories.compactMap { device -> (EAAccessory, String)? in
-            guard device.isConnected else { return nil }
-            let info = AccessoryDescriptor(
+        let devices = manager.connectedAccessories.filter(\.isConnected)
+        let descriptors = devices.map { device in
+            AccessoryDescriptor(
                 name: device.name, serial: device.serialNumber, protocols: device.protocolStrings)
-            guard let proto = info.select(name: target.peer.name, serial: target.serial, supported: supported)
-            else { return nil }
-            return (device, proto)
         }
-        guard matches.count == 1, let (accessory, proto) = matches.first else {
-            events.yield(.accessory(target.id, .disconnected))
+        switch AccessoryDescriptor.resolve(
+            descriptors, name: target.peer.name, serial: target.serial, supported: supported)
+        {
+        case .absent:
+            close()
+            attempts = 0
+            events.yield(.accessory(target.id, pickerMessage.map(AccessoryState.unavailable) ?? .disconnected))
+        case .ambiguous:
+            close()
+            events.yield(.accessory(target.id, .unavailable("Disconnect other accessories with the same name.")))
+        case .unsupported:
+            close()
+            events.yield(
+                .accessory(target.id, .unavailable("Your glasses haven’t offered a supported MFi protocol.")))
+        case .authenticating:
+            close()
+            if attempts < 4 {
+                events.yield(.accessory(target.id, .authenticating))
+                scheduleRetry()
+            } else {
+                events.yield(
+                    .accessory(
+                        target.id,
+                        .unavailable("iOS hasn’t finished authenticating your glasses. Refresh to check again.")))
+            }
+        case .selected(let index, let proto):
+            open(devices[index], using: proto, id: target.id)
+        }
+    }
+
+    private func open(_ accessory: EAAccessory, using proto: String, id: UUID) {
+        if let current = session?.accessory, current.isConnected,
+            current.connectionID == accessory.connectionID, session?.protocolString == proto
+        {
             return
         }
+        close()
         guard let streamSession = EASession(accessory: accessory, forProtocol: proto),
             let input = streamSession.inputStream, let output = streamSession.outputStream
         else {
@@ -112,7 +162,7 @@ final class AccessoryLink: NSObject {
             return
         }
         session = streamSession
-        events.yield(.accessory(target.id, .opening(proto)))
+        events.yield(.accessory(id, .opening(proto)))
         for stream: Stream in [input, output] {
             stream.delegate = self
             stream.schedule(in: .main, forMode: .common)
@@ -141,6 +191,10 @@ final class AccessoryLink: NSObject {
         close()
         guard let target else { return }
         events.yield(.accessory(target.id, .unavailable(reason)))
+        scheduleRetry()
+    }
+
+    private func scheduleRetry() {
         attempts += 1
         let delay = min(1 << min(attempts, 5), 30)
         retry = Task { [weak self] in
@@ -203,7 +257,7 @@ extension AccessoryLink: @preconcurrency StreamDelegate {
         }
         switch event {
         case .openCompleted:
-            opened.insert(ObjectIdentifier(stream))
+            guard opened.insert(ObjectIdentifier(stream)).inserted else { return }
             if opened.count == 2, let proto = session.protocolString {
                 attempts = 0
                 retry?.cancel()
