@@ -1,0 +1,55 @@
+#if os(iOS)
+import Foundation
+
+/// One ordered inbound queue for both control and audio. The app delegate owns this controller.
+@MainActor
+public final class GlassesController {
+    public let runtime = GlassesRuntime()
+    private let events = AsyncStream<LinkEvent>.makeStream()
+    private lazy var bluetooth = BluetoothLink(events: events.continuation)
+    private lazy var accessory = AccessoryLink(events: events.continuation)
+    private var receiving: Task<Void, Never>?
+    private var writing: Task<Void, Never>?
+
+    public init() {}
+
+    public func start() {
+        guard receiving == nil else { return }
+        writing = Task { [weak self, runtime] in
+            for await command in runtime.output {
+                guard let self else { break }
+                run(command)
+            }
+        }
+        receiving = Task { [weak self, runtime, stream = events.stream] in
+            await runtime.start()
+            for await event in stream {
+                if case .closed = event { self?.accessory.stop() }
+                if case .unavailable = event { self?.accessory.stop() }
+                await runtime.handle(event)
+            }
+        }
+    }
+
+    private func run(_ command: LinkCommand) {
+        switch command {
+        case .scan: bluetooth.search()
+        case .stopScan: bluetooth.stopSearch()
+        case .connect(let peer): bluetooth.connect(peer)
+        case .cancel(let id):
+            guard bluetooth.connection == id else { return }
+            bluetooth.cancel(id)
+            accessory.stop()
+        case .read(let id): bluetooth.read(id)
+        case .bond(let id): bluetooth.bond(id)
+        case .subscribe(let id): bluetooth.subscribe(id)
+        case .write(let id, .ble, let bytes): bluetooth.write(bytes, id: id)
+        case .write(let id, .mfi, let bytes): accessory.write(bytes, id: id)
+        case .monitorAccessory(let id, let peer, let serial):
+            guard bluetooth.connection == id else { return }
+            accessory.monitor(id, peer: peer, serial: serial)
+        case .pickAccessory: accessory.pick()
+        }
+    }
+}
+#endif

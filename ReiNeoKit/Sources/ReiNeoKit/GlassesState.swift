@@ -1,0 +1,36 @@
+import Foundation
+
+public enum Connection: Sendable, Equatable {
+    case unpaired, scanning
+    case connecting(String), authenticating(String), connected(String), disconnected(String)
+
+    public var name: String? {
+        switch self {
+        case .unpaired, .scanning: nil
+        case .connecting(let name), .authenticating(let name), .connected(let name), .disconnected(let name): name
+        }
+    }
+
+    public var ready: Bool {
+        if case .connected = self { return true }
+        return false
+    }
+}
+
+public struct Diagnostic: Identifiable, Equatable, Sendable, Codable {
+    public let id: UUID
+    public let date: Date
+    public let connection: UUID?
+    public let message: String
+}
+
+public struct GlassesState: Sendable, Equatable {
+    public internal(set) var connection: Connection = .unpaired
+    public internal(set) var accessory: AccessoryState = .disconnected
+    public internal(set) var nearby: [Peer] = []
+    public internal(set) var issue: String?
+    public internal(set) var ancs: Bool?
+    public internal(set) var diagnostics: [Diagnostic] = []
+
+    public init() {}
+}

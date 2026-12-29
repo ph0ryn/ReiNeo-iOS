@@ -11,9 +11,27 @@ struct RootView: View {
                 NavigationStack {
                     List {
                         switch state.connection {
-                        case .unpaired: Text("Not paired")
+                        case .unpaired: Button("Find Nearby Glasses") { Task { await runtime.findGlasses() } }
+                        case .scanning:
+                            ProgressView("Searching…")
+                            ForEach(state.nearby) { peer in
+                                Button(peer.name) { Task { await runtime.pair(peer) } }
+                            }
                         case .connecting(let name): LabeledContent(name, value: "Connecting")
-                        case .connected(let name): LabeledContent(name, value: "Connected")
+                        case .authenticating(let name): LabeledContent(name, value: "Verifying")
+                        case .connected(let name):
+                            LabeledContent(name, value: "Connected")
+                            Button("Refresh") { Task { await runtime.refresh() } }
+                            Button("Connect MFi Accessory") { Task { await runtime.pairAccessory() } }
+                        case .disconnected(let name):
+                            LabeledContent(name, value: "Disconnected")
+                            Button("Reconnect") { Task { await runtime.reconnect() } }
+                        }
+                        if let issue = state.issue { Text(issue).foregroundStyle(.red) }
+                        Section("Activity") {
+                            ForEach(state.diagnostics.reversed()) { event in
+                                Text(event.message).font(.footnote)
+                            }
                         }
                     }
                     .navigationTitle("Glasses")

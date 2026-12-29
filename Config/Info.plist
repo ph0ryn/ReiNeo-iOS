@@ -1,14 +1,21 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleDevelopmentRegion</key>
-    <string>en</string>
-    <key>NSBluetoothAlwaysUsageDescription</key>
-    <string>Connect to your RayNeo iO glasses to receive controls and audio and send captions and answers.</string>
-    <key>UIBackgroundModes</key>
-    <array>
-        <string>bluetooth-central</string>
-    </array>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Connect to your RayNeo iO glasses to receive controls and audio and send captions and answers.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>bluetooth-central</string>
+		<string>external-accessory</string>
+	</array>
+	<key>UISupportedExternalAccessoryProtocols</key>
+	<array>
+		<string>com.rayneo.venus.pub</string>
+		<string>com.rayneo.venus.dev</string>
+		<string>cn.rayneo.mercury</string>
+	</array>
 </dict>
 </plist>

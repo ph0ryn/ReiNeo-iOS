@@ -1,22 +1,42 @@
 import Foundation
-
-public enum Connection: Sendable, Equatable {
-    case unpaired
-    case connecting(String)
-    case connected(String)
-}
-
-public struct GlassesState: Sendable, Equatable {
-    public internal(set) var connection: Connection = .unpaired
-
-    public init() {}
-}
+import OSLog
 
 public actor GlassesRuntime {
-    public private(set) var state = GlassesState()
+    public internal(set) var state = GlassesState()
     private var observers: [UUID: AsyncStream<GlassesState>.Continuation] = [:]
+    private let commands = AsyncStream<LinkCommand>.makeStream()
+    private let keychain = Keychain()
+    private let logger = Logger(subsystem: "dev.ph0ryn.ReiNeo", category: "Runtime")
+    private var registration: Registration?
+    private var selected: Peer?
+    private var deadline: Task<Void, Never>?
+    private var active = false
+    var device: DeviceSession?
 
     public init() {}
+
+    nonisolated var output: AsyncStream<LinkCommand> { commands.stream }
+
+    func start() {
+        do {
+            if let saved = try keychain.read(.registration, as: Registration.self) {
+                guard saved.address.count == 6, saved.client.count == 6 else { throw WireError.malformed }
+                restore(saved)
+            }
+        } catch {
+            report("Unable to read registration. " + error.localizedDescription)
+        }
+    }
+
+    func restore(_ saved: Registration) {
+        registration = saved
+        if saved.confirmed {
+            reconnect()
+        } else {
+            state.connection = .disconnected(saved.name)
+            report("Complete pairing by selecting the glasses again.")
+        }
+    }
 
     public func updates() -> AsyncStream<GlassesState> {
         let id = UUID()
@@ -29,7 +49,221 @@ public actor GlassesRuntime {
         return stream
     }
 
-    private func unsubscribe(_ id: UUID) {
-        observers.removeValue(forKey: id)
+    private func unsubscribe(_ id: UUID) { observers.removeValue(forKey: id) }
+
+    func publish() {
+        for subscriber in observers.values { subscriber.yield(state) }
+    }
+
+    func request(_ command: LinkCommand) { commands.continuation.yield(command) }
+
+    func log(_ text: String) {
+        logger.info("\(text, privacy: .public)")
+        let entry = Diagnostic(id: UUID(), date: .now, connection: device?.id, message: text)
+        state.diagnostics.append(entry)
+        if state.diagnostics.count > 80 { state.diagnostics.removeFirst() }
+    }
+
+    func report(_ issue: String) {
+        state.issue = issue
+        log(issue)
+        publish()
+    }
+
+    public func dismissIssue() {
+        state.issue = nil
+        publish()
+    }
+
+    public func findGlasses() {
+        guard device == nil else { return }
+        state.issue = nil
+        state.nearby.removeAll()
+        state.connection = .scanning
+        request(.scan)
+        publish()
+    }
+
+    public func stopSearching() {
+        guard state.connection == .scanning else { return }
+        request(.stopScan)
+        state.connection = registration.map { .disconnected($0.name) } ?? .unpaired
+        publish()
+    }
+
+    public func pair(_ peer: Peer) {
+        guard device == nil, state.nearby.contains(peer) else { return }
+        guard registration?.confirmed != true || registration?.id == peer.id else {
+            report(PairingError.differentGlasses.localizedDescription)
+            return
+        }
+        selected = peer
+        connect(peer)
+    }
+
+    public func reconnect() {
+        guard device == nil, let registration else { return }
+        guard registration.confirmed else { findGlasses(); return }
+        selected = nil
+        connect(Peer(id: registration.id, name: registration.name))
+    }
+
+    private func connect(_ peer: Peer) {
+        state.connection = .connecting(peer.name)
+        state.issue = nil
+        log("Connecting to glasses")
+        request(.connect(peer))
+        publish()
+    }
+
+    public func setForeground(_ foreground: Bool) {
+        guard active != foreground else { return }
+        active = foreground
+        log(foreground ? "App active" : "App in background")
+        if device?.isReady == true { sendForeground() }
+        publish()
+    }
+
+    private func sendForeground() {
+        send(16, TLV(0x1f, [active ? 2 : 1]).encoded)
+    }
+
+    public func pairAccessory() { request(.pickAccessory) }
+
+    func handle(_ event: LinkEvent) {
+        defer { publish() }
+        switch event {
+        case .available:
+            log("Bluetooth available")
+        case .unavailable(let reason):
+            endConnection()
+            report(reason)
+        case .found(let peer):
+            guard state.connection == .scanning, !state.nearby.contains(where: { $0.id == peer.id }) else { return }
+            state.nearby.append(peer)
+        case .scanEnded:
+            guard state.connection == .scanning else { return }
+            stopSearching()
+            if state.nearby.isEmpty { report("No glasses found. Put your glasses in pairing mode and try again.") }
+        case .opened(let id, let peer):
+            guard peer.id == (selected?.id ?? registration?.id) else { request(.cancel(id)); return }
+            if device != nil { endConnection() }
+            device = DeviceSession(id: id, peer: peer, saved: registration, selected: selected?.id == peer.id)
+            state.connection = .authenticating(peer.name)
+            state.issue = nil
+            log("BLE connected. Verifying registration")
+            armDeadline(id: id, seconds: selected != nil ? 60 : 12)
+        case .failed(let peer, let issue):
+            guard device == nil, peer.id == (selected?.id ?? registration?.id) else { return }
+            endConnection()
+            report(issue)
+        case .closed(let id, let reason):
+            guard device?.id == id else { return }
+            log(reason)
+            endConnection()
+            if registration?.confirmed == true { reconnect() }
+        case .problem(let id, let issue):
+            guard device?.id == id else { return }
+            fail(issue)
+        case .input(let id, let input):
+            guard let device, device.id == id else { return }
+            do {
+                for action in try device.accept(input) { try apply(action, to: device) }
+            } catch {
+                fail(error.localizedDescription)
+            }
+        case .accessory(let id, let status):
+            guard let device, device.id == id else { return }
+            if case .connected = status {} else { device.reset(.mfi) }
+            state.accessory = status
+            log("MFi: \(status)")
+        case .ancs(let id, let allowed):
+            if device?.id == id { state.ancs = allowed }
+        case .written:
+            break
+        case .diagnostic(let text):
+            log(text)
+        }
+    }
+
+    private func apply(_ action: DeviceSession.Action, to session: DeviceSession) throws {
+        let id = session.id
+        switch action {
+        case .save(let record):
+            try keychain.save(record, for: .registration)
+            registration = record
+        case .bond:
+            log("Requesting iOS pairing")
+            request(.bond(id))
+        case .subscribe:
+            log("Subscribing to BLE notifications")
+            request(.subscribe(id))
+        case .readStatus:
+            log("Proof verified. Checking registration")
+            request(.read(id))
+        case .ready:
+            deadline?.cancel()
+            selected = nil
+            state.connection = .connected(session.peer.name)
+            log("Glasses authenticated")
+            request(.monitorAccessory(id, session.peer, session.serial))
+            sendForeground()
+            refresh()
+        case .write(let link, let data):
+            request(.write(id, link, data))
+        case .deliver(let link, let frame):
+            dispatch(frame, on: link)
+        case .invalid(let link, let error):
+            log("Dropped invalid \(link.rawValue) frame (\(error))")
+        case .acknowledged:
+            break
+        }
+    }
+
+    private func armDeadline(id: UUID, seconds: Int) {
+        deadline?.cancel()
+        deadline = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+            await self?.expire(id)
+        }
+    }
+
+    private func expire(_ id: UUID) {
+        guard device?.id == id, device?.isReady != true else { return }
+        fail("The glasses didn’t finish connecting. Check that they’re powered on and nearby.")
+    }
+
+    private func fail(_ reason: String) {
+        if let device { request(.cancel(device.id)) }
+        endConnection()
+        report(reason)
+    }
+
+    private func endConnection() {
+        deadline?.cancel()
+        device = nil
+        selected = nil
+        state.ancs = nil
+        state.accessory = .disconnected
+        state.connection = registration.map { .disconnected($0.name) } ?? .unpaired
+    }
+
+    func send(_ bus: UInt8, _ payload: Data, on link: Link = .ble, needsAck: Bool = true) {
+        guard let device, device.isReady else { return }
+        do {
+            try apply(device.packet(bus: bus, payload: payload, on: link, needsAck: needsAck), to: device)
+        } catch {
+            report("Unable to send a message on bus \(bus).")
+        }
+    }
+
+    public func refresh() {
+        send(6, Data(#"{"type":1}"#.utf8))
+        send(15, Message(type: 1, text: #"{"cmd":"request_general_status","payload":{"value":0,"mode":0,"data":""}}"#).encoded)
+        send(15, Message(type: 4, text: #"{"cmd":"request_general_settings","payload":{"value":0,"mode":0,"data":""}}"#).encoded)
+    }
+
+    private func dispatch(_ frame: Frame, on link: Link) {
+        log("\(link.rawValue) · bus \(frame.bus) · \(frame.payload.count) bytes")
     }
 }
