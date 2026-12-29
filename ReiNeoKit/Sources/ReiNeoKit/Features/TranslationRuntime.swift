@@ -21,9 +21,7 @@ final class TranslationSession {
 
 extension GlassesInfo {
     public var supportsTranslation: Bool {
-        guard let segment = capabilities["small.aisubtitle.segment"] else { return false }
-        let parts = segment.split(separator: ".").compactMap { UInt32($0) }
-        return parts.count == 4 && !parts.lexicographicallyPrecedes([1, 4, 0, 0])
+        supports("small.aisubtitle.segment", minimum: [1, 4, 0, 0])
     }
 }
 
@@ -55,6 +53,7 @@ extension GlassesRuntime {
         case 10: "End the teleprompter before starting translation."
         case 11, 28: "Open the temples of your glasses to start translation."
         case 16: "Wait until the call ends to start translation."
+        case 33: "End Conversation Assist before starting translation."
         case 36: "Allow Live Translation in Speech settings."
         case 42: "The glasses haven’t confirmed translation support."
         case 43: "Choose a supported pair of languages."

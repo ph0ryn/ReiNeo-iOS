@@ -49,6 +49,23 @@ struct RootView: View {
         }
         .environment(model)
         .task { await model.observe() }
+        .alert(
+            "Start Conversation Assist?",
+            isPresented: Binding(get: { model.state.answers.phase == .confirming }, set: { _ in })
+        ) {
+            Button("Cancel", role: .cancel) { Task { await model.runtime.confirmAnswers(false) } }
+            Button(model.state.answers.replacesTranslation ? "End Translation & Start" : "Start") {
+                Task { await model.runtime.confirmAnswers(true) }
+            }
+        } message: {
+            if model.state.answers.replacesTranslation {
+                Text(
+                    "This will end translation and any question using its audio. Conversation Assist will send audio from your glasses to RayNeo."
+                )
+            } else {
+                Text("Your glasses need confirmation. Conversation Assist will send audio to RayNeo.")
+            }
+        }
         .safeAreaInset(edge: .top) {
             if let issue = model.state.issue {
                 HStack(spacing: 12) {

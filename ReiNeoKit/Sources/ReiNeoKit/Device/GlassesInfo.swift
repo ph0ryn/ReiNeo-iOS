@@ -1,6 +1,14 @@
 import Foundation
 
 public struct GlassesInfo: Sendable, Equatable {
+    func supports(_ name: String, minimum: [UInt32]) -> Bool {
+        guard let value = capabilities[name] else { return false }
+        let fields = value.split(separator: ".", omittingEmptySubsequences: false)
+        let version = fields.compactMap { UInt32($0) }
+        return fields.count == minimum.count && version.count == minimum.count
+            && !version.lexicographicallyPrecedes(minimum)
+    }
+
     public struct Storage: Sendable, Equatable {
         public let total: Int64
         public let used: Int64

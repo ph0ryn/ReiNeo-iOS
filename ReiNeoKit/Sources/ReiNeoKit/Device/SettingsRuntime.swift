@@ -31,6 +31,7 @@ extension GlassesRuntime {
         case .response:
             log("The glasses declined the capability request")
         }
+        resumeVerifiedAnswers()
     }
 
     func handleSettings(_ message: Message, on link: Link) throws {
@@ -48,6 +49,7 @@ extension GlassesRuntime {
         } else if updated.assistantEnabled == false {
             endAssistant(reason: 1)
         }
+        resumeVerifiedAnswers()
         if let change = state.pendingChange, change.confirmed(by: message, values: updated) {
             finishVerification()
             log("Setting confirmed by glasses")

@@ -115,6 +115,7 @@ struct LauncherView: View {
         switch app.key {
         case "recorder": RecordingsView()
         case "ai_memory": LifeLogView()
+        case "conversationAssist": AnswersView()
         case "todo": ToDoView()
         case "translation": TranslationView()
         case "prompter": ScriptsView()

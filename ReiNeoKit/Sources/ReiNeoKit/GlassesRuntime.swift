@@ -32,6 +32,7 @@ public actor GlassesRuntime {
     public nonisolated let recordings: RecordingLibrary
     var recording: RecordingSession?
     var lifeLog: LifeLogSession?
+    var answers: AnswerSession?
     var lifeLogGuide: UInt16?
     var lifeLogCheck: Task<Void, Never>?
     var lifeLogVisible = false
@@ -65,6 +66,7 @@ public actor GlassesRuntime {
 
     func start() {
         restoreSpeech()
+        restoreAnswerSettings()
         restoreRecordingPreferences()
         startRecorder()
         Task { await restoreAccount() }
@@ -81,6 +83,7 @@ public actor GlassesRuntime {
     func restore(_ saved: Registration) {
         registration = saved
         restoreLifeLog(for: saved.id)
+        restoreAnswerPermission(for: saved.id)
         if saved.confirmed {
             reconnect()
         } else {
@@ -359,6 +362,7 @@ public actor GlassesRuntime {
             request(.read(id))
         case .ready:
             audio = AudioRouter(connection: id)
+            verifyAnswerPeer(session.peer.id)
             deadline?.cancel()
             retryDelay = 2
             selected = nil
@@ -531,6 +535,8 @@ public actor GlassesRuntime {
                 try receiveRecording(message, on: link)
             case .message(22, let message):
                 handleToDos(message)
+            case .message(23, let message):
+                try receiveAnswers(message, on: link)
             case .message(21, let message):
                 try receiveNotification(message)
             case .message(25, let message) where message.type != 2:

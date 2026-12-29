@@ -88,8 +88,11 @@ extension GlassesRuntime {
     }
 
     var speechCapabilities: [String: String] {
-        guard state.account.email != nil, state.speech.preferences.allowTranslation else { return [:] }
-        return ["app.aisubtitle.segment": "1.4.0.0"]
+        guard state.account.email != nil else { return [:] }
+        var capabilities: [String: String] = [:]
+        if state.speech.preferences.allowTranslation { capabilities["app.aisubtitle.segment"] = "1.4.0.0" }
+        if state.answers.permitted { capabilities["app.conversationassist.main"] = "1.0.0.1" }
+        return capabilities
     }
 
     func announceSpeech() {
@@ -164,6 +167,7 @@ extension GlassesRuntime {
         case .captions: translationEvent(event, session)
         case .teleprompter: promptVoice(event, session)
         case .lifeLog: lifeLogEvent(event, session)
+        case .answers: answerEvent(event, session)
         default: return
         }
         publish()
@@ -175,7 +179,7 @@ extension GlassesRuntime {
         let cloudError = error as? CloudError
         let transient = failure == .disconnected || failure == .timedOut || cloudError == .serviceUnavailable
         let canRetry =
-            session.feature == .captions || session.feature == .teleprompter
+            session.feature == .captions || session.feature == .teleprompter || session.feature == .answers
             || (session.feature == .assistant && !job.ready)
         if transient, canRetry, job.attempt < 2 {
             // Discard the previous service's queue without disturbing another subscriber.
@@ -183,6 +187,8 @@ extension GlassesRuntime {
             audio.listen(session)
             if session.feature == .teleprompter {
                 state.prompt.listening = false
+            } else if session.feature == .answers {
+                state.answers.phase = .reconnecting
             } else if session.feature == .captions {
                 state.speech.translation?.phase = .reconnecting
             } else {
@@ -224,6 +230,10 @@ extension GlassesRuntime {
                 endTranslation(reason: 7)
             }
         case .assistant: endAssistant(reason: 3, error: message)
+        case .answers:
+            endAnswers(reason: 7)
+            answerIssue(message)
+            return
         case .teleprompter: stopScript()
         case .lifeLog:
             endLifeLog(notify: true)
@@ -246,6 +256,7 @@ extension GlassesRuntime {
     }
 
     func stopCloudSpeech(notify: Bool) {
+        if notify { endAnswers(reason: 14) } else { disconnectAnswers() }
         endLifeLog(notify: notify)
         cancelLifeLogChange()
         if notify && state.prompt.mode == .followSpeech { stopScript() }
@@ -254,6 +265,7 @@ extension GlassesRuntime {
     }
 
     func stopSpeech(on link: Link) {
+        if answers?.link == link { disconnectAnswers() }
         if lifeLog?.link == link { endLifeLog(notify: false) }
         if assistant?.link == link { endAssistant(reason: nil) }
         if captions?.link == link { endTranslation(reason: nil) }

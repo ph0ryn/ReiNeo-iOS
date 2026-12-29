@@ -82,6 +82,17 @@ struct GlassesView: View {
                     Label("Connection Details", systemImage: "antenna.radiowaves.left.and.right")
                 }
             }
+            if model.state.answers.phase != .idle {
+                NavigationLink {
+                    AnswersView()
+                } label: {
+                    LabeledContent {
+                        Text(model.state.answers.phase.title)
+                    } label: {
+                        RowLabel("Conversation Assist", "bubble.left.and.bubble.right.fill", .indigo)
+                    }
+                }
+            }
             if model.connected {
                 SpeechActivity()
                 if model.state.lifeLog.phase != .idle {

@@ -2,6 +2,21 @@ import XCTest
 
 @MainActor
 final class ReiNeoUITests: XCTestCase {
+    func testConversationAssistOptionsAreAvailableOfflineWithoutAuthorizingAudio() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        let assist = app.buttons["conversation-assist"]
+        XCTAssertTrue(assist.waitForExistence(timeout: 3))
+        assist.tap()
+        XCTAssertTrue(app.navigationBars["Conversation Assist"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.switches["allow-answers"].isEnabled)
+        XCTAssertFalse(app.buttons["start-answers"].isEnabled)
+        app.buttons["answers-language"].tap()
+        XCTAssertTrue(app.staticTexts["Japanese (Japan)"].waitForExistence(timeout: 3))
+    }
+
     func testLifeLogIsReadableOfflineAndCannotArmWithoutAnAccountAndGlasses() {
         continueAfterFailure = false
         let app = XCUIApplication()

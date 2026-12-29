@@ -53,6 +53,12 @@ struct SettingsView: View {
                     RowLabel("AI Assistant", "sparkles", .purple)
                 }
                 .accessibilityIdentifier("assistant")
+                NavigationLink {
+                    AnswersView()
+                } label: {
+                    RowLabel("Conversation Assist", "bubble.left.and.bubble.right.fill", .indigo)
+                }
+                .accessibilityIdentifier("conversation-assist")
             }
             Section("Library") {
                 NavigationLink {
