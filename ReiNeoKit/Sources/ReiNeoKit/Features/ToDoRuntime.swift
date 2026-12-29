@@ -3,6 +3,12 @@ import Foundation
 extension GlassesRuntime {
     public func loadToDos() {
         guard state.connection.ready, toDoSync == nil else { return }
+        if scheduleSync != nil {
+            deferredList = .toDos
+            state.toDos.busy = true
+            publish()
+            return
+        }
         beginToDos(.read)
     }
 
@@ -44,7 +50,7 @@ extension GlassesRuntime {
     }
 
     private var canEditToDos: Bool {
-        guard state.connection.ready, state.toDos.loaded, toDoSync == nil else {
+        guard state.connection.ready, state.toDos.loaded, toDoSync == nil, scheduleSync == nil else {
             report("Wait for an up-to-date list from your glasses.")
             return false
         }
@@ -70,7 +76,9 @@ extension GlassesRuntime {
 
     private func expireToDos() {
         guard !Task.isCancelled, toDoSync != nil else { return }
+        eventQueryInterrupted = true
         cancelToDos()
+        startNextList()
         report("Couldn’t confirm the to-do list. Refresh before making more changes.")
     }
 
@@ -90,11 +98,13 @@ extension GlassesRuntime {
             return
         }
         guard message.type == 16, let operation = toDoSync?.operation else { return }
+        defer { startNextList() }
         do {
             guard let list = try toDoSync?.reader.append(message) else {
                 armToDoDeadline()
                 return
             }
+            guard try !ambiguousEmptyList(list.isEmpty, message: message) else { throw WireError.malformed }
             toDoSync?.deadline?.cancel()
             toDoSync = nil
             state.toDos.busy = false
@@ -117,8 +127,9 @@ extension GlassesRuntime {
             }
             log("To-do list received (\(list.count) items)")
         } catch {
+            eventQueryInterrupted = true
             cancelToDos()
-            report("The glasses returned an incomplete to-do list.")
+            report("The glasses returned an incomplete to-do list. Reconnect if the list is empty.")
         }
     }
 }

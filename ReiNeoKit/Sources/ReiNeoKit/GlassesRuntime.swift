@@ -29,6 +29,9 @@ public actor GlassesRuntime {
     var wakeCheck: Task<Void, Never>?
     var restoringAccount = false
     var toDoSync: ToDoSync?
+    var scheduleSync: ScheduleSync?
+    var deferredList: GlassesList?
+    var eventQueryInterrupted = false
     var logJob: GlassesLogJob?
     var audio: AudioRouter?
     var voices: [AudioFeature: VoiceJob] = [:]
@@ -431,6 +434,8 @@ public actor GlassesRuntime {
             log("Dropped invalid \(link.rawValue) frame (\(error))")
         case .acknowledged(_, let number, 15):
             acknowledgeGuide(number)
+        case .acknowledged(_, let number, 22):
+            acknowledgeSchedule(number)
         case .acknowledged(_, let number, 28):
             completeMuseWrite(number, on: .ble)
             updateDelivery(session)
@@ -527,6 +532,7 @@ public actor GlassesRuntime {
         state.maintenance = MaintenanceInfo()
         stopNetworking()
         cancelToDos()
+        disconnectSchedule()
         state.toDos.items.removeAll()
         cancelRetry()
         deadline?.cancel()
@@ -600,7 +606,7 @@ public actor GlassesRuntime {
             case .message(14, let message):
                 try receiveRecording(message, on: link)
             case .message(22, let message):
-                handleToDos(message)
+                handleEvents(message)
             case .message(23, let message):
                 try receiveAnswers(message, on: link)
             case .message(29, let message):

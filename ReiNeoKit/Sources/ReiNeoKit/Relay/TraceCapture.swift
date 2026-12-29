@@ -77,6 +77,15 @@ struct TraceCapture {
         switch payload {
         case .message(let bus, let message):
             guard bus != 25 else { return "HTTP proxy credentials cannot be separated" }
+            if bus == 22 {
+                if [1, 5].contains(message.type) { return "Calendar event data" }
+                if message.type == 16 {
+                    guard let body = try? message.object(),
+                        let items = body["dataList"] as? [[String: Any]],
+                        items.allSatisfy({ $0.integer("eventType") == 1 })
+                    else { return "Calendar event data" }
+                }
+            }
             if bus == 21 && ![3, 4, 0x12, 0x14, 0x15, 0x16, 0x17].contains(message.type) {
                 return "Notification content may contain verification codes"
             }

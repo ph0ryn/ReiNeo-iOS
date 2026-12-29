@@ -67,6 +67,21 @@ struct TraceTests {
         #expect(received.allSatisfy { $0.bus == 19 && $0.sequence == 9 && $0.link == .ble })
     }
 
+    @Test func calendarSelectionsAndScheduleRepliesStayOutOfMacLogs() throws {
+        let s = ScheduleTests()
+        let share = try ScheduleShare(s.appointments(1), excluding: [], now: s.now, calendar: s.calendar)
+        var capture = TraceCapture(connection: id, link: .ble, direction: .written)
+        for packet in share.packets + [try s.reply([888])] {
+            let encoded = try Frame(number: 10, bus: 22, payload: packet.encoded).encode()
+            let records = capture.append(encoded)
+            #expect(!records.isEmpty && records.allSatisfy { $0.kind == .omitted && $0.bytes == nil })
+        }
+        for packet in [ScheduleReader.query, ToDoReader.query, try ToDoTests().report([23])] {
+            let encoded = try Frame(number: 11, bus: 22, payload: packet.encoded).encode()
+            #expect(capture.append(encoded).compactMap(\.bytes).reduce(Data(), +) == encoded)
+        }
+    }
+
     @Test func unknownFramesAndSensitiveMessagesNeverReachTheArchive() throws {
         var capture = TraceCapture(connection: id, link: .mfi, direction: .written)
         for frame in [

@@ -51,6 +51,7 @@ public struct GlassesState: Sendable, Equatable {
     public internal(set) var network = GlassesNetwork()
     public internal(set) var historyRevision = 0
     public internal(set) var toDos = ToDoList()
+    public internal(set) var schedule = GlassesSchedule()
     public internal(set) var lastLauncherRequest: [String]?
     public internal(set) var pendingChange: DeviceChange?
     public internal(set) var accessory: AccessoryState = .disconnected
