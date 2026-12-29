@@ -154,11 +154,41 @@ actor RayNeoCloud {
     }
 
     func voiceRequest(language: String, model: String) async throws -> URLRequest {
+        try await prepareVoice(.assistant(language), model: model, network: nil).request
+    }
+
+    func prepareVoice(_ plan: VoicePlan, model: String, network: String?) async throws -> VoiceEndpoint {
         let id = generation
         let user = try await current()
         guard id == generation else { throw CloudError.cancelled }
-        return try signer().voice(
-            origin: APIOrigin(user.domain), accountID: user.accountID,
-            token: user.token, language: language, model: model)
+        try Task.checkCancellation()
+        var origin = try APIOrigin(user.domain)
+        let service: VoiceService
+        switch plan {
+        case .translation(let settings):
+            guard settings.valid, let network, !network.isEmpty else { throw CloudError.invalidResponse }
+            let catalog = origin.base.appending(path: "translation/config/engine-capabilities")
+                .appending(queryItems: [URLQueryItem(name: "modeType", value: "TRANSLATION")])
+            let request = try signer().request(url: catalog, token: user.token, accountID: user.accountID)
+            let capabilities = try await transport(request)
+            guard id == generation else { throw CloudError.cancelled }
+            try Task.checkCancellation()
+            let body = try JSONSerialization.data(withJSONObject: ["deviceModel": model, "networkType": network])
+            let resolve = try signer().request(
+                url: origin.base.appending(path: "translation/route/resolve"), post: body, token: user.token,
+                accountID: user.accountID)
+            let response = try await transport(resolve)
+            guard id == generation else { throw CloudError.cancelled }
+            try Task.checkCancellation()
+            let route = try TranslationRoute(capabilities: capabilities, route: response)
+            origin = route.origin
+            service = .translation(settings, route.engine)
+        case .assistant: service = .assistant
+        case .recognition: service = .recognition
+        }
+        let request = try signer().voice(
+            origin: origin, accountID: user.accountID, token: user.token, language: plan.language, model: model)
+        return VoiceEndpoint(
+            request: request, wire: VoiceWire(service: service, language: plan.language, account: user.accountID))
     }
 }

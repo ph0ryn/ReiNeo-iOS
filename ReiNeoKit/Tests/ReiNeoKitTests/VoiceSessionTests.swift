@@ -1,0 +1,121 @@
+import Foundation
+import Testing
+
+@testable import ReiNeoKit
+
+private actor VoiceInbox {
+    let frames = AsyncStream<Data>.makeStream()
+    var sent: [Data] = []
+    var events: [VoiceEvent] = []
+    func record(_ event: VoiceEvent) { events.append(event) }
+    func write(_ bytes: Data) {
+        sent.append(bytes)
+        frames.continuation.yield(bytes)
+    }
+}
+
+struct VoiceSessionTests {
+    let settings = CaptionSettings()
+    let engine = TranslationEngine(vendor: "SONIOX", access: .direct, token: "route")
+
+    @Test func translationUsesAccountRegionAndValidatedRouteAndSelectedEngine() async throws {
+        let client = CloudTests().credentials
+        let cloud = RayNeoCloud(client: client) { request in
+            let url = try #require(request.url)
+            switch url.path {
+            case "/route/account": return Data(#"{"data":{"domain":"https://xr-api-eu-p.rayneo.com"}}"#.utf8)
+            case "/identify/login":
+                return Data(
+                    #"{"data":{"accountId":"abc","token":"access","refreshToken":"refresh","expiresIn":900,"rtExpiresIn":3600}}"#
+                        .utf8)
+            case "/translation/config/engine-capabilities":
+                #expect(url.query == "modeType=TRANSLATION")
+                #expect(request.value(forHTTPHeaderField: "xtcl-access-token") == "access")
+                return Data(
+                    #"{"code":0,"data":{"default":{"TRANSLATION":"SONIOX"},"engines":["SONIOX","AZURE"]}}"#.utf8)
+            case "/translation/route/resolve":
+                let body = try #require(request.httpBody)
+                let fields = try JSONDecoder().decode([String: String].self, from: body)
+                #expect(fields == ["deviceModel": "RayNeo iO", "networkType": "WIFI"])
+                return Data(
+                    #"{"code":0,"data":{"accessMode":"DIRECT","translationEndpoint":["https://xr-api-sg-p.rayneo.com"],"routeToken":"route"}}"#
+                        .utf8)
+            default: throw URLError(.badURL)
+            }
+        }
+        try await cloud.login(email: "owner@example.net", password: "fixture")
+        let plan = VoicePlan.translation(settings)
+        let session = try await cloud.prepareVoice(plan, model: "RayNeo iO", network: "WIFI")
+        #expect(session.request.url?.host == "xr-api-sg-p.rayneo.com")
+        #expect(session.wire.service == .translation(settings, engine))
+        #expect(session.wire.account == "abc")
+        let assistant = try await cloud.prepareVoice(.assistant("ja-JP"), model: "RayNeo iO", network: nil)
+        #expect(assistant.request.url?.host == "xr-api-eu-p.rayneo.com")
+        #expect(assistant.wire.language == "ja-JP")
+        try await cloud.logout()
+        await #expect(throws: CloudError.signInRequired) {
+            try await cloud.prepareVoice(plan, model: "RayNeo iO", network: "WIFI")
+        }
+    }
+
+    @Test func routeCannotRedirectAudioOrCredentialsOutsideRayNeoOrInventAMissingVendor() throws {
+        let caps = Data(#"{"code":0,"data":{"default":{"TRANSLATION":"SONIOX"}}}"#.utf8)
+        let route = Data(
+            #"{"code":0,"data":{"accessMode":"DIRECT","translationEndpoint":["https://example.org"],"routeToken":"t"}}"#
+                .utf8)
+        #expect(throws: CloudError.untrustedOrigin) { try TranslationRoute(capabilities: caps, route: route) }
+        #expect(throws: CloudError.invalidResponse) {
+            try TranslationRoute(capabilities: Data(#"{"code":0,"data":{}}"#.utf8), route: route)
+        }
+    }
+
+    @Test func audioRequiresServiceReadinessAndRevocationKeepsTheResponsePathOpen() async throws {
+        let wire = VoiceWire(service: .assistant, language: "en-US", account: "demo")
+        let feed = AudioFeed(capacity: 3)
+        let input = AsyncStream<Data>.makeStream()
+        let output = VoiceInbox()
+        let socket = VoiceSocket(
+            send: { await output.write($0) },
+            receive: {
+                for await bytes in input.stream { return bytes }
+                throw VoiceFailure.disconnected
+            }, close: { input.continuation.finish() })
+        let session = Task { try await socket.run(wire, feed: feed) { await output.record($0) } }
+        var sent = output.frames.stream.makeAsyncIterator()
+        #expect(feed.send(Data([7, 9]), at: .now))
+        #expect(await sent.next() == wire.config())
+        var reply = Data([8, 8, 26, 1, 48])
+        reply.blob(2, Data(wire.dialog.utf8))
+        reply.blob(8, Data(wire.session.utf8))
+        var wrong = Data([8, 6, 26, 1, 48])
+        wrong.blob(6, Data([16, 3]))
+        input.continuation.yield(wrong)
+        #expect(await output.sent.count == 1)
+        input.continuation.yield(reply)
+        #expect(await sent.next() == wire.audio(Data([7, 9]), index: 1))
+        feed.close()
+        #expect(!feed.send(Data([99]), at: .now))
+        reply.blob(6, Data([8, 7]))
+        input.continuation.yield(reply)
+        try await session.value
+        #expect(await output.sent.count == 2)
+        #expect(await output.events == [.ready, .finished])
+    }
+
+    @Test func aStalledHandshakeCannotDrainBufferedAudio() async throws {
+        let wire = VoiceWire(service: .translation(settings, engine), language: "en-US", account: "demo")
+        let feed = AudioFeed(capacity: 2)
+        #expect(feed.send(Data([1]), at: .now))
+        let output = VoiceInbox()
+        let socket = VoiceSocket(
+            send: { await output.write($0) },
+            receive: {
+                try await Task.sleep(for: .seconds(10))
+                return Data()
+            }, close: {})
+        await #expect(throws: VoiceFailure.timedOut) {
+            try await socket.run(wire, feed: feed, handshakeTimeout: .milliseconds(25)) { _ in }
+        }
+        #expect(await output.sent.count == 1)
+    }
+}
