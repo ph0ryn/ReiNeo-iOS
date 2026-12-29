@@ -63,7 +63,7 @@ struct GlassesView: View {
                     }
                     if model.connected {
                         BatteryView()
-                    } else if model.state.systemSetup == .authorizationRequired {
+                    } else if model.needsSelection {
                         Button("Find Nearby Glasses", systemImage: "magnifyingglass", action: findGlasses)
                             .buttonStyle(.glassProminent)
                             .disabled(model.setup.showing)
@@ -211,6 +211,8 @@ struct GlassesView: View {
             default:
                 if model.state.systemSetup == .authorizationRequired {
                     Text("Bluetooth approval needed")
+                } else if model.needsSelection {
+                    Text("Pairing incomplete")
                 } else if model.state.retryAt != nil {
                     Text("Waiting to reconnect")
                 } else {
@@ -326,11 +328,12 @@ private struct PairingIntro: View {
 private struct NearbyView: View {
     @Environment(GlassesModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scene
 
     var body: some View {
         NavigationStack {
             List {
-                if model.state.connection == .scanning {
+                if model.state.discovery != .idle {
                     Section {
                         ForEach(model.state.nearby) { peer in
                             Button {
@@ -343,9 +346,19 @@ private struct NearbyView: View {
                                 }
                             }
                         }
-                        HStack(spacing: 12) {
-                            ProgressView()
-                            Text("Searching nearby…").foregroundStyle(.secondary)
+                        if model.state.discovery == .scanning {
+                            HStack(spacing: 12) {
+                                ProgressView()
+                                Text("Searching nearby…").foregroundStyle(.secondary)
+                            }
+                        } else {
+                            if model.state.nearby.isEmpty {
+                                Text("No glasses found. Open the temples and put your glasses in pairing mode.")
+                                    .foregroundStyle(.secondary)
+                            }
+                            Button("Search Again", systemImage: "arrow.clockwise") {
+                                Task { await model.runtime.findGlasses() }
+                            }
                         }
                     } footer: {
                         Text("Choose your glasses, then approve the Bluetooth pairing request if one appears.")
@@ -366,6 +379,12 @@ private struct NearbyView: View {
             }
         }
         .task { await model.runtime.findGlasses() }
+        .onChange(of: scene) {
+            if scene == .background {
+                Task { await model.runtime.stopSearching() }
+                dismiss()
+            }
+        }
         .onChange(of: model.state.connection) {
             if case .connecting = model.state.connection { dismiss() }
             if model.connected { dismiss() }

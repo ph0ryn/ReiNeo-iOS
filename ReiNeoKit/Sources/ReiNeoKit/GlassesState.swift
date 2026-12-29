@@ -1,7 +1,7 @@
 import Foundation
 
 public enum Connection: Sendable, Equatable {
-    case unpaired, scanning
+    case unpaired
     case connecting(String)
     case waiting(String)
     case authenticating(String)
@@ -10,7 +10,7 @@ public enum Connection: Sendable, Equatable {
 
     public var name: String? {
         switch self {
-        case .unpaired, .scanning: nil
+        case .unpaired: nil
         case .connecting(let name), .waiting(let name), .authenticating(let name), .connected(let name),
             .disconnected(let name):
             name
@@ -31,7 +31,12 @@ public struct Diagnostic: Identifiable, Equatable, Sendable, Codable {
 }
 
 public struct GlassesState: Sendable, Equatable {
+    public enum Discovery: Sendable, Equatable {
+        case idle, scanning, finished
+    }
+
     public internal(set) var connection: Connection = .unpaired
+    public internal(set) var discovery: Discovery = .idle
     public internal(set) var systemSetup: SystemSetup = .unavailable
     public internal(set) var delivery = DeliveryReport()
     public internal(set) var info = GlassesInfo()

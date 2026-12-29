@@ -14,6 +14,7 @@ public actor GlassesRuntime {
     private var registration: Registration?
     var registeredPeer: UUID? { registration?.confirmed == true ? registration?.id : nil }
     private var selected: Peer?
+    private var resumeAfterSearch = false
     private var deadline: Task<Void, Never>?
     private var deliveryCheck: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
@@ -165,30 +166,49 @@ public actor GlassesRuntime {
     }
 
     public func findGlasses() {
-        guard device == nil, state.systemSetup.allowsAutomaticConnection else { return }
+        guard device == nil, selected == nil, state.systemSetup.allowsAutomaticConnection,
+            state.discovery != .scanning
+        else { return }
+        if state.discovery == .idle {
+            switch state.connection {
+            case .connecting, .waiting: resumeAfterSearch = true
+            default: resumeAfterSearch = state.retryAt != nil
+            }
+        }
         cancelRetry()
         state.issue = nil
         state.nearby.removeAll()
-        state.connection = .scanning
+        state.connection = registration.map { .disconnected($0.name) } ?? .unpaired
+        state.discovery = .scanning
         request(.scan)
         publish()
     }
 
     public func stopSearching() {
-        guard state.connection == .scanning else { return }
-        request(.stopScan)
-        state.connection = registration.map { .disconnected($0.name) } ?? .unpaired
-        publish()
+        guard state.discovery != .idle else { return }
+        let resume = resumeAfterSearch
+        endSearch()
+        if resume { reconnect() } else { publish() }
+    }
+
+    private func endSearch() {
+        if state.discovery == .scanning { request(.stopScan) }
+        state.discovery = .idle
+        state.nearby.removeAll()
+        resumeAfterSearch = false
     }
 
     public func pair(_ peer: Peer) {
-        guard device == nil, state.systemSetup.allowsAutomaticConnection, state.nearby.contains(peer) else {
+        guard device == nil, state.systemSetup.allowsAutomaticConnection,
+            state.discovery != .idle, state.nearby.contains(peer)
+        else {
             return
         }
         guard registration == nil || registration?.id == peer.id else {
             report(PairingError.differentGlasses.localizedDescription)
             return
         }
+        endSearch()
         selected = peer
         connect(peer)
     }
@@ -198,7 +218,8 @@ public actor GlassesRuntime {
     public func setUpAccessory(id: UUID, name: String) async throws -> Data {
         try Task.checkCancellation()
         guard registration == nil || registration?.id == id else { throw PairingError.differentGlasses }
-        guard device == nil, selected == nil, !state.systemSetup.waitingForPicker, !name.isEmpty
+        guard device == nil, selected == nil, state.discovery == .idle,
+            !state.systemSetup.waitingForPicker, !name.isEmpty
         else { throw PairingError.unexpectedState }
         let peer = Peer(id: id, name: registration?.name ?? name)
         selected = peer
@@ -232,7 +253,9 @@ public actor GlassesRuntime {
     }
 
     public func reconnect() {
-        guard state.systemSetup.allowsAutomaticConnection, let registration else { return }
+        guard state.systemSetup.allowsAutomaticConnection, state.discovery == .idle, selected == nil,
+            let registration
+        else { return }
         if case .waiting = state.connection { request(.cancelSelection(registration.id)) }
         if let device {
             guard device.isReady else { return }
@@ -240,7 +263,7 @@ public actor GlassesRuntime {
             endConnection()
         }
         guard registration.confirmed else {
-            findGlasses()
+            report("Complete pairing by selecting the glasses again.")
             return
         }
         selected = nil
@@ -325,14 +348,15 @@ public actor GlassesRuntime {
             endConnection()
             report(reason)
         case .found(let peer):
-            guard state.connection == .scanning, !state.nearby.contains(where: { $0.id == peer.id }) else { return }
+            guard state.discovery == .scanning, registration == nil || registration?.id == peer.id,
+                !state.nearby.contains(where: { $0.id == peer.id })
+            else { return }
             state.nearby.append(peer)
         case .scanEnded:
-            guard state.connection == .scanning else { return }
-            stopSearching()
-            if state.nearby.isEmpty { report("No glasses found. Put your glasses in pairing mode and try again.") }
+            guard state.discovery == .scanning else { return }
+            state.discovery = .finished
         case .opened(let id, let peer):
-            guard selected != nil || state.systemSetup.allowsAutomaticConnection,
+            guard state.discovery == .idle, selected != nil || state.systemSetup.allowsAutomaticConnection,
                 peer.id == (selected?.id ?? registration?.id)
             else {
                 request(.cancel(id))
@@ -349,7 +373,8 @@ public actor GlassesRuntime {
             log("BLE connected. Verifying registration")
             armDeadline(id: id, seconds: selected != nil ? 60 : 12)
         case .failed(let peer, let issue):
-            guard device == nil, selected != nil || state.systemSetup.allowsAutomaticConnection,
+            guard device == nil, state.discovery == .idle,
+                selected != nil || state.systemSetup.allowsAutomaticConnection,
                 peer.id == (selected?.id ?? registration?.id)
             else { return }
             endConnection()
@@ -521,6 +546,7 @@ public actor GlassesRuntime {
     }
 
     private func endConnection() {
+        endSearch()
         wakeCheck?.cancel()
         wakes.removeAll()
         deliveryCheck?.cancel()

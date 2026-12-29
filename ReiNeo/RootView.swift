@@ -22,6 +22,10 @@ final class GlassesModel {
     var info: GlassesInfo { state.info }
     var connected: Bool { state.connection.ready }
     var canEdit: Bool { connected && state.pendingChange == nil }
+    var needsSelection: Bool {
+        guard case .disconnected = state.connection else { return false }
+        return state.systemSetup == .authorizationRequired || state.systemSetup == .unavailable
+    }
 
     func apply(_ change: DeviceChange) {
         Task { await runtime.change(change) }

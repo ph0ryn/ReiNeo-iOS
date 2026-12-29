@@ -51,7 +51,7 @@ struct ConnectionView: View {
                 if let allowed = model.state.ancs {
                     LabeledContent("Share Notifications", value: allowed ? "Allowed" : "Not allowed")
                 }
-                if model.state.systemSetup != .authorizationRequired {
+                if !model.needsSelection {
                     Button("Reconnect", systemImage: "arrow.clockwise") {
                         Task { await model.runtime.reconnect() }
                     }
