@@ -18,26 +18,37 @@ protocol MuseStream: Sendable {
 
 struct MuseConnector: Sendable {
     let open: @Sendable (MuseDestination) async throws -> any MuseStream
+    var network: @Sendable () -> AsyncStream<Bool> = { AsyncStream { $0.finish() } }
 
-    static let live = Self { service in
-        let addresses = try await service.addresses()
-        for host in addresses {
-            try Task.checkCancellation()
-            let tcp = NWProtocolTCP.Options()
-            tcp.connectionTimeout = 10
-            tcp.noDelay = true
-            let socket = MuseSocket(
-                NWConnection(host: host, port: .https, using: NWParameters(tls: nil, tcp: tcp)))
-            do {
-                try await socket.start()
-                return socket
-            } catch {
-                socket.cancel()
-                try Task.checkCancellation()
-            }
+    private static func changes() -> AsyncStream<Bool> {
+        AsyncStream(bufferingPolicy: .bufferingNewest(4)) { subscription in
+            let monitor = NWPathMonitor()
+            monitor.pathUpdateHandler = { path in subscription.yield(path.status != .unsatisfied) }
+            subscription.onTermination = { _ in monitor.cancel() }
+            monitor.start(queue: .global(qos: .utility))
         }
-        throw MuseConnectionError.disconnected
     }
+
+    static let live = Self(
+        open: { service in
+            let addresses = try await service.addresses()
+            for host in addresses {
+                try Task.checkCancellation()
+                let tcp = NWProtocolTCP.Options()
+                tcp.connectionTimeout = 10
+                tcp.noDelay = true
+                let socket = MuseSocket(
+                    NWConnection(host: host, port: .https, using: NWParameters(tls: nil, tcp: tcp)))
+                do {
+                    try await socket.start()
+                    return socket
+                } catch {
+                    socket.cancel()
+                    try Task.checkCancellation()
+                }
+            }
+            throw MuseConnectionError.disconnected
+        }, network: changes)
 }
 
 final class MuseSocket: MuseStream {

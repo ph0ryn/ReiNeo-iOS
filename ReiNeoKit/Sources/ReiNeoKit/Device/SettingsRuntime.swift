@@ -22,6 +22,7 @@ extension GlassesRuntime {
     var appCapabilities: [String: String] {
         var capabilities = speechCapabilities
         capabilities["app.navigation.main"] = "1.0.0.0"
+        if state.muse.allowed { capabilities["app.muse.main"] = "1.0.0.0" }
         return capabilities
     }
 
@@ -60,6 +61,7 @@ extension GlassesRuntime {
             log("The glasses declined the capability request")
         }
         try checkCaptionSetup()
+        activateMuseIfAllowed()
         resumeVerifiedAnswers()
         drainWakes()
     }

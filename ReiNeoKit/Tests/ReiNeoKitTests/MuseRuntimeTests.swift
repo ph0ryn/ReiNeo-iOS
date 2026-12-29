@@ -1,0 +1,334 @@
+import Foundation
+import Synchronization
+import Testing
+
+@testable import ReiNeoKit
+
+final class SyntheticMuse: MuseStream {
+    let reads = AsyncStream<MuseRead>.makeStream()
+    let written = Mutex<[Data]>([])
+    let services = Mutex<[MuseDestination]>([])
+    let cancelled = Mutex(false)
+
+    var connector: MuseConnector {
+        MuseConnector { [self] endpoint in
+            services.withLock { $0.append(endpoint) }
+            return self
+        }
+    }
+
+    func send(_ bytes: Data) async throws { written.withLock { $0.append(bytes) } }
+
+    func read(maximum: Int) async throws -> MuseRead {
+        var iterator = reads.stream.makeAsyncIterator()
+        guard let next = await iterator.next() else { throw CancellationError() }
+        guard next.bytes.count <= maximum else { throw WireError.tooLarge }
+        return next
+    }
+
+    func cancel() {
+        cancelled.withLock { $0 = true }
+        reads.continuation.finish()
+    }
+}
+
+extension ConnectedGlasses {
+    func muse(_ message: Muse, on link: Link = .ble) async throws {
+        try await receive(28, message.encoded(), on: link)
+    }
+
+    struct OutgoingMuse {
+        let frame: Frame
+        let packet: Muse
+        let link: Link
+        let receipt: UInt16?
+    }
+
+    func outgoingMuse(waitFor count: Int = 0) async throws -> [OutgoingMuse] {
+        var items: [OutgoingMuse] = []
+        for _ in 0..<100 {
+            await runtime.request(.stopScan)
+            for await command in runtime.output {
+                if case .stopScan = command { break }
+                guard case .write(id, let link, let data, let stamp) = command else { continue }
+                var decoder = FrameDecoder()
+                for result in decoder.append(data) {
+                    let frame = try result.get()
+                    guard !frame.isAck, frame.bus == 28 else { continue }
+                    items.append(
+                        OutgoingMuse(frame: frame, packet: try Muse(frame.payload), link: link, receipt: stamp))
+                }
+            }
+            if items.count >= count { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return items
+    }
+}
+
+struct MuseRuntimeTests {
+    let suite = "ReiNeoTests.Muse." + UUID().uuidString
+    let stream = SyntheticMuse()
+    let caps = ["small.muse.main": "1.0.0.0"]
+    let start = Muse.open(14, 0, host: "api.muse.ai", port: 443)
+
+    func runtime(_ service: SpeechService = SpeechService(), connector: MuseConnector? = nil) throws
+        -> GlassesRuntime
+    {
+        let cloud = RayNeoCloud(client: CloudTests().credentials) { _ in throw CloudError.cancelled }
+        let settings = try #require(UserDefaults(suiteName: suite))
+        return GlassesRuntime(
+            voice: service.client, cloud: cloud, defaults: settings, muse: connector ?? stream.connector)
+    }
+
+    func cleanup() { UserDefaults.standard.removePersistentDomain(forName: suite) }
+
+    func setup(allow: Bool = true, service: SpeechService = SpeechService()) async throws -> ConnectedGlasses {
+        let g = try ConnectedGlasses(runtime: runtime(service))
+        try await g.connect()
+        try await g.receive(6, CapabilityPacket.response("OK", caps).encoded())
+        if allow {
+            await g.runtime.allowMuse(true)
+            try await g.muse(.ready(true))
+            _ = try await g.outgoingMuse()
+        }
+        return g
+    }
+
+    @Test func onlyTheAuthorizedPairCanStartTheRelayEvenAcrossColdLaunch() async throws {
+        defer { cleanup() }
+        let g = try await setup(allow: false)
+        try await g.muse(.ready(true))
+        try await g.muse(start)
+        let disabled = try await g.outgoingMuse()
+        #expect(!disabled.map(\.packet).contains(.readyAck))
+        #expect(stream.services.withLock { $0.isEmpty })
+        await g.runtime.allowMuse(true)
+        #expect(await g.runtime.appCapabilities["app.muse.main"] == "1.0.0.0")
+        let enabled = try await g.outgoingMuse()
+        #expect(enabled.map(\.packet).contains(.enabled(true)))
+        try await g.muse(.ready(true))
+        #expect(try await g.outgoingMuse().map(\.packet) == [.readyAck])
+        let same = try ConnectedGlasses(runtime: runtime(), peer: g.peer)
+        try await same.connect()
+        try await same.muse(.ready(true))
+        try await same.receive(6, CapabilityPacket.update(caps).encoded())
+        let restored = try await same.outgoingMuse()
+        #expect(restored.map(\.packet).contains(.enabled(true)))
+        #expect(restored.map(\.packet).contains(.readyAck))
+        let another = try await setup(allow: false)
+        #expect(await !another.runtime.state.muse.allowed)
+        #expect(await another.runtime.appCapabilities["app.muse.main"] == nil)
+        await same.runtime.allowMuse(false)
+        let next = try ConnectedGlasses(runtime: runtime(), peer: g.peer)
+        try await next.connect()
+        #expect(await !next.runtime.state.muse.allowed)
+    }
+
+    @Test func setupDistinguishesStoredTokenPairingAndCurrentRelayReadiness() async throws {
+        defer { cleanup() }
+        let g = try await setup()
+        await g.runtime.setForeground(true)
+        await g.runtime.refreshMuse()
+        let requests = try await g.outgoingMuse().map(\.packet)
+        #expect(requests == [.getStatus, .getTokenStatus, .getPairingMode])
+        try await g.muse(.status(enabled: nil, state: 3))
+        try await g.muse(.tokenStatus(0, 1))
+        try await g.muse(.pairingStatus(1))
+        let status = await g.runtime.state.muse
+        #expect(status.tokenSaved == true && status.paired == false && status.pairingMode == false)
+        #expect(status.ready && status.status == 3)
+        await g.runtime.saveMuseToken("invalid")
+        #expect(try await g.outgoingMuse().isEmpty)
+        let token = "mgst_example-test-only"
+        await g.runtime.saveMuseToken(token)
+        #expect(try await g.outgoingMuse().map(\.packet) == [.token(token)])
+        await g.runtime.setMusePairing(true)
+        #expect(try await g.outgoingMuse().isEmpty)
+        try await g.muse(.tokenResult(3))
+        #expect(await g.runtime.state.muse.tokenSaved == true)
+        #expect(await g.runtime.state.muse.issue != nil)
+        await g.runtime.setMusePairing(true)
+        #expect(try await g.outgoingMuse().map(\.packet) == [.pairing(true)])
+        try await g.muse(.pairingStatus(0))
+        #expect(await g.runtime.state.muse.pairingMode == true)
+        try await g.muse(.pairingResult(0))
+        try await g.muse(.pairingResult(3))
+        #expect(await g.runtime.state.muse.paired == true)
+        try await g.muse(.pairingResult(1))
+        #expect(await g.runtime.state.muse.paired == false)
+        #expect(await g.runtime.state.diagnostics.allSatisfy { !$0.message.contains(token) })
+        let contents = UserDefaults(suiteName: suite)?.persistentDomain(forName: suite)
+        #expect(!String(describing: contents).contains(token))
+        await g.runtime.allowMuse(false)
+    }
+
+    @Test func bleWindowWaitsForTransportAcknowledgmentAndDefersCloseUntilTheLastChunk() async throws {
+        defer { cleanup() }
+        let g = try await setup()
+        try await g.muse(start)
+        _ = try await g.outgoingMuse(waitFor: 1)
+        for i in 1...9 { stream.reads.continuation.yield(.init(bytes: Data([UInt8(i)]), end: i == 9)) }
+        let burst = try await g.outgoingMuse(waitFor: 8)
+        try #require(burst.count == 8)
+        #expect(burst.allSatisfy { $0.frame.needsAck && $0.link == .ble })
+        #expect(burst.map(\.packet) == (1...8).map { .data(14, UInt32($0), Data([UInt8($0)])) })
+        try await g.muse(.ack(Data([0, 0, 0])))
+        #expect(try await g.outgoingMuse().isEmpty)
+        func acknowledge(_ frame: Frame) async throws {
+            let ack = try #require(frame.acknowledgment)
+            await g.runtime.handle(.input(g.id, .bytes(.ble, try ack.encode())))
+        }
+        try await acknowledge(burst[1].frame)
+        let last = try #require(try await g.outgoingMuse(waitFor: 1).first)
+        #expect(last.packet == .data(14, 9, Data([9])))
+        for part in burst { try await acknowledge(part.frame) }
+        #expect(try await g.outgoingMuse().isEmpty)
+        try await acknowledge(last.frame)
+        #expect(try await g.outgoingMuse(waitFor: 1).map(\.packet) == [.close(14, 0)])
+        #expect(await g.runtime.state.muse.openStreams == 0)
+        await g.runtime.allowMuse(false)
+    }
+
+    @Test func mfiWritesWaitForOSCompletionAndAStaleReceiptCannotReleaseAnotherChunk() async throws {
+        defer { cleanup() }
+        let g = try await setup()
+        await g.runtime.handle(.accessory(g.id, .connected("com.rayneo.venus.pub")))
+        try await g.receive(6, CapabilityPacket.response("OK", caps).encoded(), on: .mfi)
+        _ = try await g.outgoingMuse()
+        try await g.muse(start, on: .mfi)
+        _ = try await g.outgoingMuse(waitFor: 1)
+        stream.reads.continuation.yield(.init(bytes: Data(count: 1024), end: false))
+        stream.reads.continuation.yield(.init(bytes: Data([2]), end: false))
+        let first = try await g.outgoingMuse(waitFor: 1)
+        try #require(first.count == 1)
+        let number = try #require(first[0].receipt)
+        #expect(!first[0].frame.needsAck && first[0].link == .mfi)
+        await g.runtime.handle(.written(UUID(), .mfi, Data([0]), receipt: number))
+        #expect(try await g.outgoingMuse().isEmpty)
+        await g.runtime.handle(.written(g.id, .mfi, Data([0]), receipt: number))
+        let last = try await g.outgoingMuse(waitFor: 1)
+        #expect(last.map(\.packet) == [.data(14, 2, Data([2]))])
+        await g.runtime.handle(.accessory(g.id, .disconnected))
+        #expect(stream.cancelled.withLock { $0 })
+        #expect(await g.runtime.state.connection.ready)
+        #expect(try await g.outgoingMuse().map(\.packet) == [.error(14, 2)])
+        await g.runtime.allowMuse(false)
+    }
+
+    @Test func closingABlockedStreamReleasesTheBLEWindowForAnIndependentConnection() async throws {
+        defer { cleanup() }
+        let next = SyntheticMuse()
+        let connector = MuseConnector { [stream] destination in destination == .api ? stream : next }
+        let g = try ConnectedGlasses(runtime: runtime(connector: connector))
+        try await g.connect()
+        try await g.receive(6, CapabilityPacket.response("OK", caps).encoded())
+        await g.runtime.allowMuse(true)
+        try await g.muse(.ready(true))
+        _ = try await g.outgoingMuse()
+        try await g.muse(start)
+        _ = try await g.outgoingMuse(waitFor: 1)
+        for _ in 1...8 { stream.reads.continuation.yield(.init(bytes: Data([4]), end: false)) }
+        #expect(try await g.outgoingMuse(waitFor: 8).count == 8)
+        try await g.muse(.open(15, 0, host: "hatch.metaaivm.com", port: 443))
+        #expect(try await g.outgoingMuse(waitFor: 1).map(\.packet) == [.opened(15, true)])
+        next.reads.continuation.yield(.init(bytes: Data([1]), end: false))
+        try await g.muse(.close(14, 0))
+        #expect(try await g.outgoingMuse(waitFor: 1).map(\.packet) == [.data(15, 1, Data([1]))])
+        #expect(stream.cancelled.withLock { $0 })
+        #expect(!next.cancelled.withLock { $0 })
+        await g.runtime.allowMuse(false)
+        #expect(next.cancelled.withLock { $0 })
+        #expect(await g.runtime.state.muse.openStreams == 0)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func lateSocketCompletionCannotReplaceAReusedStreamNumber() async throws {
+        defer { cleanup() }
+        let pending = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
+        let newer = SyntheticMuse()
+        let connector = MuseConnector { [stream] destination in
+            if destination == .api {
+                await withCheckedContinuation { continuation in pending.continuation.yield(continuation) }
+                return stream
+            }
+            return newer
+        }
+        let g = try ConnectedGlasses(runtime: runtime(connector: connector))
+        try await g.connect()
+        try await g.receive(6, CapabilityPacket.response("OK", caps).encoded())
+        await g.runtime.allowMuse(true)
+        try await g.muse(.ready(true))
+        _ = try await g.outgoingMuse()
+        try await g.muse(start)
+        var iterator = pending.stream.makeAsyncIterator()
+        let old = try #require(await iterator.next())
+        try await g.muse(.close(14, 0))
+        try await g.muse(.open(14, 0, host: "hatch.metaaivm.com", port: 443))
+        #expect(try await g.outgoingMuse(waitFor: 1).map(\.packet) == [.opened(14, true)])
+        old.resume()
+        for _ in 0..<40 where !stream.cancelled.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(stream.cancelled.withLock { $0 })
+        #expect(!newer.cancelled.withLock { $0 })
+        #expect(try await g.outgoingMuse().isEmpty)
+        await g.runtime.handle(.closed(g.id, "Transport lost"))
+        #expect(newer.cancelled.withLock { $0 })
+        #expect(await g.runtime.state.muse.openStreams == 0)
+        #expect(await g.runtime.state.muse.allowed)
+        #expect(await !g.runtime.state.muse.ready)
+    }
+
+    @Test func goingOfflineEndsSocketsAndRequiresANewReadySignalOnRecovery() async throws {
+        defer { cleanup() }
+        let changes = AsyncStream<Bool>.makeStream()
+        defer { changes.continuation.finish() }
+        var connector = stream.connector
+        connector.network = { changes.stream }
+        let g = try ConnectedGlasses(runtime: runtime(connector: connector))
+        try await g.connect()
+        try await g.receive(6, CapabilityPacket.response("OK", caps).encoded())
+        await g.runtime.allowMuse(true)
+        try await g.muse(.ready(true))
+        _ = try await g.outgoingMuse()
+        try await g.muse(start)
+        _ = try await g.outgoingMuse(waitFor: 1)
+        changes.continuation.yield(false)
+        changes.continuation.yield(false)
+        #expect(try await g.outgoingMuse(waitFor: 1).map(\.packet) == [.offline])
+        #expect(stream.cancelled.withLock { $0 })
+        #expect(await !g.runtime.state.muse.ready)
+        #expect(await g.runtime.state.muse.openStreams == 0)
+        changes.continuation.yield(true)
+        #expect(try await g.outgoingMuse(waitFor: 2).map(\.packet) == [.enabled(true), .getStatus])
+        #expect(await !g.runtime.state.muse.ready)
+        try await g.muse(.ready(true))
+        #expect(try await g.outgoingMuse().map(\.packet) == [.readyAck])
+        await g.runtime.allowMuse(false)
+    }
+
+    @Test func unknownEndpointGetsAnExplicitRefusalAndValidStreamsRejectGaps() async throws {
+        defer { cleanup() }
+        let g = try await setup()
+        try await g.muse(.open(10, 0, host: "127.0.0.1", port: 443))
+        #expect(try await g.outgoingMuse().map(\.packet) == [.opened(10, false), .error(10, 1)])
+        #expect(stream.services.withLock { $0.isEmpty })
+        try await g.muse(start)
+        #expect(try await g.outgoingMuse(waitFor: 1).map(\.packet) == [.opened(14, true)])
+        #expect(stream.services.withLock { $0 } == [.api])
+        #expect(await g.runtime.state.muse.openStreams == 1)
+        let first = Muse.data(14, 1, Data([9, 0, 3]))
+        try await g.muse(first)
+        try await g.muse(first)
+        try await g.muse(.data(14, 2, Data([8, 7])))
+        for _ in 0..<30 where stream.written.withLock({ $0.count }) < 2 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(stream.written.withLock { $0 } == [Data([9, 0, 3]), Data([8, 7])])
+        try await g.muse(.data(14, 4, Data([0])))
+        #expect(try await g.outgoingMuse().map(\.packet) == [.error(14, 2)])
+        #expect(stream.cancelled.withLock { $0 })
+        #expect(await g.runtime.state.muse.openStreams == 0)
+        #expect(await g.runtime.state.connection.ready)
+        await g.runtime.allowMuse(false)
+    }
+}

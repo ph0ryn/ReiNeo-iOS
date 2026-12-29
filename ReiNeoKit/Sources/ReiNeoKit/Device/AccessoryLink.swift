@@ -203,13 +203,13 @@ final class AccessoryLink: NSObject {
         }
     }
 
-    func write(_ data: Data, id: UUID) {
+    func write(_ data: Data, id: UUID, receipt: UInt16?) {
         guard let target, target.id == id else { return }
         guard session != nil else {
             events.yield(.diagnostic("MFi disconnected before the write. Data was not queued."))
             return
         }
-        do { try queue.append(data) } catch {
+        do { try queue.append(data, receipt: receipt) } catch {
             failed("MFi send queue is full.")
             return
         }
@@ -229,8 +229,8 @@ final class AccessoryLink: NSObject {
                 break
             }
             if size == 0 { break }
-            queue.consume(size)
-            events.yield(.written(target.id, .mfi, Data(bytes.prefix(size))))
+            let receipt = queue.consume(size)
+            events.yield(.written(target.id, .mfi, Data(bytes.prefix(size)), receipt: receipt))
         }
     }
 

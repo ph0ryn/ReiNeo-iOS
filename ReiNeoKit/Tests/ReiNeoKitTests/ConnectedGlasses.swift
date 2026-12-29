@@ -55,7 +55,7 @@ struct ConnectedGlasses {
         var messages: [Message] = []
         for await command in runtime.output {
             if case .stopScan = command { break }
-            guard case .write(id, link, let bytes) = command else { continue }
+            guard case .write(id, link, let bytes, _) = command else { continue }
             for result in decoder.append(bytes) {
                 let frame = try result.get()
                 guard frame.bus == bus, !frame.isAck else { continue }

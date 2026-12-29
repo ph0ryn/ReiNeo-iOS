@@ -47,8 +47,9 @@ public final class GlassesController {
         case .read(let id): bluetooth.read(id)
         case .bond(let id): bluetooth.bond(id)
         case .subscribe(let id): bluetooth.subscribe(id)
-        case .write(let id, .ble, let bytes): bluetooth.write(bytes, id: id)
-        case .write(let id, .mfi, let bytes): accessory.write(bytes, id: id)
+        case .write(let id, .ble, let bytes, _): bluetooth.write(bytes, id: id)
+        case .write(let id, .mfi, let bytes, let receipt):
+            accessory.write(bytes, id: id, receipt: receipt)
         case .monitorAccessory(let id, let peer, let serial):
             guard bluetooth.connection == id else { return }
             accessory.monitor(id, peer: peer, serial: serial)

@@ -29,7 +29,7 @@ enum LinkEvent: Sendable {
     case problem(UUID, String)
     case accessory(UUID, AccessoryState)
     case ancs(UUID, Bool)
-    case written(UUID, Link, Data)
+    case written(UUID, Link, Data, receipt: UInt16? = nil)
     case location(UUID, WalkLocationEvent)
     case diagnostic(String)
 }
@@ -42,7 +42,7 @@ enum LinkCommand: Sendable {
     case read(UUID)
     case bond(UUID)
     case subscribe(UUID)
-    case write(UUID, Link, Data)
+    case write(UUID, Link, Data, receipt: UInt16? = nil)
     case monitorAccessory(UUID, Peer, String?)
     case pickAccessory
     case startLocation(UUID), stopLocation(UUID)
@@ -50,24 +50,25 @@ enum LinkCommand: Sendable {
 
 /// The first frame remains in the queue until the OS has accepted its final byte.
 struct WriteQueue {
-    private var frames: [Data] = []
+    private var frames: [(bytes: Data, receipt: UInt16?)] = []
     private var count = 0
 
-    mutating func append(_ bytes: Data) throws {
+    mutating func append(_ bytes: Data, receipt: UInt16? = nil) throws {
         guard !bytes.isEmpty else { throw WireError.malformed }
         guard bytes.count <= 1_048_576 - count else { throw WireError.tooLarge }
-        frames.append(bytes)
+        frames.append((bytes, receipt))
         count += bytes.count
     }
 
     func prefix(_ maximum: Int) -> Data? {
         guard maximum > 0 else { return nil }
-        return frames.first?.prefix(maximum)
+        return frames.first?.bytes.prefix(maximum)
     }
 
-    mutating func consume(_ length: Int) {
-        frames[0].removeFirst(length)
+    @discardableResult
+    mutating func consume(_ length: Int) -> UInt16? {
+        frames[0].bytes.removeFirst(length)
         count -= length
-        if frames[0].isEmpty { frames.removeFirst() }
+        return frames[0].bytes.isEmpty ? frames.removeFirst().receipt : nil
     }
 }

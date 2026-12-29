@@ -199,6 +199,20 @@ struct ConnectionTests {
         #expect(await runtime.state.connection == .disconnected(peer.name))
     }
 
+    @Test func accessoryWriteReceiptsOnlyCompleteWhenTheFinalByteIsAccepted() throws {
+        var queue = WriteQueue()
+        try queue.append(Data(0...9), receipt: 104)
+        try queue.append(Data([7, 8]))
+        try queue.append(Data([1]), receipt: 106)
+        #expect(queue.consume(3) == nil)
+        #expect(queue.prefix(100) == Data(3...9))
+        #expect(queue.consume(6) == nil)
+        #expect(queue.consume(1) == 104)
+        #expect(queue.consume(2) == nil)
+        #expect(queue.consume(1) == 106)
+        #expect(queue.prefix(30) == nil)
+    }
+
     @Test func bluetoothWriteQueuePreservesFrameOrderAndStopsOnBackpressure() throws {
         var queue = WriteQueue()
         try queue.append(Data(0...8))

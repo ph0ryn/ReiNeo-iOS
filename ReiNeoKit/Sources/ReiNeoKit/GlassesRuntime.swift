@@ -9,6 +9,7 @@ public actor GlassesRuntime {
     let defaults: UserDefaults
     let cloud: RayNeoCloud
     let voice: VoiceClient
+    let museConnector: MuseConnector
     private let logger = Logger(subsystem: "dev.ph0ryn.ReiNeo", category: "Runtime")
     private var registration: Registration?
     var registeredPeer: UUID? { registration?.confirmed == true ? registration?.id : nil }
@@ -42,6 +43,8 @@ public actor GlassesRuntime {
     var answers: AnswerSession?
     var rewind: RewindSession?
     var walk: WalkSession?
+    var museLink: MuseLink?
+    var pendingMuseReady: Link?
     var completedRewinds: [String] = []
     var lifeLogGuide: UInt16?
     var lifeLogCheck: Task<Void, Never>?
@@ -61,6 +64,7 @@ public actor GlassesRuntime {
 
     public init() {
         defaults = .standard
+        museConnector = .live
         recordings = RecordingLibrary()
         let cloud = RayNeoCloud(vault: Keychain())
         self.cloud = cloud
@@ -69,9 +73,11 @@ public actor GlassesRuntime {
 
     init(
         voice: VoiceClient, recordings: RecordingLibrary = RecordingLibrary(),
-        cloud: RayNeoCloud = RayNeoCloud(vault: Keychain()), defaults: sending UserDefaults = .standard
+        cloud: RayNeoCloud = RayNeoCloud(vault: Keychain()), defaults: sending UserDefaults = .standard,
+        muse: MuseConnector = .live
     ) {
         self.recordings = recordings
+        museConnector = muse
         self.cloud = cloud
         self.defaults = defaults
         self.voice = voice
@@ -101,6 +107,7 @@ public actor GlassesRuntime {
         restoreLifeLog(for: saved.id)
         restoreAnswerPermission(for: saved.id)
         restoreRewind(for: saved.id)
+        restoreMuse(for: saved.id)
         if saved.confirmed {
             reconnect()
         } else {
@@ -364,6 +371,7 @@ public actor GlassesRuntime {
                 if prompter?.link == .mfi { disconnectPrompt() }
                 stopNetworking(on: .mfi)
                 state.mfiVerified = false
+                lostMuseAccessory()
             }
             state.accessory = status
             notifyMac()
@@ -371,14 +379,16 @@ public actor GlassesRuntime {
             if case .connected = status { send(6, Data(#"{"type":1}"#.utf8), on: .mfi) }
         case .ancs(let id, let allowed):
             if device?.id == id { state.ancs = allowed }
-        case .written(let id, let link, let bytes):
-            if state.mac.enabled && device?.id == id { record(.bytes(id, link, .written, bytes, .now)) }
+        case .written(let id, let link, let bytes, let receipt):
+            guard device?.id == id else { return }
+            if state.mac.enabled { record(.bytes(id, link, .written, bytes, .now)) }
+            if let receipt, link == .mfi { completeMuseWrite(receipt, on: .mfi) }
         case .diagnostic(let text):
             log(text)
         }
     }
 
-    private func apply(_ action: DeviceSession.Action, to session: DeviceSession) throws {
+    private func apply(_ action: DeviceSession.Action, to session: DeviceSession, receipt: UInt16? = nil) throws {
         let id = session.id
         switch action {
         case .save(let record):
@@ -408,7 +418,7 @@ public actor GlassesRuntime {
             retryMissingReports(id)
             scheduleCapabilityAnnouncement(id)
         case .write(let link, let data):
-            request(.write(id, link, data))
+            request(.write(id, link, data, receipt: receipt))
             updateDelivery(session)
         case .deliver(let link, let frame):
             dispatch(frame, on: link)
@@ -416,6 +426,9 @@ public actor GlassesRuntime {
             log("Dropped invalid \(link.rawValue) frame (\(error))")
         case .acknowledged(_, let number, 15):
             acknowledgeGuide(number)
+        case .acknowledged(_, let number, 28):
+            completeMuseWrite(number, on: .ble)
+            updateDelivery(session)
         case .acknowledged:
             updateDelivery(session)
         }
@@ -500,6 +513,7 @@ public actor GlassesRuntime {
         state.recording.inventory = nil
         disconnectPrompt()
         disconnectWalk()
+        disconnectMuse()
         audio?.close()
         audio = nil
         disconnectGlassesLogs()
@@ -529,10 +543,14 @@ public actor GlassesRuntime {
     }
 
     @discardableResult
-    func send(_ bus: UInt8, _ payload: Data, on link: Link = .ble, needsAck: Bool = true) -> UInt16? {
+    func send(
+        _ bus: UInt8, _ payload: Data, on link: Link = .ble, needsAck: Bool = true,
+        trackAccessoryWrite: Bool = false
+    ) -> UInt16? {
         guard let device, device.isReady else { return nil }
         do {
-            try apply(device.packet(bus: bus, payload: payload, on: link, needsAck: needsAck), to: device)
+            let packet = try device.packet(bus: bus, payload: payload, on: link, needsAck: needsAck)
+            try apply(packet, to: device, receipt: trackAccessoryWrite && link == .mfi ? device.lastNumber : nil)
             return device.lastNumber
         } catch {
             report("Unable to send a message on bus \(bus).")
@@ -581,6 +599,8 @@ public actor GlassesRuntime {
                 try receiveRewind(message, on: link)
             case .message(32, let message):
                 try receiveNavigation(message)
+            case .muse(let packet):
+                receiveMuse(packet, on: link)
             case .message(21, let message):
                 try receiveNotification(message)
             case .message(25, let message) where message.type != 2:
