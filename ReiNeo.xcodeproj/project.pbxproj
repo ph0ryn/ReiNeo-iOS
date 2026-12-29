@@ -1,0 +1,91 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 77;
+    objects = {
+        A00000000000000000000001 /* ReiNeoKit in Frameworks */ = {isa = PBXBuildFile; productRef = A00000000000000000000002 /* ReiNeoKit */; };
+        A00000000000000000000003 /* ReiNeo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ReiNeo.app; sourceTree = BUILT_PRODUCTS_DIR; };
+        A00000000000000000000004 /* ReiNeo */ = {isa = PBXFileSystemSynchronizedRootGroup; path = ReiNeo; sourceTree = "<group>"; };
+        A00000000000000000000005 /* ReiNeoKit */ = {isa = PBXFileReference; lastKnownFileType = wrapper; path = ReiNeoKit; sourceTree = "<group>"; };
+        A00000000000000000000006 /* ReiNeo.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config/ReiNeo.xcconfig; sourceTree = "<group>"; };
+        A00000000000000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Config/Info.plist; sourceTree = "<group>"; };
+        A00000000000000000000008 = {
+            isa = PBXGroup;
+            children = (
+                A00000000000000000000004 /* ReiNeo */,
+                A00000000000000000000005 /* ReiNeoKit */,
+                A00000000000000000000006 /* ReiNeo.xcconfig */,
+                A00000000000000000000007 /* Info.plist */,
+                A00000000000000000000009 /* Products */,
+            );
+            sourceTree = "<group>";
+        };
+        A00000000000000000000009 /* Products */ = {isa = PBXGroup; children = (A00000000000000000000003,); name = Products; sourceTree = "<group>"; };
+        A00000000000000000000010 /* ReiNeo */ = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = A00000000000000000000011;
+            buildPhases = (A00000000000000000000012, A00000000000000000000013, A00000000000000000000014,);
+            buildRules = ();
+            dependencies = ();
+            fileSystemSynchronizedGroups = (A00000000000000000000004,);
+            name = ReiNeo;
+            packageProductDependencies = (A00000000000000000000002,);
+            productName = ReiNeo;
+            productReference = A00000000000000000000003;
+            productType = "com.apple.product-type.application";
+        };
+        A00000000000000000000012 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        A00000000000000000000013 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000001,); runOnlyForDeploymentPostprocessing = 0; };
+        A00000000000000000000014 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        A00000000000000000000015 /* Project object */ = {
+            isa = PBXProject;
+            attributes = {BuildIndependentTargetsInParallel = 1; LastSwiftUpdateCheck = 2730; LastUpgradeCheck = 2730;};
+            buildConfigurationList = A00000000000000000000016;
+            developmentRegion = en;
+            hasScannedForEncodings = 0;
+            knownRegions = (en, Base,);
+            mainGroup = A00000000000000000000008;
+            minimizedProjectReferenceProxies = 1;
+            packageReferences = (A00000000000000000000017,);
+            preferredProjectObjectVersion = 77;
+            productRefGroup = A00000000000000000000009;
+            projectDirPath = "";
+            projectRoot = "";
+            targets = (A00000000000000000000010,);
+        };
+        A00000000000000000000016 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000018, A00000000000000000000019,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+        A00000000000000000000011 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000020, A00000000000000000000021,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+        A00000000000000000000018 /* Debug */ = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                DEBUG_INFORMATION_FORMAT = dwarf;
+                ENABLE_TESTABILITY = YES;
+                IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+                ONLY_ACTIVE_ARCH = YES;
+                SDKROOT = iphoneos;
+                SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+                SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+                SWIFT_VERSION = 6.0;
+            };
+            name = Debug;
+        };
+        A00000000000000000000019 /* Release */ = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+                IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+                SDKROOT = iphoneos;
+                SWIFT_COMPILATION_MODE = wholemodule;
+                SWIFT_VERSION = 6.0;
+                VALIDATE_PRODUCT = YES;
+            };
+            name = Release;
+        };
+        A00000000000000000000020 /* Debug */ = {isa = XCBuildConfiguration; baseConfigurationReference = A00000000000000000000006; buildSettings = {}; name = Debug; };
+        A00000000000000000000021 /* Release */ = {isa = XCBuildConfiguration; baseConfigurationReference = A00000000000000000000006; buildSettings = {}; name = Release; };
+        A00000000000000000000017 /* ReiNeoKit */ = {isa = XCLocalSwiftPackageReference; relativePath = ReiNeoKit; };
+        A00000000000000000000002 /* ReiNeoKit */ = {isa = XCSwiftPackageProductDependency; package = A00000000000000000000017; productName = ReiNeoKit; };
+    };
+    rootObject = A00000000000000000000015 /* Project object */;
+}
