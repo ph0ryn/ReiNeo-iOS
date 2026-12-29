@@ -7,14 +7,18 @@ SwiftUI のアプリターゲット `ReiNeo` が画面とアプリのライフ�
 ```mermaid
 flowchart TB
     app["ReiNeo · SwiftUI"] --> runtime["GlassesRuntime"]
+    delegate["AppDelegate"] --> controller
     subgraph kit["ReiNeoKit"]
+        controller["GlassesController"] <--> runtime
         runtime --> device["DeviceSession"]
         runtime --> sessions["機能別セッション"]
         runtime --> policy["AudioPolicy"]
         runtime --> router["AudioRouter"]
         sessions --> cloud["クラウドサービスへの接続"]
     end
-    device --> bluetooth["Core Bluetooth"]
+    controller <--> bluetooth["Core Bluetooth"]
+    controller <--> accessory["External Accessory"]
+    runtime --> relay["Mac Link"]
     cloud --> auth["認証"]
     cloud --> speech["音声認識"]
     cloud --> translation["翻訳"]
@@ -28,13 +32,14 @@ flowchart TB
 | 構成要素 | 生成単位 | 管理する状態 |
 | --- | --- | --- |
 | `GlassesRuntime` | プロセスごと | Bluetooth の接続状態、現在の接続に属するセッションとその依存関係 |
-| `DeviceSession` | グラスとの接続ごと | 機器の識別と認証の状態、グラスから取得した設定値、処理中の要求 |
+| `GlassesController` | プロセスごと | iOS の Bluetooth と MFi オブジェクト、受信イベントと送信指示の順序 |
+| `DeviceSession` | グラスとの接続ごと | 機器の識別と認証、各経路のフレーム復元、機器単位の連番と受領確認 |
 | 機能別セッション | 機能の起動ごと | 翻訳の言語と未確定の字幕、AI の発話と回答など、各機能の進行状態 |
-| SwiftUI の表示モデル | 画面ごと | 表示用の状態、選択中のタブ、編集中の値 |
+| `GlassesModel` | ウインドウごと | ランタイムから購読した最新の状態と機器選択画面。各ビューは入力中の値を個別に持つ |
 
 `GlassesRuntime` は一つの `DeviceSession` と複数の機能別セッションを同時に保持できる。セッション間の依存関係はランタイムだけが管理する。各機能は他の機能の状態を直接参照せず、グラスへの送信や音声入力の割り当てをランタイムに要求する。
 
-表示モデルは `@MainActor` 上でランタイムの状態を購読する。ランタイムは購読の登録と初期状態の通知を一度の処理で行い、更新の取りこぼしを防ぐ。画面の破棄時には、その画面の購読だけを解除する。
+表示モデルは `@MainActor` 上でランタイムの状態を購読する。ランタイムは購読の登録と初期状態の通知を一度の処理で行う。表示の更新は最新の状態だけを保持し、通信イベントは別のストリームで順序を保つ。ウインドウの破棄時には、その購読だけを解除する。
 
 ## 機能別セッションとクラウドサービス
 
@@ -55,11 +60,19 @@ flowchart TB
 
 ## イベント処理と並行性
 
-`GlassesRuntime` は Swift の `actor` として実装する。画面からの操作、グラスからのイベント、非同期処理の結果を受け取り、状態を更新する。グラスからの操作と音声は `DeviceSession` が一つのキューにまとめ、受信順にランタイムへ渡す。
+`GlassesRuntime` は Swift の `actor` として実装する。画面からの操作、グラスからのイベント、非同期処理の結果を受け取り、状態を更新する。グラスからの操作と音声は `GlassesController` が一つのキューにまとめ、受信順にランタイムへ渡す。ランタイムの `GlassesState` は機器から受け取った値と、確認待ちの変更を別に保持する。
 
 一つのイベントに対する状態更新の途中には `await` を挟まない。クラウド通信や履歴の書き込みは別のタスクで実行し、完了時に結果をイベントとして返す。これにより、通信の完了を待つ間もランタイムは次のイベントを処理できる。
 
 非同期処理には開始時の接続 ID と、処理を依頼したセッションの ID を付ける。ランタイムは両方の ID を照合し、終了済みのセッションの結果が新しいセッションに混入するのを防ぐ。
+
+### BLE と MFi の通信
+
+`BluetoothLink` と `AccessoryLink` は、各経路の送信可能量に応じてフレームを分割する。MFi は [External Accessory](https://developer.apple.com/documentation/externalaccessory) に公開された候補を、機器名または照合可能なシリアル番号と対応プロトコルで絞る。一意に決まったときだけセッションを開く。両ストリームの準備ができた状態と、グラスのメッセージを復元できた状態を分ける。MFi だけが途切れた場合は、失った経路に依存する処理を終了し、BLE を維持する。
+
+`DeviceSession` は BLE と MFi の受信断片を別々に組み立てる。長さと CRC を検査し、要求された ACK を受信経路に返す。重複した要求にも ACK を返し、機能への配信は一度に限る。送信したフレームの受領は接続、連番、バスで照合する。5 秒以内に受領を確認できない要求は未確認として数える。設定や削除を自動で再送すると二重操作につながるため、機能側では別途、端末の状態を照会する。
+
+`Payload` がバスごとに JSON、Protobuf、TLV、ファイル転送、SLP/2 を振り分ける。解釈できないバスはバイト列のまま区別する。ファイルの断片は転送 ID とオフセットで照合し、診断アーカイブは内容をディスクに展開せずに検査する。
 
 ## 音声入力の割り当てと共有
 
@@ -100,9 +113,13 @@ flowchart LR
 
 各セッションは未送信の音声を個別のキューに保持する。クラウドの接続待ちや送信の遅延が他の購読先に波及しないよう、キューごとに送信タスクを持つ。保持時間か容量が上限に達した場合は、そのセッションに送信失敗を通知する。
 
+クラウド音声の送信は接続先を検査し、WebSocket の構成応答を受け取ってから始める。購読を解除すると未送信の音声も無効になる。録音のファイル書き込みは別のキューに受け渡し、切断時にも受信済みの分を書き終える。録音済みの音声やグラスのオフライン同期データを AI の質問用に読み直すことはない。
+
 ## バックグラウンド実行と接続の復元
 
-初回の機器選択はアプリターゲットに置く。[AccessorySetupKit](https://developer.apple.com/documentation/accessorysetupkit/discovering-and-configuring-accessories) での RayNeo iO の検出は未確認のため、機器選択の方式に依存する処理を `DeviceSession` から分離する。
+初回の機器選択はアプリターゲットの `GlassesSetup` が担当する。[AccessorySetupKit](https://developer.apple.com/documentation/accessorysetupkit/discovering-and-configuring-accessories) の選択結果をランタイムに渡し、登録の照合後に Bluetooth Classic への引き継ぎを iOS に要求する。既に Bluetooth 利用を許可している端末では、Core Bluetooth での探索も選べる。
+
+未登録のグラスでは、新しく発行したクライアント識別子をボンディング前に Keychain に仮保存する。グラスが提示した機器情報、認証応答、登録先の再読み出しを確認してから登録を確定する。接続の復元直後で認証が済んでいない間は、受信した機能メッセージを最大 128 件まで保留する。認証失敗時には保留分を破棄する。
 
 グラスとの接続には Core Bluetooth の[バックグラウンド実行](https://developer.apple.com/documentation/xcode/configuring-background-execution-modes)と[状態復元](https://developer.apple.com/documentation/corebluetooth/central-manager-state-restoration-options)を使う。セントラルマネージャーには起動をまたいで同じ復元用識別子を指定する。
 
@@ -119,12 +136,15 @@ flowchart LR
 | グラスの登録情報、クラウドの認証情報 | Keychain | 機器とアカウントごとに別の項目として更新する |
 | 言語、グラスからの起動許可 | UserDefaults | 設定の変更時に更新する |
 | 翻訳と会話の履歴 | SwiftData | セッション内で確定した区間ごとに保存する |
+| 録音とマーカー | Application Support | 受信した Opus を逐次保存し、終了時に CAF のパケット情報を付ける。中断したファイルは次回の一覧取得時に復元する |
+| 原稿 | Application Support | 原稿ごとに JSON ファイルを置き、編集を確定した時に置き換える |
+| 転送対象の診断記録 | SQLite | 受信範囲と転送状況を保存し、Mac の受領通知で送信済みにする |
 
 Keychain では、ロック中の処理に必要な項目に限り、[再起動後の初回ロック解除以降に端末内で利用できる設定](https://developer.apple.com/documentation/security/ksecattraccessibleafterfirstunlockthisdeviceonly)を使う。
 
 診断ログは利用者の履歴と分け、接続 ID とセッション ID で関連するイベントを追跡できるようにする。認証情報は記録しない。ログの転送処理は端末に保存済みの記録を読み出し、グラスとの送受信や音声処理から独立して実行する。
 
-## Mac 連携の設計案
+## Mac 連携
 
 [開発用の Mac 連携](spec.md#開発用の-mac-連携)では、[Tailscale で接続できる Mac 上のサービス](https://tailscale.com/docs/how-to/connect-to-devices)に `ReiNeoKit` から接続する。Mac の応答と `DeviceSession` の接続状態を個別に確認する。通常のグラス操作に Mac への接続は必要ない。
 
@@ -136,3 +156,5 @@ Keychain では、ロック中の処理に必要な項目に限り、[再起動�
 認証情報は保存・転送の前に除外する。認証情報を分離できない記録や、容量不足で保存できなかった区間は、転送対象から欠けたことと理由を示す。
 
 アプリのサスペンド中は中継の即時応答を保証できない。復帰時は Mac との接続を確認してログ転送を再開する。以前のグラス接続に宛てた操作を新しい接続へ持ち越さない。
+
+iPhone が Mac の Tailscale IPv4 アドレスに接続する。Network.framework の TLS でペアごとの事前共有鍵を使い、権限や接続先を変更すると以前の接続からの指示を無効にする。操作のみの許可では要求に対応する ACK と同じバスで最初に届いた音声以外の応答候補だけを返す。応答本文の対応付けは Mac 側で確認する。コマンドとペアリングの手順は[開発手順](development.md#mac-link)を参照。

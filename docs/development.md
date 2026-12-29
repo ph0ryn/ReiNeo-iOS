@@ -1,0 +1,82 @@
+# ReiNeo の開発手順
+
+## ビルドと署名
+
+iOS 26 以降の iPhone に対応する。動作確認には Xcode 27.3 と Swift 6.4 を使った。`ReiNeoKit` は Swift Package Manager のローカルパッケージで、Mac のコマンドラインツールとテストには macOS 26 以降を使う。
+
+1. `ReiNeo.xcodeproj` を Xcode で開く。スキームは `ReiNeo` を選ぶ。
+2. 実機に入れるときは、Xcode に登録した Personal Team の ID を `Config/Local.xcconfig` に設定する。必要に応じて一意の Bundle ID を同じファイルで指定する。既存の登録を使う端末では Bundle ID と署名チームを維持する。変更すると以前のアプリの Keychain 項目を読めなくなる場合がある。
+3. iPhone でデベロッパモードを有効にして接続し、実行先に選んで Run する。通常の操作に Mac は必要ない。開発用の署名が期限を迎えたら同じ設定で再ビルドする。
+
+`Config/Local.xcconfig` の記入例は次のとおり。ファイルは Git の管理対象に含めない。
+
+```xcconfig
+DEVELOPMENT_TEAM = YOUR_TEAM_ID
+```
+
+## 自動テスト
+
+リポジトリのルートで実行する。画面テストには未ペアリングで履歴のないテスト専用のシミュレーターを使う。既存の端末を消去する必要はない。
+
+```sh
+swift test --package-path ReiNeoKit
+swift test -c release --package-path ReiNeoKit
+xcodebuild -project ReiNeo.xcodeproj -scheme ReiNeo \
+  -destination 'platform=iOS Simulator,name=iPhone 16 Pro' \
+  -parallel-testing-enabled NO test
+xcodebuild -project ReiNeo.xcodeproj -scheme ReiNeo \
+  -configuration Release -destination 'generic/platform=iOS Simulator' build
+```
+
+同じ機種の候補が複数ある場合は、`xcrun simctl list devices available` で対象の UUID を確認し、実行先を `platform=iOS Simulator,id=UUID` に変更する。判定基準と実機試験は[検証](verification.md)を参照。
+
+## iPhone の初期設定
+
+1. 「Glasses」→「Find Nearby Glasses」でグラスを選ぶ。iOS のペアリングが求められたら表示された機器を確認する。登録済みの場合はグラスを開いて「Connection Details」で接続を確認する。
+2. アカウントを利用する場合は「Settings」→「RayNeo Account」を開く。クライアント設定が未登録なら「Import Client Configuration」から利用権限のある JSON を読み込む。`account`、`api`、`voice` の各項目に空でない `appId` と `appKey` が必要。実値をソース、ビルド設定、ログに含めない。
+3. メールアドレスとパスワードでログインし、「Voice Language」で認識言語を選ぶ。翻訳とアシスタントの許可は「Live Translation」「AI Assistant」で個別に選ぶ。録音と Life Log の許可は各機能の画面で確認する。
+4. 設定変更後はグラスからの読み戻しを待つ。確認できない場合は「Refresh」で状態を取得し直し、意図した値か確認する。
+
+## Mac Link
+
+### 初回の設定
+
+Mac と iPhone で Tailscale を接続する。Mac の Tailscale IPv4 アドレスを確認し、ターミナルで次のコマンドを実行する。例の IP は実際の値に置き換える。
+
+```sh
+swift build --package-path ReiNeoKit --product reineo-mac
+ReiNeoKit/.build/debug/reineo-mac setup 100.80.10.20 33967
+```
+
+`setup` は既存のファイルを上書きしない。標準の保存先は `~/Library/Application Support/ReiNeo/MacLink/`。`REINEO_MAC_HOME` を使う場合は、以降のコマンドも同じディレクトリで実行する。
+
+事前共有鍵を含む `mac-link.json` を自分の iPhone に安全に渡し、「Settings」→「Mac Link」→「Import Mac Configuration」で読み込む。読み込み後は転送用のコピーを取り除き、Mac 上の原本を保管する。ポートの既定値は 33967。
+
+### 接続と操作
+
+```sh
+ReiNeoKit/.build/debug/reineo-mac serve
+```
+
+Mac は設定した Tailscale アドレスで待ち受ける。iPhone で送信先を確かめ、必要な権限だけを有効にする。「Allow Mac Control」で通信の操作、「Forward Logs」で送受信記録の転送を許可する。ログには音声と会話本文が含まれる。開発時に内容を表示するには `serve --live` を使う。
+
+| 待ち受け中の入力 | 動作 |
+| --- | --- |
+| `state` | iPhone の権限とグラスの接続状態を表示 |
+| `status` | BLE で現在の状態を照会 |
+| `frame BLE 14 0801100c1a0c7b22616374696f6e223a317d` | バス 14 に録音一覧の読み取り要求を送信。ヘッダー、連番、CRC は Mac が付ける |
+| `ble HEX`、`mfi HEX` | 指定経路に 16 進数のバイト列をそのまま送信。フレームを含めた入力が必要 |
+| `quit` | 待ち受けを終了 |
+
+開発終了時は iPhone の両権限をオフにする。iOS のサスペンド中に応答がない場合は、グラスを操作するか ReiNeo を開き、`state` で再接続を確認する。設定変更の成否が不明なときは先に読み取りで確認する。
+
+### ログの確認
+
+「Storage & Logs」で iPhone の未送信件数と送信済み件数を確認する。グラス本体の診断データは「Collect Glasses Logs」で取得する。ログ転送がオフの間は診断ファイルの検査だけを行う。Mac の受信記録は `received.sqlite` に保存される。
+
+```sh
+umask 077
+ReiNeoKit/.build/debug/reineo-mac export > "$HOME/reineo-trace.jsonl"
+```
+
+出力は 1 行 1 件の JSON。時刻は Unix エポックからのミリ秒、バイト列は Base64 で表す。`chunk`、`offset`、`size` でコールバック内の範囲を、`frame` で複数回に分かれたフレームを照合する。除外された範囲は理由とサイズから判別する。出力先には機密データを保管できる場所を選ぶ。
