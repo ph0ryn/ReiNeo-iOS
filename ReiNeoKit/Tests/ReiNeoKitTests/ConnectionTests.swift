@@ -6,6 +6,49 @@ struct ConnectionTests {
     let peer = Peer(id: UUID(), name: "RayNeo")
     let address = Data([2,3,4,5,6,7])
 
+    @Test func anExplicitReconnectResetsTheSessionAndIgnoresOldBytes() async throws {
+        let glasses = ConnectedGlasses()
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        await runtime.reconnect()
+        #expect(await runtime.state.connection == .connecting(glasses.peer.name))
+        try await glasses.receive(15, GlassesSettingsTests().status.encoded)
+        #expect(await runtime.state.info.battery == nil)
+        await runtime.handle(.closed(glasses.id, "Previous connection"))
+        #expect(await runtime.state.connection == .connecting(glasses.peer.name))
+    }
+
+    @Test func transientConnectionFailuresRetryOnlyRegisteredGlasses() async {
+        let runtime = GlassesRuntime()
+        let saved = Registration(id: peer.id, name: peer.name, address: address, client: address, confirmed: true)
+        await runtime.restore(saved)
+        await runtime.handle(.failed(peer, "Timed out"))
+        #expect(await runtime.state.retryAt != nil)
+        await runtime.reconnect()
+        #expect(await runtime.state.retryAt == nil)
+        await runtime.handle(.opened(UUID(), peer))
+        await runtime.handle(.unavailable("Bluetooth is off"))
+        #expect(await runtime.state.retryAt == nil)
+        #expect(await runtime.state.connection == .disconnected(peer.name))
+        await runtime.handle(.available)
+        #expect(await runtime.state.connection == .connecting(peer.name))
+    }
+
+    @Test func aStaleAccessoryCannotSendReportsThroughANewBLESession() async throws {
+        let glasses = ConnectedGlasses()
+        try await glasses.connect()
+        let report = GlassesSettingsTests().status
+        try await glasses.receive(15, report.encoded, on: .mfi)
+        #expect(await glasses.runtime.state.info.battery == nil)
+        await glasses.runtime.handle(.accessory(glasses.id, .connected("test")))
+        try await glasses.receive(15, report.encoded, on: .mfi)
+        #expect(await glasses.runtime.state.info.battery == 91)
+        #expect(await glasses.runtime.state.mfiVerified)
+        await glasses.runtime.handle(.accessory(glasses.id, .disconnected))
+        #expect(await glasses.runtime.state.connection.ready)
+        #expect(await !glasses.runtime.state.mfiVerified)
+    }
+
     @Test func restorationDoesNotChooseAnUnknownPeer() async {
         let runtime = GlassesRuntime()
         await runtime.handle(.opened(UUID(), peer))

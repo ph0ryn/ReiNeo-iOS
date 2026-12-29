@@ -29,6 +29,8 @@ public struct GlassesState: Sendable, Equatable {
     public internal(set) var info = GlassesInfo()
     public internal(set) var pendingChange: DeviceChange?
     public internal(set) var accessory: AccessoryState = .disconnected
+    public internal(set) var mfiVerified = false
+    public internal(set) var retryAt: Date?
     public internal(set) var nearby: [Peer] = []
     public internal(set) var issue: String?
     public internal(set) var ancs: Bool?

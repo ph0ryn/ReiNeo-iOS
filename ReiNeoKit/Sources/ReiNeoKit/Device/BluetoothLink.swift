@@ -89,7 +89,11 @@ final class BluetoothLink: NSObject {
         item.delegate = self
         switch item.state {
         case .connected: connected(item)
-        case .disconnected: central.connect(item)
+        case .disconnected:
+            central.connect(item, options: [
+                CBConnectPeripheralOptionEnableTransportBridgingKey: true,
+                CBConnectPeripheralOptionEnableAutoReconnect: true,
+            ])
         case .connecting, .disconnecting: break
         @unknown default: break
         }
@@ -206,6 +210,7 @@ extension BluetoothLink: @preconcurrency CBCentralManagerDelegate {
                 let id = UUID()
                 connection = id
                 if let target { events.yield(.opened(id, target)) }
+                events.yield(.ancs(id, item.ancsAuthorized))
                 needsDiscovery = true
             }
         }
@@ -227,12 +232,19 @@ extension BluetoothLink: @preconcurrency CBCentralManagerDelegate {
         events.yield(.failed(target, error?.localizedDescription ?? "Unable to connect to your glasses."))
     }
 
-    func centralManager(_ central: CBCentralManager, didDisconnectPeripheral item: CBPeripheral, error: Error?) {
+    func centralManager(_ central: CBCentralManager, didDisconnectPeripheral item: CBPeripheral,
+                        timestamp: CFAbsoluteTime, isReconnecting: Bool, error: Error?) {
         guard item === peripheral else { return }
         let id = connection
         clear()
+        if isReconnecting {
+            peripheral = item
+            item.delegate = self
+        }
         if let id {
             events.yield(.closed(id, error?.localizedDescription ?? "Glasses disconnected"))
+        } else if error == nil, let target, !isReconnecting {
+            connect(target)
         } else if let target {
             events.yield(.failed(target, "Disconnected while connecting."))
         }

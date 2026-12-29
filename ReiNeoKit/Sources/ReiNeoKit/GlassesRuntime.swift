@@ -10,6 +10,9 @@ public actor GlassesRuntime {
     private var registration: Registration?
     private var selected: Peer?
     private var deadline: Task<Void, Never>?
+    private var retryTask: Task<Void, Never>?
+    private var retryDelay = 2
+    private var bluetoothUnavailable = false
     private var active = false
     var device: DeviceSession?
     var verification: Task<Void, Never>?
@@ -79,6 +82,7 @@ public actor GlassesRuntime {
 
     public func findGlasses() {
         guard device == nil else { return }
+        cancelRetry()
         state.issue = nil
         state.nearby.removeAll()
         state.connection = .scanning
@@ -104,13 +108,19 @@ public actor GlassesRuntime {
     }
 
     public func reconnect() {
-        guard device == nil, let registration else { return }
+        guard let registration else { return }
+        if let device {
+            guard device.isReady else { return }
+            request(.cancel(device.id))
+            endConnection()
+        }
         guard registration.confirmed else { findGlasses(); return }
         selected = nil
         connect(Peer(id: registration.id, name: registration.name))
     }
 
     private func connect(_ peer: Peer) {
+        cancelRetry()
         state.connection = .connecting(peer.name)
         log("Connecting to glasses")
         request(.connect(peer))
@@ -136,8 +146,12 @@ public actor GlassesRuntime {
         defer { if previous != state { publish() } }
         switch event {
         case .available:
+            let wasUnavailable = bluetoothUnavailable
+            bluetoothUnavailable = false
+            if wasUnavailable && registration?.confirmed == true { reconnect() }
             log("Bluetooth available")
         case .unavailable(let reason):
+            bluetoothUnavailable = true
             endConnection()
             report(reason)
         case .found(let peer):
@@ -149,6 +163,7 @@ public actor GlassesRuntime {
             if state.nearby.isEmpty { report("No glasses found. Put your glasses in pairing mode and try again.") }
         case .opened(let id, let peer):
             guard peer.id == (selected?.id ?? registration?.id) else { request(.cancel(id)); return }
+            cancelRetry()
             if device != nil { endConnection() }
             device = DeviceSession(id: id, peer: peer, saved: registration, selected: selected?.id == peer.id)
             state.connection = .authenticating(peer.name)
@@ -158,6 +173,7 @@ public actor GlassesRuntime {
         case .failed(let peer, let issue):
             guard device == nil, peer.id == (selected?.id ?? registration?.id) else { return }
             endConnection()
+            scheduleRetry()
             report(issue)
         case .closed(let id, let reason):
             guard device?.id == id else { return }
@@ -169,6 +185,9 @@ public actor GlassesRuntime {
             fail(issue)
         case .input(let id, let input):
             guard let device, device.id == id else { return }
+            if case .bytes(.mfi, _) = input {
+                guard case .connected = state.accessory else { return }
+            }
             do {
                 for action in try device.accept(input) { try apply(action, to: device) }
             } catch {
@@ -176,7 +195,10 @@ public actor GlassesRuntime {
             }
         case .accessory(let id, let status):
             guard let device, device.id == id else { return }
-            if case .connected = status {} else { device.reset(.mfi) }
+            if case .connected = status {} else {
+                device.reset(.mfi)
+                state.mfiVerified = false
+            }
             state.accessory = status
             log("MFi: \(status)")
             if case .connected = status { send(6, Data(#"{"type":1}"#.utf8), on: .mfi) }
@@ -206,6 +228,7 @@ public actor GlassesRuntime {
             request(.read(id))
         case .ready:
             deadline?.cancel()
+            retryDelay = 2
             selected = nil
             state.connection = .connected(session.peer.name)
             log("Glasses authenticated")
@@ -216,6 +239,7 @@ public actor GlassesRuntime {
         case .write(let link, let data):
             request(.write(id, link, data))
         case .deliver(let link, let frame):
+            if link == .mfi { state.mfiVerified = true }
             dispatch(frame, on: link)
         case .invalid(let link, let error):
             log("Dropped invalid \(link.rawValue) frame (\(error))")
@@ -243,7 +267,31 @@ public actor GlassesRuntime {
         report(reason)
     }
 
+    private func cancelRetry() {
+        retryTask?.cancel()
+        retryTask = nil
+        state.retryAt = nil
+    }
+
+    private func scheduleRetry() {
+        guard registration?.confirmed == true, !bluetoothUnavailable else { return }
+        cancelRetry()
+        let delay = retryDelay
+        retryDelay = min(60, delay * 2)
+        state.retryAt = .now.addingTimeInterval(Double(delay))
+        retryTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            await self?.retry()
+        }
+    }
+
+    private func retry() {
+        guard !Task.isCancelled, state.retryAt != nil else { return }
+        reconnect()
+    }
+
     private func endConnection() {
+        cancelRetry()
         deadline?.cancel()
         initialSync?.cancel()
         if state.pendingChange != nil {
@@ -255,6 +303,7 @@ public actor GlassesRuntime {
         selected = nil
         state.ancs = nil
         state.accessory = .disconnected
+        state.mfiVerified = false
         state.connection = registration.map { .disconnected($0.name) } ?? .unpaired
     }
 
