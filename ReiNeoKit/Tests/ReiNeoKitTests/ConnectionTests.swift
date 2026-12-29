@@ -4,6 +4,22 @@ import Testing
 @testable import ReiNeoKit
 
 struct ConnectionTests {
+    @Test func aPendingOSConnectionCanContinueOrBeRestartedWithoutLosingRegistration() async throws {
+        let g = ConnectedGlasses()
+        try await g.connect()
+        await g.runtime.handle(.closed(g.id, "Out of range"))
+        await g.runtime.handle(.waiting(UUID()))
+        #expect(await g.runtime.state.connection == .connecting(g.peer.name))
+        await g.runtime.handle(.waiting(g.peer.id))
+        #expect(await g.runtime.state.connection == .waiting(g.peer.name))
+        await g.runtime.reconnect()
+        #expect(await g.runtime.state.connection == .connecting(g.peer.name))
+        await g.runtime.handle(.opened(g.id, g.peer))
+        try await g.authenticate()
+        await g.runtime.handle(.waiting(g.peer.id))
+        #expect(await g.runtime.state.connection.ready)
+    }
+
     @Test func earlyMFiInputRemainsPendingUntilBLEProofAndRegistrationAreVerified() async throws {
         let g = ConnectedGlasses()
         try await g.open()

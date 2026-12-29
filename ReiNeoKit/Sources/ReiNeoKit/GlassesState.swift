@@ -3,6 +3,7 @@ import Foundation
 public enum Connection: Sendable, Equatable {
     case unpaired, scanning
     case connecting(String)
+    case waiting(String)
     case authenticating(String)
     case connected(String)
     case disconnected(String)
@@ -10,7 +11,9 @@ public enum Connection: Sendable, Equatable {
     public var name: String? {
         switch self {
         case .unpaired, .scanning: nil
-        case .connecting(let name), .authenticating(let name), .connected(let name), .disconnected(let name): name
+        case .connecting(let name), .waiting(let name), .authenticating(let name), .connected(let name),
+            .disconnected(let name):
+            name
         }
     }
 

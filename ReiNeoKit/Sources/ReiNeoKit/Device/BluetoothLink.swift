@@ -26,7 +26,7 @@ final class BluetoothLink: NSObject {
     }
 
     func search() {
-        target = nil
+        if target != nil { stopConnecting() }
         searching = true
         discovered.removeAll()
         activate()
@@ -41,6 +41,13 @@ final class BluetoothLink: NSObject {
     func connect(_ peer: Peer) {
         stopSearch()
         target = peer
+        // Core Bluetooth keeps an out-of-range connection pending. Do not cancel
+        // it on a timer, since it is also a background restoration opportunity.
+        searchTimeout = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            guard let self, self.target?.id == peer.id, self.connection == nil else { return }
+            self.events.yield(.waiting(peer.id))
+        }
         activate()
     }
 
@@ -106,6 +113,7 @@ final class BluetoothLink: NSObject {
 
     private func connected(_ item: CBPeripheral) {
         guard item === peripheral, let target, connection == nil else { return }
+        searchTimeout?.cancel()
         let id = UUID()
         connection = id
         let peer = Peer(id: target.id, name: item.name ?? target.name)

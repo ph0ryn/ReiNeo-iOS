@@ -183,6 +183,7 @@ public actor GlassesRuntime {
 
     public func reconnect() {
         guard let registration else { return }
+        if case .waiting = state.connection { request(.cancelSelection(registration.id)) }
         if let device {
             guard device.isReady else { return }
             request(.cancel(device.id))
@@ -230,6 +231,12 @@ public actor GlassesRuntime {
         let previous = state
         defer { if previous != state { publish() } }
         switch event {
+        case .waiting(let id):
+            guard device == nil, selected == nil, let registration, registration.id == id, registration.confirmed,
+                case .connecting = state.connection
+            else { return }
+            state.connection = .waiting(registration.name)
+            log("Waiting for the registered glasses to come into range")
         case .connectionOpportunity(let peerID):
             guard state.retryAt != nil, !bluetoothUnavailable, registration?.id == peerID,
                 registration?.confirmed == true, device == nil

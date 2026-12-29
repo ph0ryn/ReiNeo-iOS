@@ -58,11 +58,21 @@ struct GlassesView: View {
                     }
                     if model.connected {
                         BatteryView()
-                    } else if case .disconnected = model.state.connection {
-                        Button("Reconnect", systemImage: "arrow.clockwise") {
-                            Task { await model.runtime.reconnect() }
+                    } else {
+                        switch model.state.connection {
+                        case .waiting, .disconnected:
+                            if case .waiting = model.state.connection {
+                                Text(
+                                    "Open the temples and bring your glasses near this iPhone. ReiNeo will keep trying in the background."
+                                )
+                                .font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            Button("Reconnect", systemImage: "arrow.clockwise") {
+                                Task { await model.runtime.reconnect() }
+                            }
+                            .buttonStyle(.glassProminent)
+                        default: EmptyView()
                         }
-                        .buttonStyle(.glassProminent)
                     }
                 }
                 .padding(.vertical, 10)
@@ -122,6 +132,7 @@ struct GlassesView: View {
             switch model.state.connection {
             case .connected: Text("Connected")
             case .connecting: Text("Connecting automatically…")
+            case .waiting: Text("Waiting for glasses")
             case .authenticating: Text("Verifying registration…")
             default:
                 if model.state.retryAt != nil {

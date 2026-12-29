@@ -9,6 +9,7 @@ public enum AccessoryState: Equatable, Sendable {
 
 enum LinkEvent: Sendable {
     case connectionOpportunity(UUID)
+    case waiting(UUID)
     case unavailable(String)
     case available
     case found(Peer)
