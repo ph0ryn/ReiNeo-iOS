@@ -50,6 +50,20 @@ struct RootView: View {
         .environment(model)
         .task { await model.observe() }
         .alert(
+            "Start Walking Directions?",
+            isPresented: Binding(get: { model.state.navigation.conflict != nil }, set: { _ in }),
+            presenting: model.state.navigation.id
+        ) { id in
+            Button("Cancel", role: .cancel) { Task { await model.runtime.confirmWalk(false, id: id) } }
+            Button("End Activity & Start", role: .destructive) {
+                Task { await model.runtime.confirmWalk(true, id: id) }
+            }
+        } message: { _ in
+            Text(
+                "Starting navigation will end \(model.state.navigation.conflict ?? "the current activity") on your glasses."
+            )
+        }
+        .alert(
             "Start Conversation Assist?",
             isPresented: Binding(get: { model.state.answers.phase == .confirming }, set: { _ in })
         ) {

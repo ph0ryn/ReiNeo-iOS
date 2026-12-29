@@ -120,6 +120,7 @@ struct LauncherView: View {
         case "translation": TranslationView()
         case "aiSubtitle": TranslationView(captionsOnly: true)
         case "prompter": ScriptsView()
+        case "navigation": WalksView()
         case "focusmode":
             VerifiedSettings("Focus") {
                 Section {

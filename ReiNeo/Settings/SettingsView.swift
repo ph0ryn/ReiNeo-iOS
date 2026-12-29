@@ -97,6 +97,12 @@ struct SettingsView: View {
                     RowLabel("Scripts", "text.alignleft", .orange)
                 }
                 .accessibilityIdentifier("scripts")
+                NavigationLink {
+                    WalksView()
+                } label: {
+                    RowLabel("Walking Routes", "figure.walk", .green)
+                }
+                .accessibilityIdentifier("walks")
             }
             Section {
                 NavigationLink {

@@ -82,6 +82,13 @@ struct GlassesView: View {
                     Label("Connection Details", systemImage: "antenna.radiowaves.left.and.right")
                 }
             }
+            if let route = model.state.navigation.route {
+                NavigationLink {
+                    WalkDetail(route: route)
+                } label: {
+                    WalkLabel(route: route)
+                }
+            }
             if model.state.answers.phase != .idle {
                 NavigationLink {
                     AnswersView()

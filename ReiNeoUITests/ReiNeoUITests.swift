@@ -2,6 +2,108 @@ import XCTest
 
 @MainActor
 final class ReiNeoUITests: XCTestCase {
+    func testMapSearchAndExplicitCoordinatesDoNotRequestLocation() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        let walks = app.buttons["walks"]
+        if !walks.isHittable { app.swipeUp() }
+        walks.tap()
+        let add = app.buttons["add-walk"]
+        XCTAssertTrue(add.waitForExistence(timeout: 4))
+        add.tap()
+        let search = app.buttons["search-walk-map"]
+        XCTAssertTrue(search.waitForExistence(timeout: 4))
+        search.tap()
+        let bar = app.navigationBars["Search Map"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 3))
+        XCTAssertFalse(bar.buttons["Search"].isEnabled)
+        bar.buttons["Cancel"].tap()
+        app.buttons["add-coordinate"].tap()
+        let confirm = app.navigationBars["Add Coordinates"].buttons["Add"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 3))
+        XCTAssertFalse(confirm.isEnabled)
+        let lat = app.textFields["Latitude"]
+        lat.tap()
+        lat.typeText("35.681")
+        let lon = app.textFields["Longitude"]
+        lon.tap()
+        lon.typeText("139.765")
+        XCTAssertTrue(confirm.wait(for: \.isEnabled, toEqual: true, timeout: 3))
+        confirm.tap()
+        let next = app.staticTexts["Tap the next turn or your destination."]
+        XCTAssertTrue(next.waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["save-walk"].isEnabled)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        app.navigationBars["Draw a Route"].buttons["Cancel"].tap()
+        app.buttons["Discard Changes"].tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 3))
+    }
+
+    func testDrawRenameAndDeleteAWalkWithoutLocationOrGlasses() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        let walks = app.buttons["walks"]
+        if !walks.isHittable { app.swipeUp() }
+        XCTAssertTrue(walks.waitForExistence(timeout: 4))
+        walks.tap()
+        let add = app.buttons["add-walk"]
+        XCTAssertTrue(add.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["import-walk"].exists)
+        add.tap()
+        let field = app.textFields["walk-name"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        let save = app.buttons["save-walk"]
+        XCTAssertFalse(save.isEnabled)
+        let undo = app.buttons["walk-undo"]
+        XCTAssertFalse(undo.isEnabled)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.39, dy: 0.42)).tap()
+        XCTAssertTrue(undo.wait(for: \.isEnabled, toEqual: true, timeout: 3))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.33)).tap()
+        XCTAssertTrue(
+            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '2 points'")).firstMatch
+                .waitForExistence(timeout: 3))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.61, dy: 0.45)).tap()
+        XCTAssertTrue(
+            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '3 points'")).firstMatch
+                .waitForExistence(timeout: 3))
+        undo.tap()
+        let redo = app.buttons["walk-redo"]
+        XCTAssertTrue(redo.wait(for: \.isEnabled, toEqual: true, timeout: 3))
+        redo.tap()
+        XCTAssertTrue(
+            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '3 points'")).firstMatch
+                .waitForExistence(timeout: 3))
+        let name = "Path " + String(UUID().uuidString.prefix(6))
+        field.tap()
+        field.typeText(name)
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 3))
+        save.tap()
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        let start = app.buttons["start-walk"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        XCTAssertFalse(start.isEnabled)
+        XCTAssertEqual(app.alerts.count, 0)
+        app.buttons["walk-actions"].tap()
+        app.buttons["Edit Route"].tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        let suffix = " Loop"
+        field.tap()
+        field.typeText(suffix)
+        save.tap()
+        XCTAssertTrue(app.navigationBars[name + suffix].waitForExistence(timeout: 5))
+        app.buttons["walk-actions"].tap()
+        app.buttons["Delete Route"].tap()
+        app.buttons["Delete"].tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 4))
+        XCTAssertFalse(row.exists)
+    }
+
     func testOfflineCaptionsOfferOneLanguageAndCannotUseTranslationConsent() {
         continueAfterFailure = false
         let app = XCUIApplication()
