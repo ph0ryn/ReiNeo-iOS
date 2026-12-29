@@ -2,6 +2,20 @@ import XCTest
 
 @MainActor
 final class ReiNeoUITests: XCTestCase {
+    func testOfflineStorageDoesNotOfferAnUnusableDownloadOrDeleteAction() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        let storage = app.buttons["storage"]
+        if !storage.isHittable { app.swipeUp() }
+        XCTAssertTrue(storage.waitForExistence(timeout: 4))
+        storage.tap()
+        XCTAssertTrue(app.buttons["collect-logs"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["collect-logs"].isEnabled)
+        XCTAssertFalse(app.buttons["Delete Sent Logs"].isEnabled)
+    }
+
     func testAnUnconfiguredMacCannotControlGlassesOrReceiveLogs() {
         continueAfterFailure = false
         let app = XCUIApplication()

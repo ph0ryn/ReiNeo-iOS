@@ -63,6 +63,9 @@ actor RelayAgent {
                 if status == .online { sendHello() }
             case .command(let request):
                 if prefs?.control == true { window.open(request) }
+            case .deviceLogs(let records):
+                save(records)
+                await update(force: true)
             case .diagnostic(let event):
                 guard prefs?.logs == true else { continue }
                 let safe = !TraceCapture.sensitive(event.message)

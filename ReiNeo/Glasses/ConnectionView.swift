@@ -110,6 +110,7 @@ struct StorageView: View {
                     LabeledContent("Capacity", value: model.connected ? "Not reported" : "Offline")
                 }
             }
+            DeviceLogControls()
             Section("This iPhone") {
                 LabeledContent(
                     "Communication Logs",

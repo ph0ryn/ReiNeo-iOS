@@ -17,8 +17,12 @@ enum Transfer: Equatable, Sendable {
         let size: UInt32
     }
 
-    case offer(Info), ack(String), request(Chunk), data(Chunk, Data)
-    case done(String, error: String?), cancel(String, String)
+    case offer(Info)
+    case ack(String)
+    case request(Chunk)
+    case data(Chunk, Data)
+    case done(String, error: String?)
+    case cancel(String, String)
 
     var id: String {
         switch self {
@@ -36,23 +40,28 @@ enum Transfer: Equatable, Sendable {
         guard !id.isEmpty else { throw WireError.malformed }
         switch kind {
         case 1:
-            self = .offer(try Info(id: id, name: body.text(2), size: body.unsigned(3),
-                                   md5: body.text(4), bus: body.unsigned(5)))
+            self = .offer(
+                try Info(
+                    id: id, name: body.text(2), size: body.unsigned(3),
+                    md5: body.text(4), bus: body.unsigned(5)))
         case 2: self = .ack(id)
-        case 3,4:
+        case 3, 4:
             let spec = try Chunk(id: id, number: body.unsigned(2), offset: body.unsigned(3), size: body.unsigned(4))
             guard spec.size > 0 else { throw WireError.malformed }
-            if kind == 3 { self = .request(spec); return }
+            if kind == 3 {
+                self = .request(spec)
+                return
+            }
             let bytes = try body.bytes(5)
             guard bytes.count == spec.size else { throw WireError.malformed }
-            self = .data(spec,bytes)
+            self = .data(spec, bytes)
         case 5:
             switch try body.unsigned(2, as: UInt32.self) {
             case 0: self = .done(id, error: nil)
             case 1: self = .done(id, error: try body.text(3))
             default: throw WireError.unsupported
             }
-        case 6: self = .cancel(id,try body.text(2))
+        case 6: self = .cancel(id, try body.text(2))
         default: throw WireError.unsupported
         }
     }
@@ -79,7 +88,9 @@ enum Transfer: Equatable, Sendable {
                 guard bytes.count == request.size else { throw WireError.malformed }
                 field = 4
                 body.blob(5, bytes)
-            } else { field = 3 }
+            } else {
+                field = 3
+            }
         case .done(_, let error):
             field = 5
             if let error {
@@ -113,8 +124,9 @@ struct FileReceiver {
 
     init(_ file: Transfer.Info, chunkSize: UInt32 = 4096) throws {
         guard file.size > 0, file.size <= 32 * 1024 * 1024,
-              !file.id.isEmpty, file.md5.count == 32, file.md5.allSatisfy(\.isHexDigit),
-              (1...51200).contains(chunkSize) else { throw WireError.malformed }
+            !file.id.isEmpty, file.md5.count == 32, file.md5.allSatisfy(\.isHexDigit),
+            (1...51200).contains(chunkSize)
+        else { throw WireError.malformed }
         self.file = file
         self.chunkSize = chunkSize
     }
@@ -130,7 +142,8 @@ struct FileReceiver {
 
     mutating func receive(_ spec: Transfer.Chunk, bytes: Data) throws -> Transfer {
         guard spec.id == file.id, spec.size == bytes.count, !bytes.isEmpty, spec.offset < file.size,
-              UInt64(spec.size) <= file.size - spec.offset else { throw WireError.malformed }
+            UInt64(spec.size) <= file.size - spec.offset
+        else { throw WireError.malformed }
         let offset = Int(spec.offset)
         if offset < count {
             guard offset + bytes.count <= count, data[offset..<offset + bytes.count] == bytes else {
@@ -138,13 +151,19 @@ struct FileReceiver {
             }
             return next
         }
-        guard next == .request(spec) else { throw WireError.malformed }
+        // Some glasses mark the final response as chunk 1 even when we requested 0.
+        guard case .request(let requested) = next, requested.offset == spec.offset,
+            requested.size == spec.size,
+            spec.number == requested.number || (spec.number == 1 && spec.offset + UInt64(spec.size) == file.size)
+        else { throw WireError.malformed }
         data.append(bytes)
         if count == file.size {
             if data.fileChecksum == file.md5.lowercased() {
                 verified = data
                 completion = .done(file.id, error: nil)
-            } else { completion = .done(file.id, error: "file md5 check failed") }
+            } else {
+                completion = .done(file.id, error: "file md5 check failed")
+            }
         }
         return next
     }
@@ -164,7 +183,8 @@ struct FileSender {
         guard request.id == info.id, request.offset < info.size, request.size > 0 else { throw WireError.malformed }
         let count = min(UInt64(request.size), info.size - request.offset)
         guard count <= 65531 else { throw WireError.tooLarge }
-        let response = Transfer.Chunk(id: info.id, number: request.number, offset: request.offset, size: UInt32(count))
+        let response = Transfer.Chunk(
+            id: info.id, number: request.number, offset: request.offset, size: UInt32(count))
         return .data(response, Data(data.dropFirst(Int(request.offset)).prefix(Int(count))))
     }
 }

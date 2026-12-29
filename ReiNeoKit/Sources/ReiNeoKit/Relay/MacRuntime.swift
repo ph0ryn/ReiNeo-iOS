@@ -23,6 +23,7 @@ enum RelayInput: Sendable {
     case configure(UUID, RelayPreferences?)
     case glasses(UUID?, Bool)
     case diagnostic(Diagnostic)
+    case deviceLogs([TraceRecord])
     case bytes(UUID, Link, TraceRecord.Kind, Data, Date)
     case command(RelayCommand)
     case gap(Int)

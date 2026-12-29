@@ -86,6 +86,7 @@ struct SettingsView: View {
                 } label: {
                     RowLabel("Storage & Logs", "internaldrive.fill", .indigo)
                 }
+                .accessibilityIdentifier("storage")
                 NavigationLink {
                     ActivityView()
                 } label: {

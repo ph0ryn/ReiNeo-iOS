@@ -19,6 +19,7 @@ public actor GlassesRuntime {
     var verification: Task<Void, Never>?
     var initialSync: Task<Void, Never>?
     var toDoSync: ToDoSync?
+    var logJob: GlassesLogJob?
     var macPreferences: RelayPreferences?
     var macGeneration = UUID()
     var remoteControl = RelayControl()
@@ -316,6 +317,7 @@ public actor GlassesRuntime {
     }
 
     private func endConnection() {
+        disconnectGlassesLogs()
         cancelToDos()
         state.toDos.items.removeAll()
         cancelRetry()
@@ -350,6 +352,10 @@ public actor GlassesRuntime {
             switch try Payload(bus: frame.bus, bytes: frame.payload) {
             case .capabilities(let packet):
                 try handleCapabilities(packet, on: link)
+            case .message(11, let message):
+                acceptLogStatus(message)
+            case .transfer(17, let packet):
+                acceptLogTransfer(packet)
             case .message(15, let message):
                 try handleSettings(message, on: link)
             case .message(22, let message):
