@@ -1,0 +1,101 @@
+import Foundation
+
+enum WireError: Error, Equatable {
+    case malformed, truncated, tooLarge, checksum, unsupported
+}
+
+extension Data {
+    mutating func appendBE(_ value: UInt16) {
+        append(UInt8(value >> 8))
+        append(UInt8(truncatingIfNeeded: value))
+    }
+
+    func word(at index: Index) -> UInt16 {
+        UInt16(self[index]) << 8 | UInt16(self[index + 1])
+    }
+
+    mutating func take(_ count: Int) throws -> Data {
+        guard count >= 0, self.count >= count else { throw WireError.truncated }
+        defer { removeFirst(count) }
+        return prefix(count)
+    }
+}
+
+struct Frame: Equatable, Sendable {
+    let number: UInt16
+    let bus: UInt8
+    let payload: Data
+    var needsAck = false
+    var isAck = false
+    var acknowledgment: Self? {
+        guard needsAck, !isAck else { return nil }
+        return Self(number: number, bus: bus, payload: Data(), isAck: true)
+    }
+
+    static func checksum(_ data: Data) -> UInt16 {
+        var crc: UInt16 = 0
+        for byte in data {
+            crc ^= UInt16(byte) << 8
+            for _ in 0..<8 {
+                crc = crc & 0x8000 != 0 ? (crc << 1) ^ 0x1021 : crc << 1
+            }
+        }
+        return crc
+    }
+
+    func encode() throws -> Data {
+        guard let count = UInt16(exactly: payload.count + 4) else { throw WireError.tooLarge }
+        var result = Data()
+        result.reserveCapacity(Int(count) + 6)
+        result.appendBE(isAck ? 0x55aa : 0xaa55)
+        result.appendBE(count)
+        result.appendBE(number)
+        result.append(needsAck ? 1 : 0)
+        result.append(bus)
+        result.append(payload)
+        result.appendBE(Self.checksum(result.dropFirst(4)))
+        return result
+    }
+}
+
+struct FrameDecoder {
+    private var buffer = Data()
+
+    mutating func append(_ bytes: Data) -> [Result<Frame, WireError>] {
+        buffer.append(bytes)
+        var results: [Result<Frame, WireError>] = []
+        while buffer.count >= 4 {
+            let start = buffer.startIndex
+            let magic = buffer.word(at: start)
+            guard magic == 0xaa55 || magic == 0x55aa else {
+                buffer.removeFirst()
+                if results.last != .failure(.malformed) { results.append(.failure(.malformed)) }
+                continue
+            }
+            let size = Int(buffer.word(at: start + 2))
+            guard size >= 4 else {
+                results.append(.failure(.malformed))
+                buffer.removeFirst(2)
+                continue
+            }
+            guard buffer.count >= size + 6 else { break }
+            defer { buffer.removeFirst(size + 6) }
+            let body = buffer[start + 4..<start + 4 + size]
+            guard Frame.checksum(body) == buffer.word(at: body.endIndex) else {
+                results.append(.failure(.checksum))
+                continue
+            }
+            let flags = buffer[start + 6]
+            let bus = start + 7 + Int((flags & 2) >> 1) + Int(flags >> 5)
+            guard bus < body.endIndex else {
+                results.append(.failure(.malformed))
+                continue
+            }
+            results.append(.success(Frame(
+                number: body.word(at: body.startIndex), bus: body[bus],
+                payload: Data(body[(bus + 1)...]), needsAck: flags & 1 != 0, isAck: magic == 0x55aa
+            )))
+        }
+        return results
+    }
+}
