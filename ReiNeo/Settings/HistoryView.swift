@@ -1,0 +1,133 @@
+import ReiNeoKit
+import SwiftUI
+
+struct HistoryView: View {
+    @Environment(GlassesModel.self) private var model
+    @State private var sessions: [Conversation]?
+    @State private var search = ""
+    @State private var error: String?
+
+    private var results: [Conversation] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return sessions ?? [] }
+        return (sessions ?? []).filter { conversation in
+            conversation.entries.contains {
+                $0.input.localizedStandardContains(query) || $0.output.localizedStandardContains(query)
+            }
+        }
+    }
+
+    var body: some View {
+        Group {
+            if let error {
+                ContentUnavailableView {
+                    Label("History Unavailable", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(error)
+                } actions: {
+                    Button("Try Again") { Task { await load() } }.buttonStyle(.glass)
+                }
+            } else if let sessions {
+                if sessions.isEmpty {
+                    ContentUnavailableView(
+                        "No Conversations", systemImage: "text.bubble",
+                        description: Text("Completed translations and AI answers will appear here on this iPhone."))
+                } else {
+                    let visible = results
+                    List(visible) { session in
+                        NavigationLink {
+                            ConversationView(session: session)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Label(session.title, systemImage: session.icon)
+                                    .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                                Text(session.entries.first?.input ?? "").font(.headline).lineLimit(2)
+                                Text(session.startedAt, format: .dateTime.month().day().hour().minute())
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                    .overlay { if visible.isEmpty { ContentUnavailableView.search(text: search) } }
+                    .searchable(text: $search, prompt: "Search conversations")
+                    .refreshable { await load() }
+                }
+            } else {
+                ProgressView("Opening history…")
+            }
+        }
+        .navigationTitle("History")
+        .task(id: model.state.historyRevision) { await load() }
+    }
+
+    private func load() async {
+        do {
+            let next = try await model.runtime.conversations()
+            if Task.isCancelled { return }
+            sessions = next
+            error = nil
+        } catch {
+            if !Task.isCancelled { self.error = error.localizedDescription }
+        }
+    }
+}
+
+extension Conversation {
+    fileprivate var title: String {
+        if let source, let target { return "\(languageName(source)) → \(languageName(target))" }
+        return "AI Assistant"
+    }
+    fileprivate var icon: String { kind == .assistant ? "sparkles" : "translate" }
+    fileprivate var transcript: String { entries.map { "\($0.input)\n\($0.output)" }.joined(separator: "\n\n") }
+}
+
+private struct ConversationView: View {
+    @Environment(GlassesModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let session: Conversation
+    @State private var confirming = false
+    @State private var error: String?
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(session.entries) { entry in
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(entry.date, format: .dateTime.hour().minute().second()).monospacedDigit()
+                            .font(.caption).foregroundStyle(.secondary)
+                        Text(entry.input).foregroundStyle(.secondary)
+                        Text(entry.output).fontWeight(.medium)
+                    }.padding(.vertical, 8)
+                }
+            } header: {
+                Text(session.startedAt, format: .dateTime.year().month(.wide).day())
+            }
+            if let error { Text(error).foregroundStyle(.red) }
+        }
+        .textSelection(.enabled)
+        .navigationTitle(session.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                ShareLink(item: session.transcript)
+                Menu {
+                    Button("Delete Conversation", systemImage: "trash", role: .destructive) { confirming = true }
+                } label: {
+                    Label("More", systemImage: "ellipsis")
+                }
+            }
+        }
+        .confirmationDialog(
+            "Delete this conversation from your iPhone?", isPresented: $confirming, titleVisibility: .visible
+        ) {
+            Button("Delete Conversation", role: .destructive) {
+                Task {
+                    do {
+                        try await model.runtime.deleteConversation(session.id)
+                        dismiss()
+                    } catch { self.error = error.localizedDescription }
+                }
+            }
+        }
+    }
+}

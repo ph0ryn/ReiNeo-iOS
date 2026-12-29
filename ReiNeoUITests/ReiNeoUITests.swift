@@ -2,6 +2,18 @@ import XCTest
 
 @MainActor
 final class ReiNeoUITests: XCTestCase {
+    func testHistoryWorksWithoutAnAccountOrGlasses() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        let row = app.buttons["history"]
+        if !row.isHittable { app.swipeUp() }
+        XCTAssertTrue(row.waitForExistence(timeout: 4))
+        row.tap()
+        XCTAssertTrue(app.staticTexts["No Conversations"].waitForExistence(timeout: 4))
+    }
+
     func testOfflineStorageDoesNotOfferAnUnusableDownloadOrDeleteAction() {
         continueAfterFailure = false
         let app = XCUIApplication()

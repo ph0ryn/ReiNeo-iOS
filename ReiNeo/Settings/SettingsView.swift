@@ -41,6 +41,12 @@ struct SettingsView: View {
                     }
                 }
                 .accessibilityIdentifier("voice-language")
+                NavigationLink {
+                    HistoryView()
+                } label: {
+                    RowLabel("History", "clock.arrow.circlepath", .indigo)
+                }
+                .accessibilityIdentifier("history")
             }
             Section {
                 NavigationLink {

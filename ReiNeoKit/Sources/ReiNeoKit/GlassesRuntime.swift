@@ -20,6 +20,10 @@ public actor GlassesRuntime {
     var initialSync: Task<Void, Never>?
     var toDoSync: ToDoSync?
     var logJob: GlassesLogJob?
+    var audio: AudioRouter?
+    var historyDirectory = URL.applicationSupportDirectory.appending(path: "History", directoryHint: .isDirectory)
+    var history: Task<SpeechHistory, Error>?
+    var historyWrite: Task<Void, Never>?
     var maintenanceTimer: Task<Void, Never>?
     var networkRequests: [String: ForwardedRequest] = [:]
     var notificationCheck: Task<Void, Never>?
@@ -256,6 +260,7 @@ public actor GlassesRuntime {
             log("Proof verified. Checking registration")
             request(.read(id))
         case .ready:
+            audio = AudioRouter(connection: id)
             deadline?.cancel()
             retryDelay = 2
             selected = nil
@@ -321,6 +326,8 @@ public actor GlassesRuntime {
     }
 
     private func endConnection() {
+        audio?.close()
+        audio = nil
         disconnectGlassesLogs()
         maintenanceTimer?.cancel()
         state.maintenance = MaintenanceInfo()
