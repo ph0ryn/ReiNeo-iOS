@@ -3,6 +3,32 @@ import Testing
 @testable import ReiNeoKit
 
 struct WireTests {
+    @Test func preservesAddressSliceAndReservedHeaderBitsWhenReencoding() throws {
+        let packet = Frame(number: 0x4567, bus: 14, payload: Data([8, 1]), needsAck: true,
+                           address: 0x21, slice: Data([0, 1, 2]), reservedFlags: 0x14)
+        let bytes = try packet.encode()
+        #expect(bytes.prefix(12) == Data([0xaa, 0x55, 0, 10, 0x45, 0x67, 0x77, 0x21, 0, 1, 2, 14]))
+        var parser = FrameDecoder()
+        #expect(parser.append(bytes) == [.success(packet)])
+        #expect(throws: WireError.tooLarge) {
+            try Frame(number: 0, bus: 14, payload: Data(), slice: Data(count: 8)).encode()
+        }
+        #expect(throws: WireError.tooLarge) {
+            try Frame(number: 0, bus: 14, payload: Data(count: 65531), address: 0).encode()
+        }
+    }
+
+    @Test func aStaleLengthPrefixDoesNotSwallowFramesAfterWake() throws {
+        var parser = FrameDecoder()
+        let now = ContinuousClock.now
+        let stale = Data([0xaa, 0x55, 0xff, 0xff, 1, 1, 0, 13])
+        #expect(parser.append(stale, now: now).isEmpty)
+        let frame = Frame(number: 7, bus: 6, payload: Data([123, 125]))
+        let result = parser.pieces(try frame.encode(), now: now.advanced(by: .seconds(31)))
+        #expect(result.map(\.result) == [.failure(.truncated), .success(frame)])
+        #expect(result.map(\.length) == [stale.count, 12])
+    }
+
     @Test func frameBoundariesAndAcknowledgment() throws {
         #expect(Frame.checksum(Data("123456789".utf8)) == 0x31c3)
         let original = Frame(number: 65535, bus: 15, payload: Data(0...255), needsAck: true)
