@@ -2,7 +2,8 @@ import Foundation
 
 final class TranslationSession {
     let link: Link
-    let settings: CaptionSettings
+    var settings: CaptionSettings
+    var controls = CaptionControls()
     var stream: CaptionStream
     var audio: AudioSession?
     var timeout: Task<Void, Never>?
@@ -29,7 +30,10 @@ extension GlassesRuntime {
     private func captionSettings(_ only: Bool) -> CaptionSettings? {
         if only {
             return state.account.voice.map {
-                CaptionSettings(transcribing: $0, interimText: state.speech.preferences.captionInterimText)
+                var settings = CaptionSettings(
+                    transcribing: $0, interimText: state.speech.preferences.captionInterimText)
+                settings.direction = state.speech.preferences.captionDirection
+                return settings
             }
         }
         return state.speech.preferences.translation
@@ -112,6 +116,12 @@ extension GlassesRuntime {
     }
 
     func receiveCaption(_ message: Message, on link: Link) throws {
+        switch message.type {
+        case 13, 20, 21, 23, 26:
+            try handleCaptionControl(message, on: link)
+            return
+        default: break
+        }
         let event = try CaptionEvent(message)
         switch event {
         case .start(let id, let only):
@@ -181,6 +191,7 @@ extension GlassesRuntime {
             replacedAudio(start.ended)
             session.timeout?.cancel()
             session.audio = start.session
+            lastCaptionPackets = nil
             captions = session
             state.speech.issue = nil
             state.speech.translation = LiveTranslation(
@@ -227,7 +238,7 @@ extension GlassesRuntime {
     public func resumeTranslation() { resumeTranslation(fromPhone: true) }
     public func stopTranslation() { endTranslation(reason: 2) }
 
-    private func pauseTranslation(fromPhone: Bool) {
+    func pauseTranslation(fromPhone: Bool) {
         guard let captions, let session = captions.audio, !captions.endAfterAssistant,
             state.speech.translation?.phase != .paused
         else { return }
@@ -259,6 +270,7 @@ extension GlassesRuntime {
         session.timeout?.cancel()
         cancelVoice(.captions)
         if let owner = session.audio {
+            lastCaptionPackets = (session.id, session.stream.packetCount)
             if audio?.owner == owner && assistant?.shared == true {
                 endAssistant(reason: reason != nil || assistant?.link != session.link ? 1 : nil)
             }

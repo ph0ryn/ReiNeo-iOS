@@ -5,6 +5,7 @@ public struct CaptionSettings: Codable, Sendable, Equatable {
     public var target: String
     public var bilingual: Bool
     public var interimText = true
+    public var direction: PickupDirection = .around
     public let captionsOnly: Bool
 
     public init(source: String = "en-US", target: String = "ja-JP", bilingual: Bool = true) {
@@ -28,6 +29,7 @@ public struct CaptionSettings: Codable, Sendable, Equatable {
         target = try values.decode(String.self, forKey: .target)
         bilingual = try values.decode(Bool.self, forKey: .bilingual)
         interimText = try values.decodeIfPresent(Bool.self, forKey: .interimText) ?? true
+        direction = try values.decodeIfPresent(PickupDirection.self, forKey: .direction) ?? .around
         captionsOnly = try values.decodeIfPresent(Bool.self, forKey: .captionsOnly) ?? false
     }
 
@@ -44,17 +46,14 @@ public struct CaptionSettings: Codable, Sendable, Equatable {
             }
     }
 
-    fileprivate var json: [String: Any] {
-        if captionsOnly {
-            return [
-                "mode": "transcription", "source_language": source, "target_language": target,
-                "direction": "omni_single", "save_audio": false,
-            ]
-        }
-        return [
-            "mode": bilingual ? "bilingual" : "classic", "source_language": source, "target_language": target,
-            "direction": "omni_single", "save_audio": false, "language_pair_arrow": "one-way",
+    var json: [String: Any] {
+        var settings: [String: Any] = [
+            "mode": captionsOnly ? "transcription" : (bilingual ? "bilingual" : "classic"),
+            "source_language": source, "target_language": target,
+            "direction": direction == .around ? "omni_single" : "ahead", "save_audio": false,
         ]
+        if !captionsOnly { settings["language_pair_arrow"] = "one-way" }
+        return settings
     }
 }
 
@@ -174,6 +173,7 @@ public struct CaptionLine: Codable, Sendable, Equatable, Identifiable {
 struct CaptionStream {
     let sid: String
     private(set) var revision: Int?
+    private(set) var packetCount = 0
     private var sequence: Int?
     private var segments: [String: Int] = [:]
     private var nextSegment = 1
@@ -192,6 +192,7 @@ struct CaptionStream {
         }
         if let sequence, next <= sequence { return nil }
         sequence = next
+        packetCount += 1
         return bytes
     }
 

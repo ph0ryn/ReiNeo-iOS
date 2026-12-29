@@ -1,9 +1,11 @@
 import Foundation
 
+public enum PickupDirection: String, Codable, Sendable {
+    case around, ahead
+}
+
 public struct AnswerSettings: Codable, Sendable, Equatable {
-    public enum Direction: String, Codable, Sendable {
-        case around, ahead
-    }
+    public typealias Direction = PickupDirection
     public static let languages = [
         "en-US", "fr-FR", "de-DE", "es-ES", "it-IT", "zh-CN", "yue-CN", "ja-JP", "ko-KR", "pl-PL",
     ]

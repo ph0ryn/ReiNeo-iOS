@@ -13,6 +13,7 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Live Captions"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.switches["allow-captions"].exists)
         XCTAssertTrue(app.switches["captions-interim-text"].isEnabled)
+        XCTAssertTrue(app.buttons["sound-pickup"].exists)
         XCTAssertFalse(app.switches["allow-captions"].isEnabled)
         XCTAssertFalse(app.switches["allow-translation"].exists)
         XCTAssertFalse(app.buttons["swap-languages"].exists)

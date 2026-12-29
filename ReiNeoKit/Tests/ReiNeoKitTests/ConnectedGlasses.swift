@@ -45,4 +45,20 @@ struct ConnectedGlasses {
         let data = try Frame(number: 0, bus: bus, payload: bytes).encode()
         await runtime.handle(.input(id, .bytes(link, data)))
     }
+
+    func messages(on bus: UInt8, link: Link = .ble) async throws -> [Message] {
+        await runtime.request(.stopScan)
+        var decoder = FrameDecoder()
+        var messages: [Message] = []
+        for await command in runtime.output {
+            if case .stopScan = command { break }
+            guard case .write(id, link, let bytes) = command else { continue }
+            for result in decoder.append(bytes) {
+                let frame = try result.get()
+                guard frame.bus == bus, !frame.isAck else { continue }
+                messages.append(try Message(decoding: frame.payload))
+            }
+        }
+        return messages
+    }
 }

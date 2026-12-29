@@ -160,6 +160,7 @@ struct TranslationView: View {
                     }
                     Toggle("Show Interim Text", isOn: model.speechPreference(\.captionInterimText))
                         .accessibilityIdentifier("captions-interim-text")
+                    pickup
                 } footer: {
                     Text("Interim captions update as you speak. Turn this off to see only complete phrases.")
                 }
@@ -176,6 +177,7 @@ struct TranslationView: View {
                     Toggle("Show Original Text", isOn: model.speechPreference(\.translation.bilingual))
                     Toggle("Show Interim Text", isOn: model.speechPreference(\.translation.interimText))
                         .accessibilityIdentifier("translation-interim-text")
+                    pickup
                 } footer: {
                     Text("Interim text can change as you speak. Only complete translations are saved.")
                 }
@@ -201,6 +203,17 @@ struct TranslationView: View {
         }
         .navigationTitle(captionsOnly ? "Live Captions" : "Live Translation")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var pickup: some View {
+        Picker(
+            "Sound Pickup",
+            selection: model.speechPreference(captionsOnly ? \.captionDirection : \.translation.direction)
+        ) {
+            Text("All Around").tag(PickupDirection.around)
+            Text("In Front").tag(PickupDirection.ahead)
+        }
+        .accessibilityIdentifier("sound-pickup")
     }
 
     private var ready: Bool { reason == nil }
@@ -235,6 +248,10 @@ struct TranslationView: View {
                     }
                     if !line.translation.isEmpty { Text(line.translation).font(.title3.weight(.medium)) }
                 }
+                Label(
+                    session.settings.direction == .ahead ? "In Front" : "All Around",
+                    systemImage: "mic"
+                ).font(.caption).foregroundStyle(.secondary)
                 HStack {
                     if session.phase != .waitingForGlasses && session.phase != .unavailable {
                         Button(

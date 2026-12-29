@@ -1,5 +1,16 @@
 import Foundation
 
+private extension Data {
+    mutating func channels(_ field: UInt64, stereo: Bool) {
+        for (index, name) in (stereo ? ["host", "guest"] : ["guest"]).enumerated() {
+            var channel = Data()
+            channel.string(1, name)
+            channel.append(contentsOf: [16, UInt8(index)])
+            blob(field, channel)
+        }
+    }
+}
+
 struct TranslationEngine: Equatable, Sendable {
     enum Access: UInt32, Sendable {
         case direct = 1
@@ -105,10 +116,7 @@ struct VoiceWire: Sendable {
             config.string(1, language)
             config.integer(3, UInt32(1))
             config.integer(4, UInt32(16000))
-            var role = Data()
-            role.string(1, "guest")
-            role.append(contentsOf: [16, 0])
-            config.blob(6, role)
+            config.channels(6, stereo: false)
             var request = Data()
             request.integer(1, UInt32(1))
             request.blob(2, config)
@@ -119,10 +127,7 @@ struct VoiceWire: Sendable {
             config.string(2, settings.target)
             config.integer(3, UInt32(1))
             config.integer(4, UInt32(16000))
-            var role = Data()
-            role.string(1, "guest")
-            role.append(contentsOf: [16, 0])
-            config.blob(6, role)
+            config.channels(6, stereo: settings.direction == .ahead)
             config.string(7, session)
             if settings.captionsOnly { config.string(9, settings.serviceMode) }
             config.integer(10, engine.access.rawValue)
@@ -141,12 +146,7 @@ struct VoiceWire: Sendable {
             if case .answers(let streaming) = service {
                 config.integer(3, UInt32(2))
                 config.string(6, "MEETING_ASSISTANT")
-                for (index, role) in ["host", "guest"].enumerated() {
-                    var channel = Data()
-                    channel.string(1, role)
-                    channel.append(contentsOf: [16, UInt8(index)])
-                    config.blob(7, channel)
-                }
+                config.channels(7, stereo: true)
                 if streaming { config.integer(10, UInt32(1)) }
             } else {
                 config.integer(3, UInt32(1))

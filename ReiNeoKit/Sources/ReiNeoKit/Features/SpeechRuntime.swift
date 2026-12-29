@@ -4,6 +4,7 @@ public struct SpeechPreferences: Codable, Sendable, Equatable {
     public var allowTranslation = false
     public var allowCaptions = false
     public var captionInterimText = true
+    public var captionDirection: PickupDirection = .around
     public var allowAssistant = false
     public var translation = CaptionSettings()
     fileprivate var authorizedGlasses: UUID?
@@ -16,6 +17,7 @@ public struct SpeechPreferences: Codable, Sendable, Equatable {
         translation = try values.decode(CaptionSettings.self, forKey: .translation)
         allowCaptions = try values.decodeIfPresent(Bool.self, forKey: .allowCaptions) ?? false
         captionInterimText = try values.decodeIfPresent(Bool.self, forKey: .captionInterimText) ?? true
+        captionDirection = try values.decodeIfPresent(PickupDirection.self, forKey: .captionDirection) ?? .around
         authorizedGlasses = try values.decodeIfPresent(UUID.self, forKey: .authorizedGlasses)
     }
 
@@ -36,7 +38,7 @@ public struct LiveTranslation: Sendable, Equatable, Identifiable {
         case waitingForGlasses, connecting, live, reconnecting, paused, unavailable
     }
     public let id: String
-    public let settings: CaptionSettings
+    public internal(set) var settings: CaptionSettings
     public internal(set) var phase: Phase
     public internal(set) var line: CaptionLine?
 }

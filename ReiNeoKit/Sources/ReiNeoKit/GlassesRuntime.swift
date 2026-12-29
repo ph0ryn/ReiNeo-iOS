@@ -31,6 +31,7 @@ public actor GlassesRuntime {
     var voices: [AudioFeature: VoiceJob] = [:]
     var speechAnnouncement: Task<Void, Never>?
     var captions: TranslationSession?
+    var lastCaptionPackets: (sid: String, count: Int)?
     var assistant: AssistantSession?
     public nonisolated let scripts = ScriptLibrary()
     var prompter: PromptSession?
@@ -488,6 +489,7 @@ public actor GlassesRuntime {
         state.delivery = DeliveryReport()
         speechAnnouncement?.cancel()
         stopCloudSpeech(notify: false)
+        lastCaptionPackets = nil
         interruptRecording()
         state.recording.inventory = nil
         disconnectPrompt()
