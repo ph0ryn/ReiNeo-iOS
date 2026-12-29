@@ -12,6 +12,7 @@ public actor GlassesRuntime {
     private var registration: Registration?
     private var selected: Peer?
     private var deadline: Task<Void, Never>?
+    private var deliveryCheck: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
     private var retryDelay = 2
     private var bluetoothUnavailable = false
@@ -237,7 +238,10 @@ public actor GlassesRuntime {
 
     func handle(_ event: LinkEvent) {
         let previous = state
-        defer { if previous != state { publish() } }
+        defer {
+            if let device { updateDelivery(device) }
+            if previous != state { publish() }
+        }
         switch event {
         case .waiting(let id):
             guard device == nil, selected == nil, let registration, registration.id == id, registration.confirmed,
@@ -365,12 +369,34 @@ public actor GlassesRuntime {
             scheduleSpeechAnnouncement(id)
         case .write(let link, let data):
             request(.write(id, link, data))
+            updateDelivery(session)
         case .deliver(let link, let frame):
             dispatch(frame, on: link)
         case .invalid(let link, let error):
             log("Dropped invalid \(link.rawValue) frame (\(error))")
         case .acknowledged:
-            break
+            updateDelivery(session)
+        }
+    }
+
+    private func updateDelivery(_ session: DeviceSession) {
+        state.delivery = session.delivery
+        guard deliveryCheck == nil, let due = session.nextDeadline else { return }
+        let id = session.id
+        deliveryCheck = Task { [weak self] in
+            do { try await Task.sleep(until: due, clock: .continuous) } catch { return }
+            await self?.expireAcknowledgments(id)
+        }
+    }
+
+    private func expireAcknowledgments(_ id: UUID) {
+        guard let device, device.id == id else { return }
+        deliveryCheck = nil
+        let count = device.expireRequests(at: .now)
+        updateDelivery(device)
+        if count > 0 {
+            log("No transport acknowledgment for \(count) message(s)")
+            publish()
         }
     }
 
@@ -419,6 +445,9 @@ public actor GlassesRuntime {
     }
 
     private func endConnection() {
+        deliveryCheck?.cancel()
+        deliveryCheck = nil
+        state.delivery = DeliveryReport()
         speechAnnouncement?.cancel()
         stopCloudSpeech(notify: false)
         interruptRecording()

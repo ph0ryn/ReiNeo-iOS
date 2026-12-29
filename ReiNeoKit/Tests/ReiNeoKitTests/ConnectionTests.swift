@@ -4,6 +4,22 @@ import Testing
 @testable import ReiNeoKit
 
 struct ConnectionTests {
+    @Test func deliveryAccountingIsScopedToTheAuthenticatedConnection() async throws {
+        let g = ConnectedGlasses()
+        try await g.connect()
+        let before = await g.runtime.state.delivery
+        #expect(before.pending > 0)
+        let firstReply = try Frame(number: 1, bus: 16, payload: Data(), isAck: true).encode()
+        await g.runtime.handle(.input(g.id, .bytes(.ble, firstReply)))
+        let confirmed = await g.runtime.state.delivery
+        #expect(confirmed.pending == before.pending - 1)
+        #expect(confirmed.confirmed == 1)
+        await g.runtime.handle(.closed(g.id, "offline"))
+        #expect(await g.runtime.state.delivery == DeliveryReport())
+        await g.runtime.handle(.input(g.id, .bytes(.ble, firstReply)))
+        #expect(await g.runtime.state.delivery == DeliveryReport())
+    }
+
     @Test func aPendingOSConnectionCanContinueOrBeRestartedWithoutLosingRegistration() async throws {
         let g = ConnectedGlasses()
         try await g.connect()

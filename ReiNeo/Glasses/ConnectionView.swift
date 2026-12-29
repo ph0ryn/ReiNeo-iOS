@@ -45,6 +45,21 @@ struct ConnectionView: View {
             if model.connected {
                 GlassesNetworkControls()
                 Section {
+                    let report = model.state.delivery
+                    LabeledContent("Acknowledged", value: report.confirmed.formatted())
+                    LabeledContent("Pending", value: report.pending.formatted())
+                    LabeledContent("Unconfirmed", value: report.unconfirmed.formatted())
+                    if let ms = report.lastMilliseconds {
+                        LabeledContent("Last Round Trip", value: "\(ms) ms")
+                    }
+                } header: {
+                    Text("Message Delivery")
+                } footer: {
+                    Text(
+                        "Acknowledgments confirm receipt. Changes are checked separately against the glasses’ reported settings."
+                    )
+                }
+                Section {
                     let details = model.state.maintenance
                     if let version = details.version { LabeledContent("System", value: version) }
                     if let power = details.battery { LabeledContent("Battery", value: "\(power)%") }

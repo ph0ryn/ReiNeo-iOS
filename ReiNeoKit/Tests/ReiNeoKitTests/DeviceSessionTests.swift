@@ -4,6 +4,41 @@ import Testing
 @testable import ReiNeoKit
 
 struct DeviceSessionTests {
+    @Test func acknowledgmentsMatchADeviceNumberAndBusAcrossBothLinksOnlyOnce() throws {
+        let session = DeviceSession(peer: peer, saved: nil, selected: true)
+        let now = ContinuousClock.now
+        _ = try session.packet(bus: 15, payload: Data(), on: .ble, now: now)
+        _ = try session.packet(bus: 14, payload: Data(), on: .mfi, needsAck: false, now: now)
+        #expect(session.delivery.pending == 1)
+        let other = Frame(number: 1, bus: 6, payload: Data(), isAck: true)
+        #expect(try session.accept(.bytes(.mfi, other.encode())).isEmpty)
+        let ack = Frame(number: 1, bus: 15, payload: Data(), isAck: true)
+        let first = try session.accept(.bytes(.mfi, ack.encode()), now: now.advanced(by: .milliseconds(25)))
+        #expect(first == [.acknowledged(.mfi, 1, 15)])
+        #expect(session.delivery.confirmed == 1)
+        #expect(session.delivery.pending == 0)
+        #expect(session.delivery.lastMilliseconds == 25)
+        #expect(try session.accept(.bytes(.ble, ack.encode())).isEmpty)
+        #expect(session.delivery.confirmed == 1)
+    }
+
+    @Test func timeoutsNeverReplayCommandsAndMFiLossLeavesBLEPending() throws {
+        let session = DeviceSession(peer: peer, saved: nil, selected: true)
+        let now = ContinuousClock.now
+        _ = try session.packet(bus: 6, payload: Data(), on: .mfi, now: now)
+        _ = try session.packet(bus: 15, payload: Data(), now: now)
+        #expect(session.delivery.pending == 2)
+        session.reset(.mfi)
+        #expect(session.delivery.pending == 1)
+        #expect(session.delivery.unconfirmed == 1)
+        #expect(session.expireRequests(at: now.advanced(by: .seconds(4))) == 0)
+        #expect(session.expireRequests(at: now.advanced(by: .seconds(5))) == 1)
+        #expect(session.delivery.pending == 0)
+        #expect(session.delivery.unconfirmed == 2)
+        let late = Frame(number: 2, bus: 15, payload: Data(), isAck: true)
+        #expect(try session.accept(.bytes(.ble, late.encode()), now: now.advanced(by: .seconds(6))).isEmpty)
+        #expect(session.delivery.confirmed == 0)
+    }
     let peer = Peer(id: UUID(), name: "RayNeo")
     let address = Data([2,3,4,5,6,7])
     let client = Data([2,4,6,8,10,12])
@@ -42,6 +77,7 @@ struct DeviceSessionTests {
         #expect(session.isReady)
         #expect(result == [.ready, .deliver(.ble, request)])
         #expect(try session.accept(.bytes(.ble, request.encode())) == [.write(.ble, try ack.encode())])
+        #expect(try session.accept(.bytes(.mfi, request.encode())) == [.write(.mfi, try ack.encode())])
     }
 
     @Test func linksDoNotSharePartialFramesOrReceiveAcknowledgmentsForEachOther() throws {

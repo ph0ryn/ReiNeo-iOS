@@ -10,15 +10,28 @@ public enum Link: String, Codable, Sendable, CaseIterable {
     case mfi = "MFi"
 }
 
+/// Transport acknowledgments never imply that a setting or a feature change succeeded.
+public struct DeliveryReport: Sendable, Equatable {
+    public internal(set) var pending = 0
+    public internal(set) var confirmed = 0
+    public internal(set) var unconfirmed = 0
+    public internal(set) var lastMilliseconds: Int?
+}
+
 /// All mutable state is confined to GlassesRuntime. A reconnect always creates a new session.
 final class DeviceSession {
     enum Input: Sendable {
-        case status(Data), bonded, subscribed, bytes(Link, Data)
+        case status(Data)
+        case bonded, subscribed
+        case bytes(Link, Data)
     }
 
     enum Action: Equatable {
-        case save(Registration), bond, subscribe, readStatus, ready
-        case write(Link, Data), deliver(Link, Frame), invalid(Link, WireError)
+        case save(Registration)
+        case bond, subscribe, readStatus, ready
+        case write(Link, Data)
+        case deliver(Link, Frame)
+        case invalid(Link, WireError)
         case acknowledged(Link, UInt16, UInt8)
     }
 
@@ -36,7 +49,16 @@ final class DeviceSession {
     private var decoders: [Link: FrameDecoder] = [:]
     private var next: UInt16 = 0
     private var waiting: [(Link, Frame)] = []
-    private var recent: [(Link, Frame)] = []
+    private var recent: [Frame] = []
+    private struct Request {
+        let link: Link
+        let bus: UInt8
+        let sent: ContinuousClock.Instant
+        var deadline: ContinuousClock.Instant { sent.advanced(by: .seconds(5)) }
+    }
+    private var requests: [UInt16: Request] = [:]
+    private(set) var delivery = DeliveryReport()
+    var nextDeadline: ContinuousClock.Instant? { requests.values.map(\.deadline).min() }
 
     init(id: UUID = UUID(), peer: Peer, saved: Registration?, selected: Bool, identity: AppIdentity? = nil) {
         self.id = id
@@ -51,11 +73,25 @@ final class DeviceSession {
 
     func reset(_ link: Link) {
         decoders[link] = nil
-        recent.removeAll { $0.0 == link }
+        for (source, frame) in waiting where source == link { recent.removeAll { $0 == frame } }
         waiting.removeAll { $0.0 == link }
+        dropRequests { $0.link == link }
     }
 
-    func accept(_ input: Input) throws -> [Action] {
+    @discardableResult
+    private func dropRequests(where matches: (Request) -> Bool) -> Int {
+        let before = requests.count
+        requests = requests.filter { !matches($0.value) }
+        delivery.pending = requests.count
+        delivery.unconfirmed += before - requests.count
+        return before - requests.count
+    }
+
+    func expireRequests(at now: ContinuousClock.Instant) -> Int {
+        dropRequests { $0.deadline <= now }
+    }
+
+    func accept(_ input: Input, now: ContinuousClock.Instant = .now) throws -> [Action] {
         switch (step, input) {
         case (.checking, .status(let bytes)):
             let status = try PairingStatus(bytes)
@@ -63,8 +99,9 @@ final class DeviceSession {
             switch try status.action(for: registration, selected: selected) {
             case .bond:
                 let client = try registration?.client ?? Handshake.random(count: 6)
-                let record = Registration(id: peer.id, name: peer.name, address: status.address,
-                                          client: client, confirmed: false)
+                let record = Registration(
+                    id: peer.id, name: peer.name, address: status.address,
+                    client: client, confirmed: false)
                 registration = record
                 step = .bonding
                 return [.save(record), .bond]
@@ -87,7 +124,7 @@ final class DeviceSession {
         case (.verifying, .status(let bytes)):
             let status = try PairingStatus(bytes)
             guard var record = registration,
-                  try status.action(for: record, selected: false) == .authenticate
+                try status.action(for: record, selected: false) == .authenticate
             else { throw PairingError.authenticationFailed }
             var actions: [Action] = []
             if !record.confirmed {
@@ -103,9 +140,9 @@ final class DeviceSession {
 
         case (_, .bytes(let link, let data)):
             var result: [Action] = []
-            for decoded in decoders[link, default: FrameDecoder()].append(data) {
+            for decoded in decoders[link, default: FrameDecoder()].append(data, now: now) {
                 switch decoded {
-                case .success(let frame): result += try receive(frame, on: link)
+                case .success(let frame): result += try receive(frame, on: link, now: now)
                 case .failure(let error): result.append(.invalid(link, error))
                 }
             }
@@ -114,19 +151,48 @@ final class DeviceSession {
         }
     }
 
-    func packet(bus: UInt8, payload: Data, on link: Link = .ble, needsAck: Bool = true) throws -> Action {
-        next &+= 1
+    func packet(
+        bus: UInt8, payload: Data, on link: Link = .ble, needsAck: Bool = true,
+        now: ContinuousClock.Instant = .now
+    ) throws -> Action {
+        // Leave the high half of the number space for frames generated by the Mac console.
+        guard requests.count < 32767 else { throw WireError.tooLarge }
+        repeat { next = next == 32767 ? 1 : next + 1 } while requests[next] != nil
         let frame = Frame(number: next, bus: bus, payload: payload, needsAck: needsAck)
-        return .write(link, try frame.encode())
+        let bytes = try frame.encode()
+        if needsAck {
+            requests[next] = Request(link: link, bus: bus, sent: now)
+            delivery.pending = requests.count
+        }
+        return .write(link, bytes)
     }
 
-    private func receive(_ frame: Frame, on link: Link) throws -> [Action] {
-        if frame.isAck { return [.acknowledged(link, frame.number, frame.bus)] }
+    private func receive(_ frame: Frame, on link: Link, now: ContinuousClock.Instant) throws -> [Action] {
+        if frame.isAck {
+            guard !frame.needsAck, frame.payload.isEmpty,
+                let request = requests[frame.number], request.bus == frame.bus
+            else { return [] }
+            requests[frame.number] = nil
+            delivery.pending = requests.count
+            guard now < request.deadline else {
+                delivery.unconfirmed += 1
+                return []
+            }
+            delivery.confirmed += 1
+            let duration = (now - request.sent).components
+            delivery.lastMilliseconds = Int(duration.seconds * 1000 + duration.attoseconds / 1_000_000_000_000_000)
+            return [.acknowledged(link, frame.number, frame.bus)]
+        }
         var actions: [Action] = []
         if let ack = frame.acknowledgment {
             actions.append(.write(link, try ack.encode()))
-            if recent.contains(where: { $0 == (link, frame) }) { return actions }
-            recent.append((link, frame))
+            if recent.contains(frame) {
+                if link == .ble, let index = waiting.firstIndex(where: { $0.1 == frame }) {
+                    waiting[index] = (link, frame)
+                }
+                return actions
+            }
+            recent.append(frame)
             if recent.count > 32 { recent.removeFirst() }
         }
         if frame.bus == 16 && link == .ble && step == .authenticating {
