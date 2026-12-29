@@ -107,14 +107,22 @@ struct ConnectionView: View {
                     if let version = details.version { LabeledContent("System", value: version) }
                     if let power = details.battery { LabeledContent("Battery", value: "\(power)%") }
                     if let idle = details.idle { LabeledContent("Activity", value: idle ? "Idle" : "Busy") }
-                    if details.checking {
+                    if case .reported = details.hardware {
+                        NavigationLink("Hardware Details") { HardwareView() }
+                            .accessibilityIdentifier("hardware-details")
+                    }
+                    if details.checking || details.hardware == .querying {
                         ProgressView("Checking glasses…")
                     } else {
                         Button("Read System Status", systemImage: "cpu") {
                             Task { await model.runtime.readMaintenanceInfo() }
                         }
+                        .accessibilityIdentifier("system-status")
                     }
                     if details.timedOut { Text("Some details weren’t reported.").foregroundStyle(.secondary) }
+                    if details.hardware == .unreported {
+                        Text("No hardware details reported.").foregroundStyle(.secondary)
+                    }
                 } header: {
                     Text("Glasses System")
                 }

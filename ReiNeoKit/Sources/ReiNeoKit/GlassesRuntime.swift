@@ -62,6 +62,7 @@ public actor GlassesRuntime {
     var history: Task<SpeechHistory, Error>?
     var historyWrite: Task<Void, Never>?
     var maintenanceTimer: Task<Void, Never>?
+    var hardwareTimer: Task<Void, Never>?
     var networkRequests: [String: ForwardedRequest] = [:]
     var notificationCheck: Task<Void, Never>?
     var macPreferences: RelayPreferences?
@@ -566,6 +567,7 @@ public actor GlassesRuntime {
         audio = nil
         disconnectGlassesLogs()
         maintenanceTimer?.cancel()
+        hardwareTimer?.cancel()
         state.maintenance = MaintenanceInfo()
         stopNetworking()
         cancelToDos()
@@ -627,6 +629,8 @@ public actor GlassesRuntime {
                 } else {
                     acceptLogTransfer(packet)
                 }
+            case .message(15, let message) where message.type == 98:
+                try handleHardware(message)
             case .message(15, let message):
                 try handleSettings(message, on: link)
             case .message(19, let message):

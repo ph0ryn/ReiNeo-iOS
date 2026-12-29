@@ -1,6 +1,12 @@
 import Foundation
 
 public struct MaintenanceInfo: Sendable, Equatable {
+    public enum Hardware: Sendable, Equatable {
+        case idle, querying, unreported
+        case reported(HardwareProfile)
+    }
+
+    public internal(set) var hardware: Hardware = .idle
     public internal(set) var version: String?
     public internal(set) var battery: Int?
     public internal(set) var idle: Bool?
@@ -10,7 +16,8 @@ public struct MaintenanceInfo: Sendable, Equatable {
 
 extension GlassesRuntime {
     public func readMaintenanceInfo() {
-        guard let device, device.isReady, !state.maintenance.checking else { return }
+        guard let device, device.isReady, !state.maintenance.checking, state.maintenance.hardware != .querying
+        else { return }
         let id = device.id
         state.maintenance = MaintenanceInfo(checking: true)
         for type: UInt32 in [1, 2, 11] { send(9, Message(type: type, text: "{}").encoded) }
@@ -33,7 +40,17 @@ extension GlassesRuntime {
     func handleMaintenance(_ message: Message) throws {
         guard state.maintenance.checking else { return }
         switch try FirmwareEvent(message) {
-        case .version(let value): state.maintenance.version = value
+        case .version(let value):
+            guard state.maintenance.version == nil else { return }
+            state.maintenance.version = value
+            if HardwareProfile.canQuery(value), let id = device?.id {
+                state.maintenance.hardware = .querying
+                send(15, HardwareProfile.request.encoded)
+                hardwareTimer = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                    await self?.expireHardware(id)
+                }
+            }
         case .battery(let level): state.maintenance.battery = level
         case .idle(let idle): state.maintenance.idle = idle
         default: return
@@ -44,5 +61,19 @@ extension GlassesRuntime {
             state.maintenance.checking = false
             log("Received firmware details")
         }
+    }
+
+    private func expireHardware(_ id: UUID) {
+        guard !Task.isCancelled, device?.id == id, state.maintenance.hardware == .querying else { return }
+        state.maintenance.hardware = .unreported
+        publish()
+    }
+
+    func handleHardware(_ message: Message) throws {
+        let profile = try HardwareProfile(message)
+        guard state.maintenance.hardware == .querying else { return }
+        hardwareTimer?.cancel()
+        state.maintenance.hardware = .reported(profile)
+        log("Received hardware details")
     }
 }

@@ -70,7 +70,7 @@ private enum Setting: String {
         case .scripts: "teleprompter prompting"
         case .walks: "map directions navigation location GPS GPX"
         case .connection:
-            "find nearby glasses pairing bluetooth reconnect MFi BLE accessory setup firmware battery charging case temperature capabilities network"
+            "find nearby glasses pairing bluetooth reconnect MFi BLE accessory setup firmware battery charging case temperature capabilities network hardware resolution system status"
         case .schedule: "calendar events"
         case .muse: "relay messages"
         case .display: "auto brightness position distance height auto lock timeout"
