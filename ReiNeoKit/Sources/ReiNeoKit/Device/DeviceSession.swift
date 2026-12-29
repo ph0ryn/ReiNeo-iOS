@@ -49,7 +49,7 @@ final class DeviceSession {
     private var decoders: [Link: FrameDecoder] = [:]
     private var next: UInt16 = 0
     var lastNumber: UInt16 { next }
-    private var waiting: [(Link, Frame)] = []
+    private var waiting: [(link: Link, frame: Frame, received: ContinuousClock.Instant)] = []
     private var recent: [Frame] = []
     private struct Request {
         let link: Link
@@ -74,8 +74,8 @@ final class DeviceSession {
 
     func reset(_ link: Link) {
         decoders[link] = nil
-        for (source, frame) in waiting where source == link { recent.removeAll { $0 == frame } }
-        waiting.removeAll { $0.0 == link }
+        for item in waiting where item.link == link { recent.removeAll { $0 == item.frame } }
+        waiting.removeAll { $0.link == link }
         dropRequests { $0.link == link }
     }
 
@@ -135,7 +135,9 @@ final class DeviceSession {
             }
             step = .ready
             actions.append(.ready)
-            actions += waiting.map(Action.deliver)
+            for item in waiting where now - item.received < .seconds(5) {
+                actions.append(.deliver(item.link, item.frame))
+            }
             waiting.removeAll()
             return actions
 
@@ -188,8 +190,8 @@ final class DeviceSession {
         if let ack = frame.acknowledgment {
             actions.append(.write(link, try ack.encode()))
             if recent.contains(frame) {
-                if link == .ble, let index = waiting.firstIndex(where: { $0.1 == frame }) {
-                    waiting[index] = (link, frame)
+                if link == .ble, let index = waiting.firstIndex(where: { $0.frame == frame }) {
+                    waiting[index].link = link
                 }
                 return actions
             }
@@ -211,7 +213,7 @@ final class DeviceSession {
         } else if frame.bus != 16 {
             // Bound memory while a restored subscription is already receiving data.
             guard waiting.count < 128 else { throw WireError.tooLarge }
-            waiting.append((link, frame))
+            waiting.append((link, frame, now))
         }
         return actions
     }

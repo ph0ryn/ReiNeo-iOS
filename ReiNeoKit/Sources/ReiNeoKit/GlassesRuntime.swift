@@ -20,6 +20,9 @@ public actor GlassesRuntime {
     var device: DeviceSession?
     var verification: Task<Void, Never>?
     var initialSync: Task<Void, Never>?
+    var wakes: [WakeRequest] = []
+    var wakeCheck: Task<Void, Never>?
+    var restoringAccount = false
     var toDoSync: ToDoSync?
     var logJob: GlassesLogJob?
     var audio: AudioRouter?
@@ -69,6 +72,7 @@ public actor GlassesRuntime {
         restoreAnswerSettings()
         restoreRecordingPreferences()
         startRecorder()
+        restoringAccount = true
         Task { await restoreAccount() }
         do {
             if let saved = try keychain.read(.registration, as: Registration.self) {
@@ -326,6 +330,7 @@ public actor GlassesRuntime {
             if case .connected = status {
             } else {
                 device.reset(.mfi)
+                wakes.removeAll { $0.link == .mfi }
                 stopSpeech(on: .mfi)
                 if recording?.link == .mfi { interruptRecording() }
                 if prompter?.link == .mfi { disconnectPrompt() }
@@ -457,6 +462,8 @@ public actor GlassesRuntime {
     }
 
     private func endConnection() {
+        wakeCheck?.cancel()
+        wakes.removeAll()
         deliveryCheck?.cancel()
         deliveryCheck = nil
         state.delivery = DeliveryReport()
@@ -507,7 +514,12 @@ public actor GlassesRuntime {
 
     private func dispatch(_ frame: Frame, on link: Link) {
         do {
-            switch try Payload(bus: frame.bus, bytes: frame.payload) {
+            let payload = try Payload(bus: frame.bus, bytes: frame.payload)
+            if case .message(let bus, let message) = payload, try holdWake(bus, message, on: link) {
+                if link == .mfi { state.mfiVerified = true }
+                return
+            }
+            switch payload {
             case .capabilities(let packet):
                 try handleCapabilities(packet, on: link)
             case .message(11, let message):

@@ -42,7 +42,10 @@ extension GlassesRuntime {
         UserDefaults.standard.set(enabled, forKey: Self.recordingKey)
         state.recording.allowFromGlasses = enabled
         state.recording.issue = nil
-        if !enabled, recording?.fromGlasses == true { stopRecording() }
+        if !enabled {
+            cancelWake(.recording)
+            if recording?.fromGlasses == true { stopRecording() }
+        }
         publish()
     }
 

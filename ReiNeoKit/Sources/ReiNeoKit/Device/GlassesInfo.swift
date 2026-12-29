@@ -60,6 +60,7 @@ public struct GlassesInfo: Sendable, Equatable {
     private(set) var privacy: [String:Int]?
     private(set) var hasStatus = false
     private(set) var hasSettings = false
+    var hasCapabilities = false
 
     mutating func apply(_ message: Message) throws {
         let body = try message.object()

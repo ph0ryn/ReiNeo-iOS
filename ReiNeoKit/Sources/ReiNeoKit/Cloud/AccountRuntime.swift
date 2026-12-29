@@ -18,11 +18,16 @@ public struct AccountState: Equatable, Sendable {
 
 extension GlassesRuntime {
     func restoreAccount() async {
+        defer {
+            restoringAccount = false
+            drainWakes()
+        }
         state.account.voiceOverride = UserDefaults.standard.string(forKey: "speech.voiceLanguage")
         do {
             try await cloud.restore()
             state.account.configured = await cloud.configured
             state.account.email = await cloud.email
+            drainWakes()
             if !speechCapabilities.isEmpty { announceSpeech() }
             publish()
             if state.account.email != nil { await refreshVoiceLanguages() }
@@ -46,6 +51,7 @@ extension GlassesRuntime {
     }
 
     public func logout() async throws {
+        wakes.removeAll { $0.feature != .recording }
         allowAnswers(false)
         allowLifeLog(false)
         stopCloudSpeech(notify: true)

@@ -26,6 +26,7 @@ extension GlassesRuntime {
             UserDefaults.standard.set(peer.uuidString, forKey: Self.lifeLogKey)
         } else {
             UserDefaults.standard.removeObject(forKey: Self.lifeLogKey)
+            cancelWake(.lifeLog)
             if state.lifeLog.pending == true { cancelLifeLogChange() }
             endLifeLog(notify: true)
         }

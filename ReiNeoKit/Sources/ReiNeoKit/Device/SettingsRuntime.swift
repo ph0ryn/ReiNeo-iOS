@@ -27,11 +27,14 @@ extension GlassesRuntime {
             state.info.capabilities.merge(values) { _, new in new }
         case .response("OK", let values):
             state.info.capabilities = values
+            state.info.hasCapabilities = true
             log("Received \(values.count) capabilities over \(link.rawValue)")
         case .response:
+            state.info.hasCapabilities = true
             log("The glasses declined the capability request")
         }
         resumeVerifiedAnswers()
+        drainWakes()
     }
 
     func handleSettings(_ message: Message, on link: Link) throws {
@@ -50,6 +53,7 @@ extension GlassesRuntime {
             endAssistant(reason: 1)
         }
         resumeVerifiedAnswers()
+        if message.type == 4 { drainWakes() }
         if let change = state.pendingChange, change.confirmed(by: message, values: updated) {
             finishVerification()
             log("Setting confirmed by glasses")
@@ -98,8 +102,9 @@ extension GlassesRuntime {
         let info = state.info
         if !info.hasStatus { query(1) }
         if !info.hasSettings { query(4) }
+        if !info.hasCapabilities { send(6, Data(#"{"type":1}"#.utf8)) }
         if info.apps.isEmpty { query(99) }
-        return !info.hasStatus || !info.hasSettings || info.apps.isEmpty
+        return !info.hasStatus || !info.hasSettings || !info.hasCapabilities || info.apps.isEmpty
     }
 
     public func change(_ change: DeviceChange) {

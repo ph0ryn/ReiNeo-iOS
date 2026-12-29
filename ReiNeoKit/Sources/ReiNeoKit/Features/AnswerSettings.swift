@@ -52,6 +52,7 @@ extension GlassesRuntime {
         } else {
             UserDefaults.standard.removeObject(forKey: Self.answerPeerKey)
             endAnswers(reason: 14)
+            cancelWake(.answers)
         }
         state.answers.permitted = allowed
         state.answers.issue = nil

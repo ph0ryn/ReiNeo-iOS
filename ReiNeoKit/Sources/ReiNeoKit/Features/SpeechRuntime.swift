@@ -70,8 +70,14 @@ extension GlassesRuntime {
         }
         state.speech.preferences = preferences
         state.speech.issue = nil
-        if !preferences.allowAssistant { stopAssistant() }
-        if !preferences.allowTranslation { stopTranslation() }
+        if !preferences.allowAssistant {
+            cancelWake(.assistant)
+            stopAssistant()
+        }
+        if !preferences.allowTranslation {
+            cancelWake(.captions)
+            stopTranslation()
+        }
         announceSpeech()
         publish()
     }

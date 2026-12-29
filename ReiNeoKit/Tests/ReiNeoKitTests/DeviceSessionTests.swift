@@ -61,6 +61,8 @@ struct DeviceSessionTests {
         let status = address + [2] + client
         #expect(try session.accept(.status(status)) == [.subscribe])
         _ = try session.accept(.subscribed)
+        let expired = Frame(number: 2, bus: 19, payload: Message(type:1, text:"old").encoded)
+        _ = try session.accept(.bytes(.mfi, expired.encode()), now: .now.advanced(by:.seconds(-20)))
         let request = Frame(number: 3, bus: 19, payload: Message(type: 1).encoded, needsAck: true)
         let ack = try #require(request.acknowledgment)
         #expect(try session.accept(.bytes(.ble, request.encode())) == [.write(.ble, try ack.encode())])
