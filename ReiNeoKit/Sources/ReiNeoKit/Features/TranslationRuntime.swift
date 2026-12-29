@@ -156,7 +156,7 @@ extension GlassesRuntime {
             guard let session = captions, session.audio == nil, session.id == id else { return }
             if code == 42 && !session.flushed {
                 session.flushed = true
-                announceSpeech()
+                announceCapabilities()
                 requestTranslation(session)
                 return
             }

@@ -134,7 +134,7 @@ extension GlassesRuntime {
         if let captions, !preferences.permits(captionsOnly: captions.settings.captionsOnly) {
             stopTranslation()
         }
-        announceSpeech()
+        announceCapabilities()
         publish()
     }
 
@@ -157,26 +157,6 @@ extension GlassesRuntime {
         }
         if state.answers.permitted { capabilities["app.conversationassist.main"] = "1.0.0.1" }
         return capabilities
-    }
-
-    func announceSpeech() {
-        guard state.connection.ready else { return }
-        do { send(6, try CapabilityPacket.update(speechCapabilities).encoded()) } catch {
-            speechIssue("Couldn’t announce translation support.")
-        }
-    }
-
-    func scheduleSpeechAnnouncement(_ id: UUID) {
-        speechAnnouncement?.cancel()
-        speechAnnouncement = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(2500)) } catch { return }
-            await self?.announceIfRegistered(id)
-        }
-    }
-
-    private func announceIfRegistered(_ id: UUID) {
-        guard device?.id == id, !speechCapabilities.isEmpty else { return }
-        announceSpeech()
     }
 
     func sendSpeech(_ bus: UInt8, on link: Link, _ packet: @autoclosure () throws -> Message) {

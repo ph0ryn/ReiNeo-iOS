@@ -19,10 +19,36 @@ extension GlassesRuntime {
         } catch { report("Couldn’t send the launcher layout.") }
     }
 
+    var appCapabilities: [String: String] {
+        var capabilities = speechCapabilities
+        capabilities["app.navigation.main"] = "1.0.0.0"
+        return capabilities
+    }
+
+    func announceCapabilities() {
+        guard state.connection.ready else { return }
+        do { send(6, try CapabilityPacket.update(appCapabilities).encoded()) } catch {
+            log("Couldn’t send app capabilities.")
+        }
+    }
+
+    func scheduleCapabilityAnnouncement(_ id: UUID) {
+        capabilityAnnouncement?.cancel()
+        capabilityAnnouncement = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(2500)) } catch { return }
+            await self?.announceIfRegistered(id)
+        }
+    }
+
+    private func announceIfRegistered(_ id: UUID) {
+        guard device?.id == id else { return }
+        announceCapabilities()
+    }
+
     func handleCapabilities(_ packet: CapabilityPacket, on link: Link) throws {
         switch packet {
         case .query:
-            send(6, try CapabilityPacket.response("OK", speechCapabilities).encoded(), on: link)
+            send(6, try CapabilityPacket.response("OK", appCapabilities).encoded(), on: link)
         case .update(let values):
             state.info.capabilities.merge(values) { _, new in new }
         case .response("OK", let values):

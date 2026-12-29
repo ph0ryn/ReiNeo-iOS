@@ -1,7 +1,7 @@
 import Foundation
 
 public enum NavigationPhase: Equatable, Sendable {
-    case idle, checking, starting, preparing
+    case idle, authorizing, checking, starting, preparing
     case confirming(Int)
     case guiding
     case reconnecting, checkingRecovery, verifying, recovering
@@ -11,7 +11,7 @@ public enum NavigationPhase: Equatable, Sendable {
         case .checking, .checkingRecovery: .seconds(2)
         case .starting, .preparing, .confirming, .verifying, .recovering: .seconds(20)
         case .reconnecting: .seconds(60)
-        case .idle, .guiding: nil
+        case .idle, .authorizing, .guiding: nil
         }
     }
 }

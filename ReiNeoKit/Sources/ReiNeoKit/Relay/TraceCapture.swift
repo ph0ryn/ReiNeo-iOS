@@ -83,7 +83,9 @@ struct TraceCapture {
             guard (try? Protobuf(frame.payload).containsOnlySingularFields(in: 1...6)) == true else {
                 return "Unknown message fields"
             }
-            if sensitive(message.text) { return "Account or authentication data" }
+            if sensitive(message.text) && !(bus == 32 && publicRouteFields(message)) {
+                return "Account or authentication data"
+            }
             if !message.data.isEmpty && ![13, 14, 19, 20, 23, 27, 29].contains(bus) { return "Opaque payload" }
             return nil
         case .capabilities:
@@ -103,6 +105,18 @@ struct TraceCapture {
             }
         case .pairing, .developer, .opaque: return "Credentials cannot be separated"
         }
+    }
+
+    /// Navigation uses a per-walk UUID named "route_token". Exempt just that field in
+    /// canonical navigation JSON and apply the normal credential check to everything else.
+    private static func publicRouteFields(_ message: Message) -> Bool {
+        guard [0x23, 0x24, 0x34, 0x3f].contains(message.type), message.data.isEmpty,
+            var fields = try? message.object(), (try? Message.json(fields)) == message.text,
+            let token = fields.removeValue(forKey: "route_token") as? String,
+            UUID(uuidString: token) != nil, let sid = fields["sid"] as? String, UUID(uuidString: sid) != nil,
+            let rest = try? Message.json(fields)
+        else { return false }
+        return !sensitive(rest)
     }
 
     static func sensitive(_ text: String) -> Bool {

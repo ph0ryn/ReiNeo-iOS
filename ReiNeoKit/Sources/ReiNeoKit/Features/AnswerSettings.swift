@@ -56,7 +56,7 @@ extension GlassesRuntime {
         }
         state.answers.permitted = allowed
         state.answers.issue = nil
-        announceSpeech()
+        announceCapabilities()
         publish()
     }
 

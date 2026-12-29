@@ -4,6 +4,21 @@ import Testing
 @testable import ReiNeoKit
 
 struct TraceTests {
+    @Test func navigationRouteUUIDsAreNotAccountCredentialsAndDoNotMaskNestedSecrets() throws {
+        var stream = TraceCapture(connection: id, link: .ble, direction: .written)
+        let route = try RouteIdentity()
+        let position = try Message(type: 0x3f, object: route.json)
+        let safe = try Frame(number: 10, bus: 32, payload: position.encoded).encode()
+        #expect(stream.append(safe).first?.bytes == safe)
+        var fields = route.json
+        fields["nested"] = ["accessToken": UUID().uuidString]
+        let unsafe = try Message(type: 0x3f, object: fields)
+        for (bus, message) in [(32, unsafe), (15, position), (32, try Message(type: 1, object: route.json))] {
+            let frame = try Frame(number: 11, bus: UInt8(bus), payload: message.encoded).encode()
+            #expect(stream.append(frame).first?.kind == .omitted)
+        }
+    }
+
     @Test func phoneNotificationBodiesStayPrivateEvenWhenTheContentIsUnlabelled() throws {
         var stream = TraceCapture(connection: id, link: .ble, direction: .received)
         let message = try Message(type: 1, object: ["notificationUID": "2", "content": "123456"])

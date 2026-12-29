@@ -10,6 +10,8 @@
 	<array>
 		<string>Bluetooth</string>
 	</array>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Show your position and upcoming turns on your glasses during a walk, even when your iPhone is locked.</string>
 	<key>NSAccessorySetupBluetoothServices</key>
 	<array>
 		<string>B81D</string>
@@ -22,6 +24,7 @@
 	<array>
 		<string>bluetooth-central</string>
 		<string>external-accessory</string>
+		<string>location</string>
 	</array>
 	<key>UISupportedExternalAccessoryProtocols</key>
 	<array>

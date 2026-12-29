@@ -8,6 +8,7 @@ public final class GlassesController {
     private let events = AsyncStream<LinkEvent>.makeStream()
     private lazy var bluetooth = BluetoothLink(events: events.continuation)
     private lazy var accessory = AccessoryLink(events: events.continuation)
+    private var location: WalkLocationSource?
     private var receiving: Task<Void, Never>?
     private var writing: Task<Void, Never>?
 
@@ -52,6 +53,14 @@ public final class GlassesController {
             guard bluetooth.connection == id else { return }
             accessory.monitor(id, peer: peer, serial: serial)
         case .pickAccessory: accessory.pick()
+        case .startLocation(let id):
+            location?.stop()
+            location = WalkLocationSource(id: id, events: events.continuation)
+            location?.start()
+        case .stopLocation(let id):
+            guard location?.id == id else { return }
+            location?.stop()
+            location = nil
         }
     }
 }

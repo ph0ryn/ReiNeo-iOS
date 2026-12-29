@@ -29,7 +29,7 @@ public actor GlassesRuntime {
     var logJob: GlassesLogJob?
     var audio: AudioRouter?
     var voices: [AudioFeature: VoiceJob] = [:]
-    var speechAnnouncement: Task<Void, Never>?
+    var capabilityAnnouncement: Task<Void, Never>?
     var captions: TranslationSession?
     var lastCaptionPackets: (sid: String, count: Int)?
     var assistant: AssistantSession?
@@ -40,6 +40,7 @@ public actor GlassesRuntime {
     var lifeLog: LifeLogSession?
     var answers: AnswerSession?
     var rewind: RewindSession?
+    var walk: WalkSession?
     var completedRewinds: [String] = []
     var lifeLogGuide: UInt16?
     var lifeLogCheck: Task<Void, Never>?
@@ -281,6 +282,8 @@ public actor GlassesRuntime {
             if previous != state { publish() }
         }
         switch event {
+        case .location(let id, let update):
+            receiveLocation(update, id: id)
         case .waiting(let id):
             guard device == nil, selected == nil, let registration, registration.id == id, registration.confirmed,
                 case .connecting = state.connection
@@ -400,8 +403,9 @@ public actor GlassesRuntime {
             log("Glasses authenticated")
             sendForeground()
             refresh()
+            reconnectWalk(to: session.peer.id)
             retryMissingReports(id)
-            scheduleSpeechAnnouncement(id)
+            scheduleCapabilityAnnouncement(id)
         case .write(let link, let data):
             request(.write(id, link, data))
             updateDelivery(session)
@@ -487,13 +491,14 @@ public actor GlassesRuntime {
         deliveryCheck?.cancel()
         deliveryCheck = nil
         state.delivery = DeliveryReport()
-        speechAnnouncement?.cancel()
+        capabilityAnnouncement?.cancel()
         stopCloudSpeech(notify: false)
         lastCaptionPackets = nil
         state.speech.setup = CaptionSetup()
         interruptRecording()
         state.recording.inventory = nil
         disconnectPrompt()
+        disconnectWalk()
         audio?.close()
         audio = nil
         disconnectGlassesLogs()
@@ -573,6 +578,8 @@ public actor GlassesRuntime {
                 try receiveAnswers(message, on: link)
             case .message(29, let message):
                 try receiveRewind(message, on: link)
+            case .message(32, let message):
+                try receiveNavigation(message)
             case .message(21, let message):
                 try receiveNotification(message)
             case .message(25, let message) where message.type != 2:

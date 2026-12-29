@@ -79,7 +79,7 @@ struct MacLinkView: View {
                     NavigationLink("Storage & Logs") { StorageView() }
                 } footer: {
                     Text(
-                        "Includes audio, conversation text and device data. Credentials and unrecognized private data are omitted. Unsent records stay on this iPhone."
+                        "Includes audio, conversations, device data and your position during walks. Credentials and unrecognized private data are omitted. Unsent records stay on this iPhone."
                     )
                 }
                 Section {
@@ -193,7 +193,7 @@ struct MacLinkView: View {
         case .control:
             "This Mac can send raw commands, change settings and read replies. Only allow a Mac you trust."
         case .logs:
-            "Audio, conversations, diagnostics and pending logs will be saved and sent to this Mac, including after reconnecting."
+            "Audio, conversations, walking locations, diagnostics and pending logs will be saved and sent to this Mac, including after reconnecting."
         case .forget: "The pairing key will be removed from this iPhone. Previously saved logs will remain."
         case nil: ""
         }

@@ -29,7 +29,7 @@ extension GlassesRuntime {
             state.account.email = await cloud.email
             if state.account.email == nil { revokeCloudPermissions() }
             drainWakes()
-            if !speechCapabilities.isEmpty { announceSpeech() }
+            if !speechCapabilities.isEmpty { announceCapabilities() }
             publish()
             if state.account.email != nil { await refreshVoiceLanguages() }
         } catch {
@@ -47,7 +47,7 @@ extension GlassesRuntime {
         try await cloud.login(email: email, password: password)
         revokeCloudPermissions()
         state.account.email = await cloud.email
-        announceSpeech()
+        announceCapabilities()
         publish()
         Task { await refreshVoiceLanguages() }
     }
@@ -68,7 +68,7 @@ extension GlassesRuntime {
         state.account.email = nil
         state.account.languages = []
         state.account.languageIssue = nil
-        announceSpeech()
+        announceCapabilities()
         publish()
     }
 

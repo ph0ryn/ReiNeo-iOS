@@ -7,8 +7,11 @@ import Testing
 /// Exercise the same handshake and dispatch path as a registered peripheral.
 struct ConnectedGlasses {
     let runtime: GlassesRuntime
-    init(runtime: GlassesRuntime = GlassesRuntime()) { self.runtime = runtime }
-    let peer = Peer(id: UUID(), name: "RayNeo")
+    init(runtime: GlassesRuntime = GlassesRuntime(), peer: Peer = Peer(id: UUID(), name: "RayNeo")) {
+        self.runtime = runtime
+        self.peer = peer
+    }
+    let peer: Peer
     let id = UUID()
 
     func connect() async throws {
