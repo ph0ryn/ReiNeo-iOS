@@ -64,7 +64,7 @@ public enum DeviceChange: Sendable, Equatable {
             if case .raiseToWake(let value) = self { lift = value }
             if case .wakeAngle(let value) = self { angle = value }
             if case .crownWake(let value) = self {
-                guard (0...6).contains(value) else { throw Issue.unsupported }
+                guard (0...6).contains(value), value != 6 || info.supportsRewind else { throw Issue.unsupported }
                 crown = value
             }
             let data = try Message.json(["headup_switch":lift ? 1 : 0, "headup_degree":angle, "crown_switch":crown])

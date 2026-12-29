@@ -115,7 +115,8 @@ struct MotionView: View {
                         }
                     }
                     actionPicker(
-                        "Crown Wake", current: wake, options: Self.wake.keys.sorted(),
+                        "Crown Wake", current: wake,
+                        options: Self.wake.keys.filter { $0 != 6 || info.supportsRewind }.sorted(),
                         names: Self.wake, change: DeviceChange.crownWake)
                 }
             }
