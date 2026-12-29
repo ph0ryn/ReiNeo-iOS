@@ -304,6 +304,7 @@ public actor GlassesRuntime {
             report("Disconnected before the glasses confirmed the change.")
         }
         state.info = GlassesInfo()
+        state.lastLauncherRequest = nil
         device = nil
         selected = nil
         state.ancs = nil

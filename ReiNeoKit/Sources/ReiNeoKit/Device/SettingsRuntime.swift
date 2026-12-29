@@ -1,6 +1,24 @@
 import Foundation
 
 extension GlassesRuntime {
+    public func showApps(_ packages: Set<String>) {
+        let installed = state.info.apps
+        guard state.connection.ready, !packages.isEmpty, packages.isSubset(of: installed) else {
+            report("Choose at least one installed app.")
+            return
+        }
+        do {
+            let selection = installed.filter(packages.contains)
+            let request = try Message.apps(visible: selection)
+            guard request.encoded.count <= 65531 else { throw WireError.tooLarge }
+            send(15, request.encoded)
+            // An inventory report includes hidden apps, so it cannot confirm visibility.
+            state.lastLauncherRequest = selection
+            log("Requested \(selection.count) visible apps")
+            publish()
+        } catch { report("Couldn’t send the launcher layout.") }
+    }
+
     func handleCapabilities(_ packet: CapabilityPacket, on link: Link) throws {
         switch packet {
         case .query:
@@ -45,12 +63,13 @@ extension GlassesRuntime {
 
     private func query(_ type: UInt32) {
         do {
-            let message: Message = switch type {
-            case 1: try .command(1, "request_general_status")
-            case 4: try .command(4, "request_general_settings")
-            case 99: try .apps()
-            default: throw WireError.unsupported
-            }
+            let message: Message =
+                switch type {
+                case 1: try .command(1, "request_general_status")
+                case 4: try .command(4, "request_general_settings")
+                case 99: try .apps()
+                default: throw WireError.unsupported
+                }
             send(15, message.encoded)
         } catch { report("Unable to request settings.") }
     }
