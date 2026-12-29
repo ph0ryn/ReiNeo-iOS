@@ -18,6 +18,7 @@ public actor GlassesRuntime {
     var device: DeviceSession?
     var verification: Task<Void, Never>?
     var initialSync: Task<Void, Never>?
+    var toDoSync: ToDoSync?
 
     public init() {}
 
@@ -293,6 +294,8 @@ public actor GlassesRuntime {
     }
 
     private func endConnection() {
+        cancelToDos()
+        state.toDos.items.removeAll()
         cancelRetry()
         deadline?.cancel()
         initialSync?.cancel()
@@ -325,6 +328,8 @@ public actor GlassesRuntime {
                 try handleCapabilities(packet, on: link)
             case .message(15, let message):
                 try handleSettings(message, on: link)
+            case .message(22, let message):
+                handleToDos(message)
             default: break
             }
         } catch {
