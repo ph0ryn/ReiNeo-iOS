@@ -22,7 +22,7 @@ extension GlassesRuntime {
     func handleCapabilities(_ packet: CapabilityPacket, on link: Link) throws {
         switch packet {
         case .query:
-            send(6, try CapabilityPacket.response("OK", [:]).encoded(), on: link)
+            send(6, try CapabilityPacket.response("OK", speechCapabilities).encoded(), on: link)
         case .update(let values):
             state.info.capabilities.merge(values) { _, new in new }
         case .response("OK", let values):
@@ -41,6 +41,11 @@ extension GlassesRuntime {
         var updated = state.info
         try updated.apply(message)
         state.info = updated
+        if updated.microphone == false {
+            stopCloudSpeech(notify: true)
+        } else if updated.assistantEnabled == false {
+            endAssistant(reason: 1)
+        }
         if let change = state.pendingChange, change.confirmed(by: message, values: updated) {
             finishVerification()
             log("Setting confirmed by glasses")

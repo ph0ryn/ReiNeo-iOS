@@ -60,6 +60,7 @@ struct GlassesView: View {
                 }
             }
             if model.connected {
+                SpeechActivity()
                 Section {
                     NavigationLink {
                         DisplayView()

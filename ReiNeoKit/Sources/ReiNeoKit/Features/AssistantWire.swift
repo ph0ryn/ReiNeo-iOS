@@ -9,6 +9,9 @@ enum AssistantEvent: Equatable, Sendable {
         switch message.type {
         case 1:
             let json = try message.object()
+            guard json["linkType"] == nil || json["linkType"] as? Int == 2 else {
+                throw WireError.unsupported
+            }
             switch json["rc"] as? Int {
             case 1: self = .prepare
             case 2, 3, 4, 5: self = .wake(nil)

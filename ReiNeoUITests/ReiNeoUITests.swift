@@ -2,6 +2,33 @@ import XCTest
 
 @MainActor
 final class ReiNeoUITests: XCTestCase {
+    func testOfflineSpeechChoicesDoNotStartTheMicrophone() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        let row = app.buttons["translation"]
+        XCTAssertTrue(row.waitForExistence(timeout: 4))
+        row.tap()
+        XCTAssertTrue(app.navigationBars["Live Translation"].waitForExistence(timeout: 4))
+        let swap = app.buttons["swap-languages"]
+        XCTAssertTrue(swap.waitForExistence(timeout: 3))
+        let source = app.buttons["translation-source"]
+        let original = source.value as? String
+        XCTAssertNotNil(original)
+        swap.tap()
+        XCTAssertNotEqual(source.value as? String, original)
+        swap.tap()
+        XCTAssertEqual(source.value as? String, original)
+        XCTAssertTrue(app.switches["allow-translation"].exists)
+        XCTAssertFalse(app.buttons["start-translation"].isEnabled)
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["assistant"].tap()
+        XCTAssertTrue(app.navigationBars["AI Assistant"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.switches["allow-assistant"].exists)
+        XCTAssertTrue(app.buttons["Sign In to RayNeo"].exists)
+    }
+
     func testHistoryWorksWithoutAnAccountOrGlasses() {
         continueAfterFailure = false
         let app = XCUIApplication()

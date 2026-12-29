@@ -42,6 +42,18 @@ struct SettingsView: View {
                 }
                 .accessibilityIdentifier("voice-language")
                 NavigationLink {
+                    TranslationView()
+                } label: {
+                    RowLabel("Live Translation", "translate", .blue)
+                }
+                .accessibilityIdentifier("translation")
+                NavigationLink {
+                    AssistantView()
+                } label: {
+                    RowLabel("AI Assistant", "sparkles", .purple)
+                }
+                .accessibilityIdentifier("assistant")
+                NavigationLink {
                     HistoryView()
                 } label: {
                     RowLabel("History", "clock.arrow.circlepath", .indigo)

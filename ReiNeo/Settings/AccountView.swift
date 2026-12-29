@@ -202,7 +202,7 @@ struct GlassesLanguageView: View {
     }
 }
 
-private struct LanguageChoice: View {
+struct LanguageChoice: View {
     let title: String
     let selected: Bool
     let action: () -> Void

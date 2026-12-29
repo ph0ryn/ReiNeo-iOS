@@ -6,7 +6,8 @@ public actor GlassesRuntime {
     private var observers: [UUID: AsyncStream<GlassesState>.Continuation] = [:]
     private let commands = AsyncStream<LinkCommand>.makeStream()
     private let keychain = Keychain()
-    let cloud = RayNeoCloud(vault: Keychain())
+    let cloud: RayNeoCloud
+    let voice: VoiceClient
     private let logger = Logger(subsystem: "dev.ph0ryn.ReiNeo", category: "Runtime")
     private var registration: Registration?
     private var selected: Peer?
@@ -21,6 +22,10 @@ public actor GlassesRuntime {
     var toDoSync: ToDoSync?
     var logJob: GlassesLogJob?
     var audio: AudioRouter?
+    var voices: [AudioFeature: VoiceJob] = [:]
+    var speechAnnouncement: Task<Void, Never>?
+    var captions: TranslationSession?
+    var assistant: AssistantSession?
     var historyDirectory = URL.applicationSupportDirectory.appending(path: "History", directoryHint: .isDirectory)
     var history: Task<SpeechHistory, Error>?
     var historyWrite: Task<Void, Never>?
@@ -34,11 +39,21 @@ public actor GlassesRuntime {
     var droppedRecords = 0
     var recorderQueueDepth = 0
 
-    public init() {}
+    public init() {
+        let cloud = RayNeoCloud(vault: Keychain())
+        self.cloud = cloud
+        voice = .live(cloud)
+    }
+
+    init(voice: VoiceClient) {
+        cloud = RayNeoCloud(vault: Keychain())
+        self.voice = voice
+    }
 
     nonisolated var output: AsyncStream<LinkCommand> { commands.stream }
 
     func start() {
+        restoreSpeech()
         startRecorder()
         Task { await restoreAccount() }
         do {
@@ -228,6 +243,7 @@ public actor GlassesRuntime {
             if case .connected = status {
             } else {
                 device.reset(.mfi)
+                stopSpeech(on: .mfi)
                 stopNetworking(on: .mfi)
                 state.mfiVerified = false
             }
@@ -271,6 +287,7 @@ public actor GlassesRuntime {
             sendForeground()
             refresh()
             retryMissingReports(id)
+            scheduleSpeechAnnouncement(id)
         case .write(let link, let data):
             request(.write(id, link, data))
         case .deliver(let link, let frame):
@@ -326,6 +343,8 @@ public actor GlassesRuntime {
     }
 
     private func endConnection() {
+        speechAnnouncement?.cancel()
+        stopCloudSpeech(notify: false)
         audio?.close()
         audio = nil
         disconnectGlassesLogs()
@@ -376,6 +395,10 @@ public actor GlassesRuntime {
                 acceptLogTransfer(packet)
             case .message(15, let message):
                 try handleSettings(message, on: link)
+            case .message(19, let message):
+                try receiveCaption(message, on: link)
+            case .message(13, let message):
+                try receiveAssistant(message, on: link)
             case .message(22, let message):
                 handleToDos(message)
             case .message(21, let message):
