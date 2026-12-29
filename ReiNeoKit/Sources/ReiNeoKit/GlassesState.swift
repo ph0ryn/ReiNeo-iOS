@@ -27,6 +27,7 @@ public struct Diagnostic: Identifiable, Equatable, Sendable, Codable {
 public struct GlassesState: Sendable, Equatable {
     public internal(set) var connection: Connection = .unpaired
     public internal(set) var info = GlassesInfo()
+    public internal(set) var account = AccountState()
     public internal(set) var pendingChange: DeviceChange?
     public internal(set) var accessory: AccessoryState = .disconnected
     public internal(set) var mfiVerified = false

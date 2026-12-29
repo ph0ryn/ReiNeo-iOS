@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 struct Keychain {
-    enum Item: String { case registration, account, cloudClient, relay }
+    enum Item: String { case registration, account, cloudClient, installation, relay }
     struct Failure: LocalizedError {
         let status: OSStatus
         var errorDescription: String? { "Keychain access failed (\(status))." }

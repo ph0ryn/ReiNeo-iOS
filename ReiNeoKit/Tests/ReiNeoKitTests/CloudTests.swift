@@ -1,0 +1,140 @@
+import Foundation
+import Testing
+
+@testable import ReiNeoKit
+
+private actor Server {
+    var calls: [URLRequest] = []
+    var domain = "https://xr-api-eu-p.rayneo.com"
+
+    func respond(to request: URLRequest) async throws -> Data {
+        calls.append(request)
+        switch request.url?.path {
+        case "/route/account":
+            return try JSONSerialization.data(withJSONObject: ["data": ["domain": domain]])
+        case "/identify/login":
+            return Data(
+                #"{"data":{"accountId":12345,"token":"access","refreshToken":"refresh","expiresIn":5,"rtExpiresIn":3600}}"#
+                    .utf8)
+        case "/authapi/token/refresh":
+            try await Task.sleep(for: .milliseconds(20))
+            return Data(#"{"code":0,"data":{"token":"fresh","refreshToken":"refresh2","expiresIn":3600}}"#.utf8)
+        case "/profileapi/v1/voice-languages/list":
+            return Data(
+                #"{"code":0,"data":{"languages":[{"languageCode":"en-US","selected":false},{"languageCode":"ja-JP","selected":true}]}}"#
+                    .utf8)
+        default: throw URLError(.badURL)
+        }
+    }
+}
+
+struct CloudTests {
+    let credentials = CloudClient(
+        account: .init(appId: "accountClient", appKey: "accountKey"),
+        api: .init(appId: "apiClient", appKey: "apiKey"),
+        voice: .init(appId: "voiceClient", appKey: "voiceKey")
+    )
+
+    @Test func productionAPIOriginRejectsUntrustedRedirectsAndCredentials() throws {
+        for value in [
+            "http://xr-api-eu-p.rayneo.com", "https://xr-api-eu-p.rayneo.com.example.org",
+            "https://xr-api-eu-p.rayneo.com/login", "https://xr-api-eu-p.rayneo.com:443",
+            "https://user@xr-api-us-p.rayneo.com", "https://example.com", "https://xr-api-eu-p.rayneo.com?q",
+            "https://global-account.rayneo.com", "https://xr-api-eu-pre.rayneo.com",
+        ] {
+            #expect(throws: CloudError.untrustedOrigin) { try APIOrigin(value) }
+        }
+        #expect(try APIOrigin("https://xr-api-sg-p.rayneo.com/").base.host == "xr-api-sg-p.rayneo.com")
+        let text =
+            #"{"account":{"appId":"x","appKey":""},"api":{"appId":"x","appKey":"y"},"voice":{"appId":"x","appKey":"y"}}"#
+        #expect(throws: CloudError.invalidClient) { try CloudClient.decode(Data(text.utf8)) }
+    }
+
+    @Test func loginRoutesEmailAndOnlyTransmitsTheProtocolDigestAtTheSelectedOrigin() async throws {
+        let server = Server()
+        let cloud = RayNeoCloud(client: credentials, transport: { try await server.respond(to: $0) })
+        try await cloud.login(email: "  a@example.net ", password: "abc")
+        let requests = await server.calls
+        try #require(requests.count == 2)
+        #expect(requests[0].url?.host == "global-account.rayneo.com")
+        #expect(
+            requests[0].value(forHTTPHeaderField: "X-Authorization")?.hasPrefix(
+                "HMAC-SHA256 Credential=accountClient,") == true)
+        #expect(
+            requests[1].value(forHTTPHeaderField: "xtcl-authorization")?.hasPrefix(
+                "TCL1-HMAC-SHA256 Credential=apiClient,") == true)
+        #expect(requests[1].url?.absoluteString == "https://xr-api-eu-p.rayneo.com/identify/login")
+        let route = try #require(requests[0].httpBody)
+        #expect(!String(decoding: route, as: UTF8.self).contains("password"))
+        let data = try #require(requests[1].httpBody)
+        let login = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(login["password"] as? String == "900150983cd24fb0d6963f7d28e17f72")
+        #expect(login["email"] as? String == "a@example.net")
+        #expect(await cloud.email == "a@example.net")
+    }
+
+    @Test func concurrentAuthenticatedCallsShareOneRefreshAndLogoutRejectsFurtherRequests() async throws {
+        let server = Server()
+        let cloud = RayNeoCloud(client: credentials, transport: { try await server.respond(to: $0) })
+        try await cloud.login(email: "a@example.net", password: "abc")
+        async let voices = cloud.voiceLanguages()
+        async let stream = cloud.voiceRequest(language: "ja-JP", model: "RayNeo iO")
+        let (languages, request) = try await (voices, stream)
+        #expect(languages.first(where: \.selected)?.languageCode == "ja-JP")
+        #expect(request.url?.scheme == "wss")
+        #expect(request.value(forHTTPHeaderField: "xtcl-access-token") == "fresh")
+        #expect(request.value(forHTTPHeaderField: "app_id") == "voiceClient")
+        #expect(request.value(forHTTPHeaderField: "platform") == "ios")
+        let all = await server.calls
+        let refreshes = all.filter { $0.url?.path == "/authapi/token/refresh" }
+        try #require(refreshes.count == 1)
+        #expect(refreshes[0].value(forHTTPHeaderField: "xtcl-access-token") == "refresh")
+        #expect(all.last?.value(forHTTPHeaderField: "xtcl-access-token") == "fresh")
+        #expect(all.last?.value(forHTTPHeaderField: "xr-account-id") == "12345")
+        try await cloud.logout()
+        #expect(await cloud.email == nil)
+        await #expect(throws: CloudError.signInRequired) { try await cloud.voiceLanguages() }
+    }
+
+    @Test func serviceErrorsCannotBePresentedAsSuccessOrEchoServerContent() async throws {
+        let cloud = RayNeoCloud(
+            client: credentials,
+            transport: { _ in
+                Data(
+                    #"{"code":400,"message":"sensitive account details","data":{"domain":"https://xr-api-eu-p.rayneo.com"}}"#
+                        .utf8)
+            })
+        await #expect(throws: CloudError.routeFailed) {
+            try await cloud.login(email: "a@example.net", password: "abc")
+        }
+        #expect(await cloud.email == nil)
+    }
+
+    @Test func aRefreshCannotBringBackASignedOutAccount() async throws {
+        let server = Server()
+        let cloud = RayNeoCloud(client: credentials, transport: { try await server.respond(to: $0) })
+        try await cloud.login(email: "a@example.net", password: "abc")
+        let work = Task { try await cloud.voiceLanguages() }
+        while await server.calls.count < 3 { await Task.yield() }
+        try await cloud.logout()
+        await #expect(throws: (any Error).self) { try await work.value }
+        #expect(await cloud.email == nil)
+        #expect(await server.calls.count == 3)
+    }
+
+    @Test func theVoicePreferenceIsIndependentOfTheDisplayLanguage() async throws {
+        let glasses = ConnectedGlasses()
+        try await glasses.connect()
+        try await glasses.receive(15, GlassesSettingsTests().settings.encoded)
+        let runtime = glasses.runtime
+        await runtime.selectVoice("ja-JP")
+        #expect(await runtime.state.account.voice == "ja-JP")
+        #expect(await runtime.state.info.language == "en-US")
+        #expect(await runtime.state.pendingChange == nil)
+        await runtime.selectVoice("invalid")
+        #expect(await runtime.state.account.voice == "ja-JP")
+        #expect(await runtime.state.issue != nil)
+        await runtime.selectVoice(nil)
+        #expect(await runtime.state.account.voiceOverride == nil)
+    }
+}

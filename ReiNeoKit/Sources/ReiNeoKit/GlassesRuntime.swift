@@ -6,6 +6,7 @@ public actor GlassesRuntime {
     private var observers: [UUID: AsyncStream<GlassesState>.Continuation] = [:]
     private let commands = AsyncStream<LinkCommand>.makeStream()
     private let keychain = Keychain()
+    let cloud = RayNeoCloud(vault:Keychain())
     private let logger = Logger(subsystem: "dev.ph0ryn.ReiNeo", category: "Runtime")
     private var registration: Registration?
     private var selected: Peer?
@@ -23,6 +24,7 @@ public actor GlassesRuntime {
     nonisolated var output: AsyncStream<LinkCommand> { commands.stream }
 
     func start() {
+        Task { await restoreAccount() }
         do {
             if let saved = try keychain.read(.registration, as: Registration.self) {
                 guard saved.address.count == 6, saved.client.count == 6 else { throw WireError.malformed }

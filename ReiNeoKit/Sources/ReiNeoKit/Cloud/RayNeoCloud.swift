@@ -1,0 +1,164 @@
+import CryptoKit
+import Foundation
+
+actor RayNeoCloud {
+    typealias Transport = @Sendable (URLRequest) async throws -> Data
+
+    private let transport: Transport
+    private let vault: Keychain?
+    private var client: CloudClient?
+    private var account: CloudAccount?
+    private var installation = UUID()
+    private var generation = UUID()
+    private var signingIn = false
+    private var refresh: Task<CloudAccount, Error>?
+
+    var email: String? { account?.email }
+    var configured: Bool { client != nil }
+
+    init(vault: Keychain) {
+        self.vault = vault
+        transport = RejectRedirects.fetch
+    }
+
+    init(client: CloudClient, transport: @escaping Transport) {
+        self.client = client
+        self.transport = transport
+        vault = nil
+    }
+
+    func restore() throws {
+        guard let vault else { return }
+        if let saved = try vault.read(.installation, as: UUID.self) {
+            installation = saved
+        } else {
+            try vault.save(installation, for: .installation)
+        }
+        #if DEBUG
+        let file = URL.cachesDirectory.appending(path: "cloud-client.json")
+        if FileManager.default.fileExists(atPath: file.path) {
+            let bytes = try Data(contentsOf: file)
+            try install(bytes)
+            try FileManager.default.removeItem(at: file)
+        }
+        #endif
+        client = try vault.read(.cloudClient, as: CloudClient.self)
+        guard let saved = try vault.read(.account, as: CloudAccount.self) else { return }
+        _ = try APIOrigin(saved.domain)
+        guard saved.refreshExpiry > .now else {
+            try logout()
+            return
+        }
+        account = saved
+    }
+
+    func install(_ bytes: Data) throws {
+        let keys = try CloudClient.decode(bytes)
+        try vault?.save(keys, for: .cloudClient)
+        client = keys
+    }
+
+    private func signer() throws -> CloudSigner {
+        guard let client else { throw CloudError.notProvisioned }
+        let id = installation.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        return CloudSigner(client, deviceID: id)
+    }
+
+    func login(email input: String, password: String) async throws {
+        guard !signingIn else { throw CloudError.busy }
+        let email = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = email.split(separator: "@", omittingEmptySubsequences: false)
+        guard parts.count == 2, parts.allSatisfy({ !$0.isEmpty }), !email.contains(where: \.isWhitespace),
+            !password.isEmpty
+        else { throw CloudError.invalidCredentials }
+        signingIn = true
+        let id = generation
+        defer { signingIn = false }
+        let routeBody = try JSONSerialization.data(withJSONObject: ["account": email, "type": 2])
+        let routeURL = URL(string: "https://global-account.rayneo.com/route/account")!
+        let route = try await transport(signer().request(url: routeURL, post: routeBody))
+        guard id == generation else { throw CloudError.cancelled }
+        try Task.checkCancellation()
+        guard
+            let domain = try CloudAccount.response(route, business: false, failure: .routeFailed)["domain"]
+                as? String
+        else { throw CloudError.routeFailed }
+        let origin = try APIOrigin(domain)
+        // The service requires this legacy digest over HTTPS. Neither representation is persisted.
+        let digest = Insecure.MD5.hash(data: Data(password.utf8)).map { String(format: "%02x", $0) }.joined()
+        let fields: [String: Any] = [
+            "email": email, "password": digest, "type": 2, "bindType": 2,
+            "sendType": 2, "runtimeType": "email",
+        ]
+        let body = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
+        let request = try signer().request(url: origin.base.appending(path: "identify/login"), post: body)
+        let response = try await transport(request)
+        guard id == generation else { throw CloudError.cancelled }
+        try Task.checkCancellation()
+        let next = try CloudAccount.login(response, email: email, domain: domain)
+        try vault?.save(next, for: .account)
+        invalidate()
+        account = next
+    }
+
+    func logout() throws {
+        try vault?.delete(.account)
+        invalidate()
+        account = nil
+    }
+
+    private func invalidate() {
+        generation = UUID()
+        refresh?.cancel()
+        refresh = nil
+    }
+
+    private func current() async throws -> CloudAccount {
+        guard let account, account.refreshExpiry > .now else { throw CloudError.signInRequired }
+        if account.accessExpiry.timeIntervalSinceNow > 60 { return account }
+        if let refresh { return try await refresh.value }
+        let url = try APIOrigin(account.domain).base.appending(path: "authapi/token/refresh")
+        let body = try JSONSerialization.data(withJSONObject: ["refreshToken": account.refreshToken])
+        let request = try signer().request(
+            url: url, post: body, token: account.refreshToken, accountID: account.accountID)
+        let id = generation
+        let task = Task {
+            defer { if id == generation { refresh = nil } }
+            let bytes = try await transport(request)
+            guard id == generation else { throw CloudError.cancelled }
+            let updated = try account.refreshed(bytes)
+            try vault?.save(updated, for: .account)
+            self.account = updated
+            return updated
+        }
+        refresh = task
+        return try await task.value
+    }
+
+    func voiceLanguages() async throws -> [VoiceLanguage] {
+        let id = generation
+        let user = try await current()
+        guard id == generation else { throw CloudError.cancelled }
+        let url = try APIOrigin(user.domain).base.appending(path: "profileapi/v1/voice-languages/list")
+            .appending(queryItems: [URLQueryItem(name: "accountId", value: user.accountID)])
+        let response = try await transport(signer().request(url: url, token: user.token, accountID: user.accountID))
+        guard id == generation else { throw CloudError.cancelled }
+        let data = try CloudAccount.response(response, business: true, failure: .invalidResponse)
+        guard let entries = data["languages"] as? [[String: Any]] else { throw CloudError.invalidResponse }
+        let list = try JSONDecoder().decode(
+            [VoiceLanguage].self, from: JSONSerialization.data(withJSONObject: entries))
+        guard Set(list.map(\.id)).count == list.count, list.allSatisfy({ !$0.id.isEmpty }) else {
+            throw CloudError.invalidResponse
+        }
+        return list
+    }
+
+    func voiceRequest(language: String, model: String) async throws -> URLRequest {
+        let id = generation
+        let user = try await current()
+        guard id == generation else { throw CloudError.cancelled }
+        return try signer().voice(
+            origin: APIOrigin(user.domain), accountID: user.accountID,
+            token: user.token, language: language, model: model)
+    }
+}
