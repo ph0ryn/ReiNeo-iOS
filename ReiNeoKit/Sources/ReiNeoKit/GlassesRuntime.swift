@@ -36,6 +36,8 @@ public actor GlassesRuntime {
     var recording: RecordingSession?
     var lifeLog: LifeLogSession?
     var answers: AnswerSession?
+    var rewind: RewindSession?
+    var completedRewinds: [String] = []
     var lifeLogGuide: UInt16?
     var lifeLogCheck: Task<Void, Never>?
     var lifeLogVisible = false
@@ -88,6 +90,7 @@ public actor GlassesRuntime {
         registration = saved
         restoreLifeLog(for: saved.id)
         restoreAnswerPermission(for: saved.id)
+        restoreRewind(for: saved.id)
         if saved.confirmed {
             reconnect()
         } else {
@@ -549,6 +552,8 @@ public actor GlassesRuntime {
                 handleToDos(message)
             case .message(23, let message):
                 try receiveAnswers(message, on: link)
+            case .message(29, let message):
+                try receiveRewind(message, on: link)
             case .message(21, let message):
                 try receiveNotification(message)
             case .message(25, let message) where message.type != 2:

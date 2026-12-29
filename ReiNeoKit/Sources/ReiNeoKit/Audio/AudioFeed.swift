@@ -19,6 +19,7 @@ final class AudioFeed: AsyncSequence, Sendable {
         let received: ContinuousClock.Instant
         let bytes: Data
         let activity: VoiceActivity?
+        let last: Bool
     }
 
     private let samples: AsyncStream<Sample>
@@ -55,10 +56,14 @@ final class AudioFeed: AsyncSequence, Sendable {
         }
     }
 
-    func send(_ bytes: Data, at time: ContinuousClock.Instant, activity: VoiceActivity? = nil) -> Bool {
+    func send(_ bytes: Data, at time: ContinuousClock.Instant, activity: VoiceActivity? = nil, last: Bool = false)
+        -> Bool
+    {
         guard isOpen else { return false }
-        switch sender.yield(Sample(received: time, bytes: bytes, activity: activity)) {
-        case .enqueued: return true
+        switch sender.yield(Sample(received: time, bytes: bytes, activity: activity, last: last)) {
+        case .enqueued:
+            if last { sender.finish() }
+            return true
         case .dropped:
             close(.overrun)
             return false

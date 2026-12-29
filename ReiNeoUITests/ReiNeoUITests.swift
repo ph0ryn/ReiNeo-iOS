@@ -2,6 +2,21 @@ import XCTest
 
 @MainActor
 final class ReiNeoUITests: XCTestCase {
+    func testLiveRewindIsSeparateFromLiveMicrophoneAccess() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        let rewind = app.buttons["live-rewind"]
+        if !rewind.isHittable { app.swipeUp() }
+        XCTAssertTrue(rewind.waitForExistence(timeout: 3))
+        rewind.tap()
+        XCTAssertTrue(app.navigationBars["Live Rewind"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.switches["allow-rewind"].exists)
+        XCTAssertFalse(app.switches["allow-rewind"].isEnabled)
+        XCTAssertTrue(app.buttons["Sign In to RayNeo"].exists)
+    }
+
     func testConversationAssistOptionsAreAvailableOfflineWithoutAuthorizingAudio() {
         continueAfterFailure = false
         let app = XCUIApplication()

@@ -53,6 +53,7 @@ extension GlassesRuntime {
     public func logout() async throws {
         wakes.removeAll { $0.feature != .recording }
         allowAnswers(false)
+        allowRewind(false)
         allowLifeLog(false)
         stopCloudSpeech(notify: true)
         try await cloud.logout()

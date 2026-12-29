@@ -59,6 +59,12 @@ struct SettingsView: View {
                     RowLabel("Conversation Assist", "bubble.left.and.bubble.right.fill", .indigo)
                 }
                 .accessibilityIdentifier("conversation-assist")
+                NavigationLink {
+                    RewindView()
+                } label: {
+                    RowLabel("Live Rewind", "gobackward", .teal)
+                }
+                .accessibilityIdentifier("live-rewind")
             }
             Section("Library") {
                 NavigationLink {

@@ -262,6 +262,7 @@ extension GlassesRuntime {
     }
 
     func stopCloudSpeech(notify: Bool) {
+        endRewind(notify ? .unavailable : nil)
         if notify { endAnswers(reason: 14) } else { disconnectAnswers() }
         endLifeLog(notify: notify)
         cancelLifeLogChange()
@@ -271,6 +272,7 @@ extension GlassesRuntime {
     }
 
     func stopSpeech(on link: Link) {
+        if rewind?.link == link { endRewind() }
         if answers?.link == link { disconnectAnswers() }
         if lifeLog?.link == link { endLifeLog(notify: false) }
         if assistant?.link == link { endAssistant(reason: nil) }

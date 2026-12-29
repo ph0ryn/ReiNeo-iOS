@@ -1,0 +1,87 @@
+import Foundation
+import Testing
+
+@testable import ReiNeoKit
+
+extension GlassesRuntime {
+    func rewindFixture(_ allowed: Bool) { state.rewind.permitted = allowed }
+}
+
+struct RewindRuntimeTests {
+    private let speech = SpeechRuntimeTests()
+    private let wire = RewindTests()
+    private func setup(allowed: Bool = true) async throws -> ConnectedGlasses {
+        let g = try await speech.setup()
+        try await g.receive(6, CapabilityPacket.update(["small.recall.main": "1.0.0.0"]).encoded())
+        await g.runtime.rewindFixture(allowed)
+        return g
+    }
+
+    @Test func previouslyCapturedSlicesAreNotSharedWithTheLiveAssistantOrForwardedBeforeConsent() async throws {
+        let g = try await setup(allowed: false)
+        try await g.receive(29, wire.packet(0, [0], id: "declined").encoded)
+        #expect(await g.runtime.state.rewind.phase == .idle)
+        #expect(await speech.service.calls.isEmpty)
+        await g.runtime.rewindFixture(true)
+        try await g.receive(13, speech.solo.encoded)
+        let ai = try await speech.service.call(0)
+        await ai.emit(.ready)
+        try await g.receive(29, wire.packet(1, [2], end: true).encoded)
+        #expect(await speech.service.calls.count == 1)
+        try await g.receive(29, wire.packet(0, [1]).encoded)
+        let recognition = try await speech.service.call(1)
+        #expect(recognition.plan == .rewind("ja-JP"))
+        await recognition.emit(.ready)
+        var samples = recognition.feed.makeAsyncIterator()
+        #expect(try await samples.next() == Data([1]))
+        #expect(try await samples.next() == Data([2]))
+        #expect(try await samples.next() == nil)
+        await recognition.emit(.dictation(round: "1", text: "Morning", final: true))
+        #expect(await g.runtime.state.rewind.text == "Morning")
+        await recognition.emit(.finished)
+        #expect(await g.runtime.state.rewind.phase == .idle)
+        #expect(await g.runtime.state.speech.assistant?.phase == .listening)
+        try await g.receive(29, wire.packet(0, [1]).encoded)
+        #expect(await speech.service.calls.count == 2)
+        try await g.receive(13, Message(type: 3, data: Data([55])).encoded)
+        var live = ai.feed.makeAsyncIterator()
+        #expect(try await live.next() == Data([55]))
+        await g.runtime.stopAssistant()
+    }
+
+    @Test func aNewIDOrExitCancelsAudioAndLateResultsCannotEndTheNextSession() async throws {
+        let g = try await setup()
+        try await g.receive(29, wire.packet(0, [4], id: "old").encoded)
+        let old = try await speech.service.call(0)
+        await old.emit(.ready)
+        try await g.receive(29, wire.packet(0, [5], id: "next").encoded)
+        let next = try await speech.service.call(1)
+        #expect(!old.feed.isOpen)
+        await next.emit(.ready)
+        await old.emit(.dictation(round: "2", text: "old", final: true))
+        await old.emit(.finished)
+        #expect(await g.runtime.state.rewind.text.isEmpty)
+        try await g.receive(29, Message(type: 4, object: ["id": "old", "rc": 1]).encoded)
+        #expect(next.feed.isOpen)
+        try await g.receive(29, Message(type: 4, object: ["id": "next", "rc": 1]).encoded)
+        #expect(!next.feed.isOpen)
+        #expect(await g.runtime.state.rewind.phase == .idle)
+        try await g.receive(29, wire.packet(0, [6], id: "last").encoded)
+        let last = try await speech.service.call(2)
+        await g.runtime.handle(.closed(g.id, "offline"))
+        #expect(!last.feed.isOpen)
+    }
+
+    @Test func disablingRewindClosesTheFeedEvenAfterTheLastInputWasQueued() async throws {
+        let g = try await setup()
+        try await g.receive(29, wire.packet(0, [1], end: true).encoded)
+        let last = try await speech.service.call(0)
+        await g.runtime.allowRewind(false)
+        var reader = last.feed.makeAsyncIterator()
+        #expect(try await reader.next() == nil)
+        await last.emit(.ready)
+        await last.emit(.dictation(round: "1", text: "stale", final: true))
+        #expect(await g.runtime.state.rewind.text.isEmpty)
+        #expect(await g.runtime.state.rewind.phase == .idle)
+    }
+}

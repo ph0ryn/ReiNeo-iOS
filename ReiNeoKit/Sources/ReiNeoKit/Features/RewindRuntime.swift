@@ -1,0 +1,182 @@
+import Foundation
+
+public struct RewindState: Equatable, Sendable {
+    public enum Phase: Equatable, Sendable { case idle, receiving, connecting, transcribing }
+    public internal(set) var permitted = false
+    public internal(set) var phase: Phase = .idle
+    public internal(set) var text = ""
+    public internal(set) var issue: String?
+}
+
+/// A request transcribes previously captured audio, so it never owns or shares a live microphone.
+final class RewindSession {
+    let token = UUID()
+    let id: String
+    let link: Link
+    var window = RewindWindow()
+    var replies: RewindText
+    let feed = AudioFeed(capacity: 1025)
+    var task: Task<Void, Never>?
+    var timeout: Task<Void, Never>?
+    var ready = false
+
+    init(id: String, link: Link) {
+        self.id = id
+        self.link = link
+        replies = RewindText(id: id)
+    }
+}
+
+extension GlassesRuntime {
+    private static let rewindKey = "rewind.authorizedGlasses"
+
+    func restoreRewind(for peer: UUID) {
+        state.rewind.permitted = UserDefaults.standard.string(forKey: Self.rewindKey) == peer.uuidString
+    }
+
+    public func allowRewind(_ enabled: Bool) {
+        if enabled {
+            guard let id = device?.peer.id, state.connection.ready, state.info.supportsRewind,
+                state.account.email != nil
+            else {
+                state.rewind.issue = "Sign in and connect glasses with Live Rewind support."
+                publish()
+                return
+            }
+            UserDefaults.standard.set(id.uuidString, forKey: Self.rewindKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.rewindKey)
+            endRewind(.unavailable)
+        }
+        state.rewind.permitted = enabled
+        state.rewind.issue = nil
+        publish()
+    }
+
+    public func stopRewind() { endRewind(.unavailable) }
+
+    func receiveRewind(_ message: Message, on link: Link) throws {
+        if message.type == 4 {
+            let body = try message.object()
+            if let rewind, rewind.id == body["id"] as? String { endRewind() }
+            return
+        }
+        guard message.type == 1 else { return }
+        let packet = try RewindPacket(message)
+        guard !completedRewinds.contains(packet.id) else { return }
+        guard state.rewind.permitted, state.account.email != nil, state.info.microphone == true,
+            state.info.supportsRewind, let language = state.account.voice, let model = state.info.model
+        else {
+            rememberRewind(packet.id)
+            sendSpeech(29, on: link, try RewindFailure.unavailable.message(packet.id))
+            state.rewind.issue = "Check Live Rewind permission, your voice language and microphone access."
+            return
+        }
+        if rewind?.id != packet.id {
+            endRewind()
+            rewind = RewindSession(id: packet.id, link: link)
+            state.rewind.phase = .receiving
+            state.rewind.issue = nil
+            state.rewind.text = ""
+            if let rewind { setRewindDeadline(rewind) }
+        }
+        guard let session = rewind, session.link == link, !session.window.finished else { return }
+        do {
+            let packets = try session.window.accept(packet)
+            guard !packets.isEmpty else { return }
+            for piece in packets {
+                guard session.feed.send(piece.bytes, at: .now, last: piece.end) else {
+                    throw RewindFailure.overflow
+                }
+            }
+            if session.task == nil { transcribeRewind(session, language: language, model: model) }
+            if session.window.finished { setRewindDeadline(session) }
+        } catch RewindFailure.overflow {
+            endRewind(.overflow)
+        }
+    }
+
+    private func setRewindDeadline(_ session: RewindSession) {
+        let token = session.token
+        session.timeout?.cancel()
+        session.timeout = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            await self?.rewindFailed(token, .timeout)
+        }
+    }
+
+    private func transcribeRewind(_ session: RewindSession, language: String, model: String) {
+        let token = session.token
+        let feed = session.feed
+        state.rewind.phase = .connecting
+        log("Live Rewind started")
+        session.task = Task { [weak self, voice] in
+            do {
+                try Task.checkCancellation()
+                try await voice.run(.rewind(language), model, feed) { [weak self] event in
+                    await self?.rewindEvent(event, token)
+                }
+                await self?.rewindFailed(token, .network)
+            } catch {
+                await self?.rewindFailed(token, error as? VoiceFailure == .timedOut ? .timeout : .network)
+            }
+        }
+    }
+
+    private func rewindFailed(_ token: UUID, _ failure: RewindFailure) {
+        guard !Task.isCancelled, rewind?.token == token else { return }
+        endRewind(failure)
+    }
+
+    private func rewindEvent(_ event: VoiceEvent, _ token: UUID) {
+        guard let session = rewind, session.token == token, state.rewind.permitted else { return }
+        do {
+            switch event {
+            case .ready:
+                session.ready = true
+                state.rewind.phase = .transcribing
+            case .dictation(let round, let text, let final) where session.ready:
+                guard let packet = try session.replies.line(round: round, text: text, final: final) else { return }
+                sendSpeech(29, on: session.link, packet)
+                state.rewind.text = session.replies.lastText
+            case .finished:
+                guard session.ready, session.window.finished else {
+                    endRewind(.network)
+                    return
+                }
+                for message in try session.replies.finish() { sendSpeech(29, on: session.link, message) }
+                endRewind()
+            default: return
+            }
+        } catch { endRewind(.network) }
+        publish()
+    }
+
+    private func rememberRewind(_ id: String) {
+        completedRewinds.append(id)
+        if completedRewinds.count > 16 { completedRewinds.removeFirst() }
+    }
+
+    func endRewind(_ failure: RewindFailure? = nil) {
+        guard let session = rewind else { return }
+        rewind = nil
+        rememberRewind(session.id)
+        session.feed.close()
+        session.task?.cancel()
+        session.timeout?.cancel()
+        if let failure {
+            sendSpeech(29, on: session.link, try failure.message(session.id))
+            state.rewind.issue =
+                switch failure {
+                case .overflow: "Too many audio packets arrived out of order."
+                case .timeout: "Live Rewind timed out."
+                case .network: "Couldn’t transcribe the recent conversation."
+                case .unavailable: nil
+                }
+        }
+        state.rewind.text = ""
+        state.rewind.phase = .idle
+        log("Live Rewind ended")
+        publish()
+    }
+}

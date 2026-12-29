@@ -95,6 +95,17 @@ struct GlassesView: View {
             }
             if model.connected {
                 SpeechActivity()
+                if model.state.rewind.phase != .idle {
+                    NavigationLink {
+                        RewindView()
+                    } label: {
+                        LabeledContent {
+                            Text(model.state.rewind.phase.title)
+                        } label: {
+                            RowLabel("Live Rewind", "gobackward", .teal)
+                        }
+                    }
+                }
                 if model.state.lifeLog.phase != .idle {
                     NavigationLink {
                         LifeLogView()
