@@ -20,6 +20,7 @@ public actor GlassesRuntime {
     var initialSync: Task<Void, Never>?
     var toDoSync: ToDoSync?
     var logJob: GlassesLogJob?
+    var notificationCheck: Task<Void, Never>?
     var macPreferences: RelayPreferences?
     var macGeneration = UUID()
     var remoteControl = RelayControl()
@@ -332,6 +333,8 @@ public actor GlassesRuntime {
         device = nil
         selected = nil
         state.ancs = nil
+        notificationCheck?.cancel()
+        state.notifications = NotificationChannel()
         state.accessory = .disconnected
         state.mfiVerified = false
         state.connection = registration.map { .disconnected($0.name) } ?? .unpaired
@@ -360,6 +363,8 @@ public actor GlassesRuntime {
                 try handleSettings(message, on: link)
             case .message(22, let message):
                 handleToDos(message)
+            case .message(21, let message):
+                try receiveNotification(message)
             default: break
             }
         } catch {

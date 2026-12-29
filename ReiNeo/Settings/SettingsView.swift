@@ -63,6 +63,11 @@ struct SettingsView: View {
                 } label: {
                     RowLabel("Microphone & Voice Wake", "mic.fill", .red)
                 }
+                NavigationLink {
+                    NotificationsView()
+                } label: {
+                    RowLabel("Notifications", "bell.badge.fill", .red)
+                }
                 FocusControl()
             } header: {
                 Text("Glasses")

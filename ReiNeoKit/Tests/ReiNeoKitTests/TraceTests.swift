@@ -4,6 +4,19 @@ import Testing
 @testable import ReiNeoKit
 
 struct TraceTests {
+    @Test func phoneNotificationBodiesStayPrivateEvenWhenTheContentIsUnlabelled() throws {
+        var stream = TraceCapture(connection: id, link: .ble, direction: .received)
+        let message = try Message(type: 1, object: ["notificationUID": "2", "content": "123456"])
+        let card = try Frame(number: 9, bus: 21, payload: message.encoded).encode()
+        let availability = try Frame(
+            number: 10, bus: 21, payload: Message(type: 21, object: ["available": true]).encoded
+        ).encode()
+        let records = stream.append(card + availability)
+        #expect(records.count == 2)
+        #expect(records.first?.kind == .omitted && records.first?.bytes == nil)
+        #expect(records.last?.bytes == availability)
+    }
+
     @Test func escapedAndOpaqueCredentialsAreOmittedEvenWhenTheEnvelopeIsValid() throws {
         var stream = TraceCapture(connection: id, link: .ble, direction: .received)
         let message = Message(type: 6, text: #"{"payload":[{"refreshTo\u006ben":"abcd"}]}"#)
