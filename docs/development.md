@@ -34,8 +34,14 @@ xcodebuild -project ReiNeo.xcodeproj -scheme ReiNeo \
 
 1. 「Glasses」→「Find Nearby Glasses」でグラスを選ぶ。iOS のペアリングが求められたら表示された機器を確認する。登録済みの場合はグラスを開いて「Connection Details」で接続を確認する。
 2. アカウントを利用する場合は「Settings」→「RayNeo Account」を開く。クライアント設定が未登録なら「Import Client Configuration」から利用権限のある JSON を読み込む。`account`、`api`、`voice` の各項目に空でない `appId` と `appKey` が必要。実値をソース、ビルド設定、ログに含めない。
-3. メールアドレスとパスワードでログインし、「Voice Language」で認識言語を選ぶ。翻訳とアシスタントの許可は「Live Translation」「AI Assistant」で個別に選ぶ。録音と Life Log の許可は各機能の画面で確認する。
+3. メールアドレスとパスワードでログインし、「Voice Language」で認識言語を選ぶ。グラスからの起動は「Live Translation」「Live Captions」「AI Assistant」「Conversation Assist」「Live Rewind」で個別に許可する。録音と Life Log の許可は各機能の画面で確認する。
 4. 設定変更後はグラスからの読み戻しを待つ。確認できない場合は「Refresh」で状態を取得し直し、意図した値か確認する。
+
+## 徒歩経路の準備
+
+1. 「Settings」→「Walking Routes」を開く。地図で作る場合は「Draw a Route」で地図を拡大し、始点、曲がり角、終点の順にタップする。虫眼鏡で地図を移動したり、ピンから緯度・経度を直接入力したりできる。
+2. GPX から作る場合は「Import GPX File」で UTF-8 のファイルを選ぶ。GPX 1.0 と [1.1](https://www.topografix.com/gpx/1/1/) の経路またはトラックを使う。4 MB、256 区間、1 区間 4,096 地点まで。単独のウェイポイントは経路に含めない。
+3. 経路に名前を付けて「Save」を押す。グラスに接続して経路を選び、「Start Walk」で使用中の正確な位置情報を許可する。歩き終えたら「End Walk」で終了できる。
 
 ## Mac Link
 
@@ -58,7 +64,7 @@ ReiNeoKit/.build/debug/reineo-mac setup 100.80.10.20 33967
 ReiNeoKit/.build/debug/reineo-mac serve
 ```
 
-Mac は設定した Tailscale アドレスで待ち受ける。iPhone で送信先を確かめ、必要な権限だけを有効にする。「Allow Mac Control」で通信の操作、「Forward Logs」で送受信記録の転送を許可する。ログには音声と会話本文が含まれる。開発時に内容を表示するには `serve --live` を使う。
+Mac は設定した Tailscale アドレスで待ち受ける。iPhone で送信先を確かめ、必要な権限だけを有効にする。「Allow Mac Control」で通信の操作、「Forward Logs」で送受信記録の転送を許可する。ログには音声、会話本文、徒歩案内中の位置が含まれる。開発時に内容を表示するには `serve --live` を使う。
 
 | 待ち受け中の入力 | 動作 |
 | --- | --- |
