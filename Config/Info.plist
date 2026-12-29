@@ -6,6 +6,18 @@
 	<string>en</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Connect to your RayNeo iO glasses to receive controls and audio and send captions and answers.</string>
+	<key>NSAccessorySetupKitSupports</key>
+	<array>
+		<string>Bluetooth</string>
+	</array>
+	<key>NSAccessorySetupBluetoothServices</key>
+	<array>
+		<string>B81D</string>
+	</array>
+	<key>NSAccessorySetupBluetoothNames</key>
+	<array>
+		<string>RayNeo iO</string>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>bluetooth-central</string>

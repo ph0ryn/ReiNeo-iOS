@@ -10,10 +10,19 @@ struct GlassesView: View {
             if let name = model.state.connection.name {
                 dashboard(name)
             } else {
-                PairingIntro { pairing = true }
+                PairingIntro { findGlasses() }
+                    .disabled(model.setup.showing)
             }
         }
         .navigationTitle("Glasses")
+        .alert(
+            "Glasses Setup",
+            isPresented: Binding(get: { model.setup.issue != nil }, set: { if !$0 { model.setup.issue = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.setup.issue ?? "")
+        }
         .toolbar {
             if model.connected {
                 ToolbarItem(placement: .topBarTrailing) { RefreshButton() }
@@ -24,6 +33,10 @@ struct GlassesView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
+    }
+
+    private func findGlasses() {
+        if model.setup.canBrowseAuthorized { pairing = true } else { model.setup.find() }
     }
 
     private func dashboard(_ name: String) -> some View {
@@ -54,7 +67,7 @@ struct GlassesView: View {
                 }
                 .padding(.vertical, 10)
                 NavigationLink {
-                    ConnectionView(repair: { pairing = true })
+                    ConnectionView(repair: findGlasses)
                 } label: {
                     Label("Connection Details", systemImage: "antenna.radiowaves.left.and.right")
                 }

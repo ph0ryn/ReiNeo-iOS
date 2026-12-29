@@ -108,7 +108,8 @@ final class BluetoothLink: NSObject {
         guard item === peripheral, let target, connection == nil else { return }
         let id = UUID()
         connection = id
-        events.yield(.opened(id, target))
+        let peer = Peer(id: target.id, name: item.name ?? target.name)
+        events.yield(.opened(id, peer))
         events.yield(.ancs(id, item.ancsAuthorized))
         item.discoverServices([Self.service])
     }
@@ -134,6 +135,16 @@ final class BluetoothLink: NSObject {
 
     func cancel(_ id: UUID) {
         guard connection == id else { return }
+        stopConnecting()
+    }
+
+    func cancelSelection(_ peer: UUID) {
+        guard target?.id == peer else { return }
+        stopConnecting()
+    }
+
+    private func stopConnecting() {
+        stopSearch()
         target = nil
         if let peripheral { central?.cancelPeripheralConnection(peripheral) }
         clear()

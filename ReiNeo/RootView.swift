@@ -4,9 +4,13 @@ import SwiftUI
 @Observable
 final class GlassesModel {
     let runtime: GlassesRuntime
+    let setup: GlassesSetup
     private(set) var state = GlassesState()
 
-    init(runtime: GlassesRuntime) { self.runtime = runtime }
+    init(runtime: GlassesRuntime) {
+        self.runtime = runtime
+        setup = GlassesSetup(runtime)
+    }
 
     func observe() async {
         for await next in await runtime.updates() {

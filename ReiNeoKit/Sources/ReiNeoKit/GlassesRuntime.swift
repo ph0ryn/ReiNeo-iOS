@@ -134,12 +134,49 @@ public actor GlassesRuntime {
 
     public func pair(_ peer: Peer) {
         guard device == nil, state.nearby.contains(peer) else { return }
-        guard registration?.confirmed != true || registration?.id == peer.id else {
+        guard registration == nil || registration?.id == peer.id else {
             report(PairingError.differentGlasses.localizedDescription)
             return
         }
         selected = peer
         connect(peer)
+    }
+
+    /// Release the address to the system picker only after the glasses have
+    /// confirmed this phone's registration.
+    public func setUpAccessory(id: UUID, name: String) async throws -> Data {
+        try Task.checkCancellation()
+        guard registration == nil || registration?.id == id else { throw PairingError.differentGlasses }
+        guard device == nil, selected == nil, !name.isEmpty else { throw PairingError.unexpectedState }
+        let peer = Peer(id: id, name: registration?.name ?? name)
+        selected = peer
+        connect(peer)
+        for await _ in updates() {
+            if Task.isCancelled { break }
+            if state.connection.ready {
+                guard let registration, registration.confirmed, registration.id == id else {
+                    throw PairingError.differentGlasses
+                }
+                return registration.address
+            }
+            guard selected?.id == id else { throw PairingError.authenticationFailed }
+        }
+        if selected?.id == id {
+            cancelSelection(id)
+            publish()
+        }
+        throw CancellationError()
+    }
+
+    private func cancelSelection(_ id: UUID) {
+        if let device { request(.cancel(device.id)) } else { request(.cancelSelection(id)) }
+        endConnection()
+    }
+
+    private func selectionExpired(_ id: UUID) {
+        guard !Task.isCancelled, device == nil, selected?.id == id else { return }
+        cancelSelection(id)
+        report("Couldn’t reach the selected glasses. Keep them nearby and try again.")
     }
 
     public func reconnect() {
@@ -159,6 +196,13 @@ public actor GlassesRuntime {
 
     private func connect(_ peer: Peer) {
         cancelRetry()
+        if selected == peer {
+            deadline?.cancel()
+            deadline = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                await self?.selectionExpired(peer.id)
+            }
+        }
         state.connection = .connecting(peer.name)
         log("Connecting to glasses")
         request(.connect(peer))

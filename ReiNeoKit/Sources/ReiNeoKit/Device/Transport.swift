@@ -28,6 +28,7 @@ enum LinkCommand: Sendable {
     case connect(Peer)
     case scan, stopScan
     case cancel(UUID)
+    case cancelSelection(UUID)
     case read(UUID)
     case bond(UUID)
     case subscribe(UUID)
