@@ -8,7 +8,7 @@ final class ReiNeoUITests: XCTestCase {
         app.launch()
         app.tabBars.buttons["Settings"].tap()
         let walks = app.buttons["walks"]
-        if !walks.isHittable { app.swipeUp() }
+        app.reveal(walks)
         walks.tap()
         let add = app.buttons["add-walk"]
         XCTAssertTrue(add.waitForExistence(timeout: 4))
@@ -47,7 +47,7 @@ final class ReiNeoUITests: XCTestCase {
         app.launch()
         app.tabBars.buttons["Settings"].tap()
         let walks = app.buttons["walks"]
-        if !walks.isHittable { app.swipeUp() }
+        app.reveal(walks)
         XCTAssertTrue(walks.waitForExistence(timeout: 4))
         walks.tap()
         let add = app.buttons["add-walk"]
@@ -129,7 +129,7 @@ final class ReiNeoUITests: XCTestCase {
         app.launch()
         app.tabBars.buttons["Settings"].tap()
         let schedule = app.buttons["schedule"]
-        for _ in 0..<3 where !schedule.isHittable { app.swipeUp() }
+        app.reveal(schedule)
         XCTAssertTrue(schedule.waitForExistence(timeout: 3))
         schedule.tap()
         XCTAssertTrue(app.navigationBars["Schedule"].waitForExistence(timeout: 4))
@@ -146,7 +146,7 @@ final class ReiNeoUITests: XCTestCase {
         app.launch()
         app.tabBars.buttons["Settings"].tap()
         let muse = app.buttons["muse"]
-        for _ in 0..<3 where !muse.isHittable { app.swipeUp() }
+        app.reveal(muse)
         XCTAssertTrue(muse.waitForExistence(timeout: 3))
         muse.tap()
         XCTAssertTrue(app.navigationBars["Muse"].waitForExistence(timeout: 4))
@@ -166,7 +166,7 @@ final class ReiNeoUITests: XCTestCase {
         app.launch()
         app.tabBars.buttons["Settings"].tap()
         let rewind = app.buttons["live-rewind"]
-        if !rewind.isHittable { app.swipeUp() }
+        app.reveal(rewind)
         XCTAssertTrue(rewind.waitForExistence(timeout: 3))
         rewind.tap()
         XCTAssertTrue(app.navigationBars["Live Rewind"].waitForExistence(timeout: 3))
@@ -196,7 +196,7 @@ final class ReiNeoUITests: XCTestCase {
         app.launch()
         app.tabBars.buttons["Settings"].tap()
         let lifeLog = app.buttons["life-log"]
-        if !lifeLog.isHittable { app.swipeUp() }
+        app.reveal(lifeLog)
         XCTAssertTrue(lifeLog.waitForExistence(timeout: 3))
         lifeLog.tap()
         XCTAssertTrue(app.navigationBars["Life Log"].waitForExistence(timeout: 4))
@@ -211,7 +211,7 @@ final class ReiNeoUITests: XCTestCase {
         app.launch()
         app.tabBars.buttons["Settings"].tap()
         let recordings = app.buttons["recordings"]
-        if !recordings.isHittable { app.swipeUp() }
+        app.reveal(recordings)
         XCTAssertTrue(recordings.waitForExistence(timeout: 3))
         recordings.tap()
         XCTAssertTrue(app.navigationBars["Recordings"].waitForExistence(timeout: 3))
@@ -228,7 +228,7 @@ final class ReiNeoUITests: XCTestCase {
         app.launch()
         app.tabBars.buttons["Settings"].tap()
         let scripts = app.buttons["scripts"]
-        if !scripts.isHittable { app.swipeUp() }
+        app.reveal(scripts)
         XCTAssertTrue(scripts.waitForExistence(timeout: 3))
         scripts.tap()
         let add = app.buttons["add-script"]
@@ -292,7 +292,7 @@ final class ReiNeoUITests: XCTestCase {
         app.launch()
         app.tabBars.buttons["Settings"].tap()
         let row = app.buttons["history"]
-        if !row.isHittable { app.swipeUp() }
+        app.reveal(row)
         XCTAssertTrue(row.waitForExistence(timeout: 4))
         row.tap()
         XCTAssertTrue(app.staticTexts["No Conversations"].waitForExistence(timeout: 4))
@@ -304,7 +304,7 @@ final class ReiNeoUITests: XCTestCase {
         app.launch()
         app.tabBars.buttons["Settings"].tap()
         let storage = app.buttons["storage"]
-        if !storage.isHittable { app.swipeUp() }
+        app.reveal(storage)
         XCTAssertTrue(storage.waitForExistence(timeout: 4))
         storage.tap()
         XCTAssertTrue(app.buttons["collect-logs"].waitForExistence(timeout: 3))
@@ -318,7 +318,7 @@ final class ReiNeoUITests: XCTestCase {
         app.launch()
         app.tabBars.buttons["Settings"].tap()
         let row = app.buttons["mac-link"]
-        if !row.isHittable { app.swipeUp() }
+        app.reveal(row)
         XCTAssertTrue(row.waitForExistence(timeout: 3))
         row.tap()
         XCTAssertTrue(app.buttons["import-mac"].waitForExistence(timeout: 3))
@@ -351,9 +351,20 @@ final class ReiNeoUITests: XCTestCase {
         app.tabBars.buttons["Settings"].tap()
         let voice = app.buttons["voice-language"]
         XCTAssertTrue(voice.waitForExistence(timeout: 3))
-        if !voice.isHittable { app.swipeUp() }
+        app.reveal(voice)
         voice.tap()
         XCTAssertTrue(app.navigationBars["Voice Language"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.buttons["voice-ja-JP"].exists)
+    }
+}
+
+@MainActor
+private extension XCUIApplication {
+    func reveal(_ row: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        for _ in 0..<4 {
+            if row.isHittable { return }
+            swipeUp()
+        }
+        XCTAssertTrue(row.isHittable, "The settings row is unreachable.", file: file, line: line)
     }
 }
