@@ -145,7 +145,7 @@ enum CaptionWire {
         if code == 1 {
             guard settings.valid else { throw WireError.malformed }
             body["currentStep"] = 1000
-            body["stepSet"] = settings.captionsOnly ? [4, 5] : [1, 2, 3, 4, 5]
+            body["stepSet"] = settings.business.steps
             body["final_settings"] = settings.json
             body["runtime"] = runtime
         }

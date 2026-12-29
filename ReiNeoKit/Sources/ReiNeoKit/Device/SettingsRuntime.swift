@@ -33,6 +33,7 @@ extension GlassesRuntime {
             state.info.hasCapabilities = true
             log("The glasses declined the capability request")
         }
+        try checkCaptionSetup()
         resumeVerifiedAnswers()
         drainWakes()
     }

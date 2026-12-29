@@ -117,6 +117,9 @@ extension GlassesRuntime {
 
     func receiveCaption(_ message: Message, on link: Link) throws {
         switch message.type {
+        case 161...164:
+            try receiveCaptionSetup(message, on: link)
+            return
         case 13, 20, 21, 23, 26:
             try handleCaptionControl(message, on: link)
             return

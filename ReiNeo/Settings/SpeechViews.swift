@@ -192,6 +192,9 @@ struct TranslationView: View {
                         .accessibilityIdentifier("allow-translation")
                         .disabled(!preferences.allowTranslation && !model.canAllowSpeech)
                 }
+                if let ready = model.state.speech.setup.isComplete(captionsOnly: captionsOnly) {
+                    LabeledContent("Glasses Setup", value: ready ? "Complete" : "In Progress")
+                }
             } footer: {
                 Text(
                     captionsOnly

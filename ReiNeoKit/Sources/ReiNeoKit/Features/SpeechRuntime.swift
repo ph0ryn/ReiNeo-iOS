@@ -55,6 +55,7 @@ public struct LiveAssistant: Sendable, Equatable {
 }
 
 public struct SpeechState: Sendable, Equatable {
+    public internal(set) var setup = CaptionSetup()
     public internal(set) var preferences = SpeechPreferences()
     public internal(set) var translation: LiveTranslation?
     public internal(set) var assistant: LiveAssistant?

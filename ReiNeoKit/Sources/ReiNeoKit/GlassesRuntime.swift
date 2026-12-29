@@ -490,6 +490,7 @@ public actor GlassesRuntime {
         speechAnnouncement?.cancel()
         stopCloudSpeech(notify: false)
         lastCaptionPackets = nil
+        state.speech.setup = CaptionSetup()
         interruptRecording()
         state.recording.inventory = nil
         disconnectPrompt()
