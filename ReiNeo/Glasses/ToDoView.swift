@@ -44,6 +44,7 @@ struct ToDoView: View {
             }
         }
         .navigationTitle("To-Dos")
+        .toolbar(selecting ? .hidden : .automatic, for: .tabBar)
         .refreshable { await model.runtime.loadToDos() }
         .task(id: model.connected) {
             if model.connected { await model.runtime.loadToDos() }
@@ -59,7 +60,7 @@ struct ToDoView: View {
                     Button("Done") { finishSelecting() }
                 }
                 ToolbarItem(placement: .bottomBar) {
-                    Button("Delete (\(selection.count))", systemImage: "trash", role: .destructive) {
+                    Button("Delete (\(selection.count))", role: .destructive) {
                         deletion = list.items.filter { selection.contains($0.id) }
                     }
                     .disabled(!enabled || selection.isEmpty)
@@ -86,11 +87,12 @@ struct ToDoView: View {
             }
         }
         .sheet(item: $editor) { draft in Editor(original: draft.item) }
-        .confirmationDialog(
+        .alert(
             "Delete \(deletion.count) from your glasses?",
             isPresented: Binding(get: { !deletion.isEmpty }, set: { if !$0 { deletion = [] } }),
-            titleVisibility: .visible, presenting: deletion
+            presenting: deletion
         ) { items in
+            Button("Cancel", role: .cancel) {}
             Button("Delete \(items.count)", role: .destructive) {
                 let ids = Set(items.map(\.id))
                 Task { await model.runtime.deleteToDos(ids) }
