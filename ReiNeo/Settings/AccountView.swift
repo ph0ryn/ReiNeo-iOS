@@ -153,6 +153,42 @@ struct VoiceLanguageView: View {
                     .accessibilityIdentifier("voice-\(code)")
                 }
             }
+            if model.connected, let current = model.info.voiceLanguage {
+                Section {
+                    Picker(
+                        "Voice Language",
+                        selection: Binding(
+                            get: { current },
+                            set: { model.apply(.voiceLanguage($0)) })
+                    ) {
+                        if !account.voiceOptions.contains(current) {
+                            Text(languageName(current)).tag(current)
+                        }
+                        ForEach(account.voiceOptions, id: \.self) { code in
+                            Text(languageName(code)).tag(code)
+                        }
+                    }
+                    .pickerStyle(.navigationLink)
+                    .disabled(!model.canEdit)
+                    if case .voiceLanguage = model.state.pendingChange {
+                        ProgressView("Checking the language on your glasses…")
+                    }
+                } header: {
+                    Text("On Your Glasses")
+                } footer: {
+                    Text(
+                        "This changes the glasses’ own voice setting. The current value stays visible until the glasses confirm the change."
+                    )
+                }
+            } else if model.connected {
+                Section {
+                    NavigationLink("Glasses Display Language") { GlassesLanguageView() }
+                } footer: {
+                    Text(
+                        "Your glasses don’t report a separate voice language. Choose a language above for speech recognition."
+                    )
+                }
+            }
             if let error = account.languageIssue {
                 Section {
                     Text(error).font(.callout)
@@ -166,7 +202,10 @@ struct VoiceLanguageView: View {
                 }
             }
         }
-        .refreshable { await model.runtime.refreshVoiceLanguages() }
+        .refreshable {
+            await model.runtime.refresh()
+            await model.runtime.refreshVoiceLanguages()
+        }
         .navigationTitle("Voice Language")
         .navigationBarTitleDisplayMode(.inline)
     }

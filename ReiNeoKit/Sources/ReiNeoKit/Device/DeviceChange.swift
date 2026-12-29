@@ -6,6 +6,7 @@ public enum DeviceChange: Sendable, Equatable {
     case doubleTap(Int), longPress(Int), naturalScroll(Bool)
     case raiseToWake(Bool), wakeAngle(Int), crownWake(Int), headGestures(Bool)
     case focus(Bool), microphone(Bool), voiceWake(Bool), assistant(Bool), voiceLanguage(String)
+    case indicator(Int, automatic: Bool)
 
     public static let doubleTapActions = [0,1,2,3,5,6,7,8,9,11,12,13,14]
     public static let longPressActions = [0,2,3,5,7,8,9,11,12,13,14]
@@ -74,18 +75,28 @@ public enum DeviceChange: Sendable, Equatable {
         case .focus(let value):
             guard let data = info.focusPolicy, let allow = info.allowClose else { throw Issue.missing }
             return try .command(2, "focus_mode", value: value ? 1 : 0, mode: allow, data: data)
-        case .microphone(let enabled):
+        case .microphone, .indicator:
             guard var settings = info.privacy, settings["mic_switch"] != nil,
                   settings["log_switch"] != nil, settings["led_auto_light"] != nil,
                   settings["led_light"] != nil else { throw Issue.missing }
-            settings["mic_switch"] = enabled ? 1 : 0
+            if case .microphone(let enabled) = self {
+                settings["mic_switch"] = enabled ? 1 : 0
+            }
+            if case .indicator(let value, let automatic) = self {
+                guard (1...6).contains(value) else { throw Issue.unsupported }
+                settings["led_auto_light"] = automatic ? 1 : 0
+                settings["led_light"] = value
+            }
             return try .command(5, "privacy_config", data: Message.json(settings))
         case .voiceWake(let enabled):
             return try .command(16, "set_ai_voice_wakeup", mode: enabled ? 1 : 0)
         case .assistant(let enabled):
             return try .command(16, "set_ai_state", mode: enabled ? 1 : 0)
         case .voiceLanguage(let code):
-            guard !code.isEmpty else { throw Issue.unsupported }
+            guard info.voiceLanguage != nil else { throw Issue.missing }
+            guard !code.isEmpty, code.utf8.count <= 35,
+                code.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") })
+            else { throw Issue.unsupported }
             return try .command(16, "set_ai_lang", data: code)
         }
     }
@@ -106,6 +117,8 @@ public enum DeviceChange: Sendable, Equatable {
         case .headGestures(let value): return info.headGestures == value
         case .focus(let value): return info.focus == value
         case .microphone(let value): return info.microphone == value
+        case .indicator(let level, let auto):
+            return info.indicatorAutomatic == auto && (auto || info.indicatorBrightness == level)
         case .voiceWake(let value): return info.voiceWake == value
         case .assistant(let value): return info.assistantEnabled == value
         case .voiceLanguage(let code): return info.voiceLanguage == code

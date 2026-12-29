@@ -216,6 +216,20 @@ struct PrivacyView: View {
             } footer: {
                 Text("Controls the microphone on your glasses. Voice services also require a RayNeo account.")
             }
+            if let auto = model.info.indicatorAutomatic, let level = model.info.indicatorBrightness {
+                Section("Indicator Light") {
+                    SettingToggle("Automatic Brightness", value: auto) { .indicator(level, automatic: $0) }
+                    Stepper(
+                        value: Binding(
+                            get: { level },
+                            set: { model.apply(.indicator($0, automatic: false)) }),
+                        in: 1...6
+                    ) {
+                        LabeledContent("Brightness", value: "\(level) / 6")
+                    }
+                    .disabled(auto)
+                }
+            }
             Section {
                 if let enabled = model.info.assistantEnabled {
                     SettingToggle("Assistant", value: enabled, change: DeviceChange.assistant)
@@ -225,6 +239,7 @@ struct PrivacyView: View {
                 } else {
                     LabeledContent("Voice Wake", value: "Not reported")
                 }
+                NavigationLink("Voice Language") { VoiceLanguageView() }
             } footer: {
                 if model.info.voiceWake == nil {
                     Text("These glasses haven’t reported a voice wake setting.")

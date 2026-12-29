@@ -30,6 +30,14 @@ public struct GlassesInfo: Sendable, Equatable {
     public private(set) var longPress: Int?
     public private(set) var headGestures: Bool?
     public private(set) var microphone: Bool?
+    public var indicatorAutomatic: Bool? {
+        guard let flag = privacy?["led_auto_light"], flag == 0 || flag == 1 else { return nil }
+        return flag == 1
+    }
+    public var indicatorBrightness: Int? {
+        guard let level = privacy?["led_light"], (1...100).contains(level) else { return nil }
+        return level <= 6 ? level : (level * 6 + 99) / 100
+    }
     public private(set) var voiceWake: Bool?
     public private(set) var assistantEnabled: Bool?
     public private(set) var voiceLanguage: String?
@@ -89,6 +97,10 @@ public struct GlassesInfo: Sendable, Equatable {
                 brightness = value
                 if let mode { automatic = mode == 2 }
             case "mic_status": microphoneActive = payload.flag("value")
+            case "privacy_config":
+                guard let changes = try payload.nested("data") as? [String:Int] else { throw WireError.malformed }
+                privacy = (privacy ?? [:]).merging(changes) { _, new in new }
+                if let value = changes["mic_switch"] { microphone = value == 1 }
             case "screen_status": screenOn = payload.flag("value")
             case "focus_mode": focus = payload.flag("value")
             case "life_log_switch": lifeLog = payload.flag("value")
@@ -150,7 +162,7 @@ public struct GlassesInfo: Sendable, Equatable {
         let assistant = try settings.nested("voiceAssistantConfig")
         voiceWake = assistant?.flag("voiceWakeup")
         assistantEnabled = assistant?.flag("enabled")
-        voiceLanguage = assistant?["language"] as? String
+        voiceLanguage = (assistant?["language"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         if let total = settings["storageTotal"] as? Int64, let used = settings["storageUsed"] as? Int64,
            total > 0, (0...total).contains(used) {
             storage = Storage(total: total, used: used)

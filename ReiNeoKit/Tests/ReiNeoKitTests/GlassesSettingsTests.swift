@@ -3,6 +3,44 @@ import Testing
 @testable import ReiNeoKit
 
 struct GlassesSettingsTests {
+    @Test func changingAReportedGlassesVoiceDoesNotChangeItsDisplayLanguage() throws {
+        var info = GlassesInfo()
+        try info.apply(settings)
+        let voice = DeviceChange.voiceLanguage("ja-JP")
+        #expect(throws: DeviceChange.Issue.self) { try voice.message(for: info) }
+        try info.apply(Message(type: 4, text:
+            #"{"generalSettings":{"language":"en-US","voiceAssistantConfig":{"language":"en-US"}}}"#))
+        let change = try voice.message(for: info)
+        #expect(change.type == 16)
+        #expect(try change.object()["cmd"] as? String == "set_ai_lang")
+        #expect(try change.object().nested("payload")?["data"] as? String == "ja-JP")
+        #expect(!voice.confirmed(by: settings, values: info))
+        let report = Message(type: 4, text:
+            #"{"generalSettings":{"language":"en-US","voiceAssistantConfig":{"language":"ja-JP"}}}"#)
+        try info.apply(report)
+        #expect(voice.confirmed(by: report, values: info))
+        #expect(info.language == "en-US")
+    }
+
+    @Test func indicatorBrightnessAlwaysRetainsTheMicAndDiagnosticsChoices() throws {
+        var info = GlassesInfo()
+        let input = Message(type: 4, text:
+            #"{"generalSettings":{"privacyConfig":{"led_auto_light":1,"led_light":67,"log_switch":1,"mic_switch":0}}}"#)
+        try info.apply(input)
+        #expect(info.indicatorAutomatic == true && info.indicatorBrightness == 5)
+        let change = DeviceChange.indicator(3, automatic: false)
+        let data = try change.message(for: info).object().nested("payload")?.nested("data")
+        #expect(data?["mic_switch"] as? Int == 0)
+        #expect(data?["log_switch"] as? Int == 1)
+        #expect(data?["led_light"] as? Int == 3)
+        #expect(data?["led_auto_light"] as? Int == 0)
+        #expect(throws: DeviceChange.Issue.self) { try DeviceChange.indicator(0, automatic: false).message(for: info) }
+        let update = try Message.command(6, "privacy_config", data: Message.json(try #require(data)))
+        try info.apply(update)
+        #expect(info.indicatorBrightness == 3 && info.microphone == false)
+        #expect(!change.confirmed(by: update, values: info))
+    }
+
     @Test func outgoingBrightnessModesAreDifferentFromIncomingReports() throws {
         let state = GlassesInfo()
         let automatic = try DeviceChange.brightness(1, automatic:true).message(for:state)
