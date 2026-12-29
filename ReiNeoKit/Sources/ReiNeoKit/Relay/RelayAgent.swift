@@ -33,7 +33,7 @@ actor RelayAgent {
 
     init(runtime: GlassesRuntime, file: URL? = nil) {
         self.runtime = runtime
-        storeURL = file ?? URL.applicationSupportDirectory.appending(path: "MacLink/trace.sqlite")
+        storeURL = file ?? LocalStorage.Category.logs.directory.appending(path: "trace.sqlite")
     }
 
     func process(_ stream: AsyncStream<RelayInput>) async {

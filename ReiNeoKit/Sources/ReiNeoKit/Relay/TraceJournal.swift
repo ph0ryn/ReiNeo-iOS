@@ -6,6 +6,8 @@ public struct LogStatistics: Equatable, Sendable {
     public internal(set) var sent = 0
     public internal(set) var omitted = 0
     public internal(set) var bytes: Int64 = 0
+    public internal(set) var sentBytes: Int64 = 0
+    public var pendingBytes: Int64 { bytes - sentBytes }
 }
 
 /// Owned by the recorder actor, never by the Bluetooth or view event loop.
@@ -157,29 +159,46 @@ final class TraceJournal {
 
     func acknowledge(_ ids: [UUID]) throws {
         var accepted = 0
+        var acceptedBytes: Int64 = 0
         try transaction {
-            try statement("UPDATE trace SET sent=1 WHERE id=? AND sent=0") { stmt in
+            try statement("UPDATE trace SET sent=1 WHERE id=? AND sent=0 RETURNING length(record)") { stmt in
                 for id in ids {
                     try check(sqlite3_bind_text(stmt, 1, id.uuidString, -1, copy))
-                    try finishRow(stmt)
-                    accepted += Int(sqlite3_changes(db))
+                    switch sqlite3_step(stmt) {
+                    case SQLITE_ROW:
+                        accepted += 1
+                        acceptedBytes += sqlite3_column_int64(stmt, 0)
+                        try finishRow(stmt)
+                    case SQLITE_DONE:
+                        try check(sqlite3_reset(stmt))
+                    case let error:
+                        throw Failure(code: error)
+                    }
                 }
             }
         }
         totals?.pending -= accepted
         totals?.sent += accepted
+        totals?.sentBytes += acceptedBytes
     }
 
     func statistics() throws -> LogStatistics {
         if let totals { return totals }
-        let result = try statement("SELECT count(*), sum(sent), sum(omitted), sum(length(record)) FROM trace") {
+        let result = try statement(
+            """
+            SELECT count(*), sum(sent), sum(omitted), sum(length(record)),
+                   sum(length(record)) FILTER (WHERE sent=1)
+            FROM trace
+            """
+        ) {
             stmt in
             let code = sqlite3_step(stmt)
             guard code == SQLITE_ROW else { throw Failure(code: code) }
             let sent = Int(sqlite3_column_int64(stmt, 1))
             return LogStatistics(
                 pending: Int(sqlite3_column_int64(stmt, 0)) - sent, sent: sent,
-                omitted: Int(sqlite3_column_int64(stmt, 2)), bytes: sqlite3_column_int64(stmt, 3))
+                omitted: Int(sqlite3_column_int64(stmt, 2)), bytes: sqlite3_column_int64(stmt, 3),
+                sentBytes: sqlite3_column_int64(stmt, 4))
         }
         totals = result
         return result

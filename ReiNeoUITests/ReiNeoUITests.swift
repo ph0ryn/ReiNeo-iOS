@@ -307,9 +307,30 @@ final class ReiNeoUITests: XCTestCase {
         app.reveal(storage)
         XCTAssertTrue(storage.waitForExistence(timeout: 4))
         storage.tap()
-        XCTAssertTrue(app.buttons["collect-logs"].waitForExistence(timeout: 3))
-        XCTAssertFalse(app.buttons["collect-logs"].isEnabled)
-        XCTAssertFalse(app.buttons["Delete Sent Logs"].isEnabled)
+        let collect = app.buttons["collect-logs"]
+        app.reveal(collect)
+        XCTAssertTrue(collect.waitForExistence(timeout: 3))
+        XCTAssertFalse(collect.isEnabled)
+        let delete = app.buttons["Delete Sent Logs"]
+        app.reveal(delete)
+        XCTAssertFalse(delete.isEnabled)
+    }
+
+    func testStorageShowsLocalLibrarySizesAndCanOpenRecordingsOffline() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        let storage = app.buttons["storage"]
+        app.reveal(storage)
+        storage.tap()
+        let row = app.buttons["size-recordings"]
+        XCTAssertTrue(row.waitForExistence(timeout: 4))
+        XCTAssertTrue(row.label.contains("Recordings"))
+        XCTAssertFalse(row.label.contains("Unknown"))
+        app.reveal(row)
+        row.tap()
+        XCTAssertTrue(app.navigationBars["Recordings"].waitForExistence(timeout: 4))
     }
 
     func testAnUnconfiguredMacCannotControlGlassesOrReceiveLogs() {
@@ -365,6 +386,6 @@ private extension XCUIApplication {
             if row.isHittable { return }
             swipeUp()
         }
-        XCTAssertTrue(row.isHittable, "The settings row is unreachable.", file: file, line: line)
+        XCTAssertTrue(row.isHittable, "The row is unreachable.", file: file, line: line)
     }
 }

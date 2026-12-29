@@ -28,7 +28,7 @@ enum ScriptError: LocalizedError, Equatable {
 
 public actor ScriptLibrary {
     private let files: LibraryFiles
-    init(directory: URL = URL.applicationSupportDirectory.appending(path: "Scripts", directoryHint: .isDirectory)) {
+    init(directory: URL = LocalStorage.Category.scripts.directory) {
         files = LibraryFiles(directory: directory)
     }
 

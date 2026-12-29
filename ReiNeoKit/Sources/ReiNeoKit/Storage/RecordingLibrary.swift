@@ -58,9 +58,7 @@ public actor RecordingLibrary {
     private let directory: URL
     private var active: Set<UUID> = []
 
-    init(
-        directory: URL = URL.applicationSupportDirectory.appending(path: "Recordings", directoryHint: .isDirectory)
-    ) {
+    init(directory: URL = LocalStorage.Category.recordings.directory) {
         self.directory = directory
     }
 

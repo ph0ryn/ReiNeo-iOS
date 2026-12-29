@@ -4,6 +4,31 @@ import Testing
 @testable import ReiNeoKit
 
 struct TraceJournalTests {
+    @Test func pendingAndSentBytesAreDisjointAfterDuplicateReceiptsReopenAndDelete() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let a = TraceRecord(id: UUID(), time: .now, connection: nil, kind: .diagnostic, text: "Pending")
+        let b = TraceRecord(
+            id: UUID(), time: .now, connection: nil, kind: .received, link: .mfi,
+            bytes: Data(repeating: 3, count: 4096))
+        let aBytes = Int64(try JSONEncoder().encode(a).count)
+        let bBytes = Int64(try JSONEncoder().encode(b).count)
+        do {
+            let journal = try TraceJournal(file: path)
+            try journal.append([a, b])
+            #expect(try journal.statistics().pendingBytes == aBytes + bBytes)
+            try journal.acknowledge([b.id, b.id, UUID()])
+            #expect(try journal.statistics().sentBytes == bBytes)
+            #expect(try journal.statistics().pendingBytes == aBytes)
+        }
+        let reopened = try TraceJournal(file: path)
+        #expect(try reopened.statistics().sentBytes == bBytes)
+        #expect(try reopened.statistics().pendingBytes == aBytes)
+        try reopened.clearSent()
+        #expect(try reopened.statistics().sentBytes == 0)
+        #expect(try reopened.statistics().pendingBytes == aBytes)
+        #expect(try reopened.pending(limit: 2) == [a])
+    }
+
     @Test func countersFollowOnlyCommittedRecordsAndNewReceipts() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let journal = try TraceJournal(file: path)

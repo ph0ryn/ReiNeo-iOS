@@ -58,7 +58,7 @@ public actor GlassesRuntime {
     var lifeLogGuide: UInt16?
     var lifeLogCheck: Task<Void, Never>?
     var lifeLogVisible = false
-    var historyDirectory = URL.applicationSupportDirectory.appending(path: "History", directoryHint: .isDirectory)
+    var historyDirectory = LocalStorage.Category.history.directory
     var history: Task<SpeechHistory, Error>?
     var historyWrite: Task<Void, Never>?
     var maintenanceTimer: Task<Void, Never>?

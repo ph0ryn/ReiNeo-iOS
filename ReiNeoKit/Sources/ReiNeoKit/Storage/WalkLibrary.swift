@@ -2,7 +2,7 @@ import Foundation
 
 public actor WalkLibrary {
     private let files: LibraryFiles
-    init(directory: URL = URL.applicationSupportDirectory.appending(path: "Walks", directoryHint: .isDirectory)) {
+    init(directory: URL = LocalStorage.Category.walks.directory) {
         files = LibraryFiles(directory: directory)
     }
 
