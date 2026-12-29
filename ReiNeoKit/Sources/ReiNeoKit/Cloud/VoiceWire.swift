@@ -1,0 +1,212 @@
+import Foundation
+
+struct TranslationEngine: Equatable, Sendable {
+    enum Access: UInt32, Sendable {
+        case direct = 1
+        case backflow = 2
+    }
+    let vendor: String
+    let access: Access
+    let token: String
+}
+
+enum VoiceService: Equatable, Sendable {
+    case translation(CaptionSettings, TranslationEngine)
+    case assistant, recognition
+    var number: UInt32 {
+        switch self {
+        case .translation: 6
+        case .assistant: 8
+        case .recognition: 1
+        }
+    }
+    var prefix: String {
+        switch self {
+        case .translation: "TR_"
+        case .assistant: "A2_"
+        case .recognition: "SR_"
+        }
+    }
+}
+
+enum VoiceEvent: Sendable, Equatable {
+    case ready
+    case caption(CaptionLine)
+    case transcript(String, final: Bool)
+    case answer(String, final: Bool)
+    case speechBegan, speechEnded, thinking, responding, finished
+}
+
+enum VoiceFailure: LocalizedError, Equatable {
+    case rejected, timedOut, disconnected, badReply
+    var errorDescription: String? {
+        switch self {
+        case .rejected: "The RayNeo service declined the session. Check your account and language settings."
+        case .timedOut: "The RayNeo service didn’t respond in time."
+        case .disconnected: "The voice connection was interrupted."
+        case .badReply: "The voice service sent an unsupported response."
+        }
+    }
+}
+
+extension UUID {
+    var compact: String { uuidString.replacingOccurrences(of: "-", with: "").lowercased() }
+}
+
+extension Data {
+    fileprivate mutating func string(_ field: UInt64, _ value: String) { blob(field, Data(value.utf8)) }
+}
+
+struct VoiceWire: Sendable {
+    let service: VoiceService
+    let language: String
+    let account: String
+    let dialog = UUID().compact
+    let session = UUID().compact
+
+    private func packet(_ payload: Data, kind: String, index: Int) -> Data {
+        var envelope = Data()
+        envelope.integer(1, service.number)
+        envelope.string(3, dialog)
+        envelope.string(4, service.prefix + kind + String(format: "%05d", index))
+        envelope.blob(7, payload)
+        envelope.string(9, session)
+        return envelope
+    }
+
+    private func header() -> Data {
+        var header = Data()
+        header.string(1, dialog)
+        header.string(3, account)
+        header.string(4, language)
+        return header
+    }
+
+    func config() -> Data {
+        var body = Data()
+        var config = Data()
+        switch service {
+        case .translation(let settings, let engine):
+            config.string(1, settings.source)
+            config.string(2, settings.target)
+            config.integer(3, UInt32(1))
+            config.integer(4, UInt32(16000))
+            var role = Data()
+            role.string(1, "guest")
+            role.append(contentsOf: [16, 0])
+            config.blob(6, role)
+            config.string(7, session)
+            config.integer(10, engine.access.rawValue)
+            config.string(11, engine.token)
+            config.string(12, engine.vendor)
+            config.string(13, "partial")
+            body.integer(2, UInt32(1))
+            body.blob(3, config)
+        case .recognition:
+            body.blob(1, header())
+            body.integer(2, UInt32(1))
+            config.integer(1, UInt32(1))
+            config.integer(2, UInt32(16000))
+            config.integer(3, UInt32(1))
+            config.integer(4, UInt32(16))
+            config.string(5, language)
+            config.string(6, "TELEPROMPTER")
+            body.blob(3, config)
+        case .assistant:
+            // V2 uses the default request type (0) for configuration.
+            config.integer(1, UInt32(1))
+            config.integer(2, UInt32(16000))
+            config.string(3, language)
+            body.blob(2, config)
+        }
+        return packet(body, kind: "C", index: 0)
+    }
+
+    func audio(_ data: Data, index: Int) -> Data {
+        var body = Data()
+        var input = Data()
+        switch service {
+        case .translation, .recognition:
+            if service == .recognition { body.blob(1, header()) }
+            body.integer(2, UInt32(2))
+            input.blob(service == .recognition ? 2 : 1, data)
+            body.blob(4, input)
+        case .assistant:
+            body.integer(1, UInt32(1))
+            input.blob(1, data)
+            body.blob(3, input)
+        }
+        return packet(body, kind: "A", index: index)
+    }
+
+    func finish() -> Data? {
+        guard service != .assistant else { return nil }
+        var body = Data()
+        if service == .recognition { body.blob(1, header()) }
+        body.integer(2, UInt32(3))
+        return packet(body, kind: "E", index: 0)
+    }
+
+    func events(_ bytes: Data) throws -> [VoiceEvent] {
+        let packet = try Protobuf(bytes)
+        guard try packet.unsigned(1, as: UInt32.self) == service.number else { return [] }
+        let incoming = try packet.text(8)
+        let conversation = try packet.text(2)
+        guard incoming.isEmpty || incoming == session, conversation.isEmpty || conversation == dialog else {
+            return []
+        }
+        let status = try packet.text(3)
+        guard ["", "0", "200", "000000", "SUCCESS"].contains(status) else { throw VoiceFailure.rejected }
+        let payload = try packet.bytes(6)
+        let body = try Protobuf(payload)
+        switch service {
+        case .translation:
+            switch try body.unsigned(2, as: UInt32.self) {
+            case 1:
+                return try body.messages(3).map { item in
+                    let round = try item.stringOrNumber(5)
+                    guard !round.isEmpty else { throw VoiceFailure.badReply }
+                    return try .caption(
+                        CaptionLine(
+                            round: round, original: item.text(3), translation: item.text(6),
+                            final: item.unsigned(4, as: UInt32.self) == 1,
+                            label: item.stringOrNumber(1) == "host" ? 1 : 0))
+                }
+            case 3: return [.ready]
+            default: return []
+            }
+        case .recognition:
+            switch try body.unsigned(2, as: UInt32.self) {
+            case 1: return try transcript(body.bytes(3))
+            case 3: return [.ready]
+            case 4: return [.finished]
+            default: return []
+            }
+        case .assistant:
+            switch try body.unsigned(1, as: UInt32.self) {
+            case 0:
+                guard !status.isEmpty || !payload.isEmpty else { throw VoiceFailure.badReply }
+                return [.ready]
+            case 1: return try transcript(body.bytes(2))
+            case 2:
+                let answer = try Protobuf(body.bytes(3))
+                return try [.answer(answer.text(1), final: answer.unsigned(2, as: UInt32.self) == 1)]
+            case 4:
+                switch try body.unsigned(5, as: UInt32.self) {
+                case 1: return [.thinking]
+                case 2: return [.responding]
+                default: return []
+                }
+            case 5:
+                return try body.unsigned(6, as: UInt32.self) == 1 ? [.speechEnded] : [.speechBegan]
+            case 7: return [.finished]
+            default: return []
+            }
+        }
+    }
+
+    private func transcript(_ data: Data) throws -> [VoiceEvent] {
+        let item = try Protobuf(data)
+        return try [.transcript(item.text(1), final: item.unsigned(2, as: UInt32.self) == 1)]
+    }
+}

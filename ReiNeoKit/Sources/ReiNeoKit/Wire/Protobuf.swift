@@ -1,6 +1,6 @@
 import Foundation
 
-/// Transport messages here use singular unsigned integers, UTF-8 strings and byte fields.
+/// Singular reads use the last value. Repeated messages preserve their original order.
 /// Unknown fixed-width fields are skipped according to the protobuf wire type.
 struct Protobuf {
     private enum Field {
@@ -9,6 +9,7 @@ struct Protobuf {
         case skipped
     }
     private var fields: [Int: Field] = [:]
+    private var previous: [Int: [Field]] = [:]
     let fieldCount: Int
 
     init(_ bytes: Data) throws {
@@ -18,6 +19,7 @@ struct Protobuf {
             let key = try buffer.varint()
             guard key >= 8, key <= UInt32.max else { throw WireError.malformed }
             let field = Int(key >> 3)
+            if let current = fields[field] { previous[field, default: []].append(current) }
             switch key & 7 {
             case 0: fields[field] = .integer(try buffer.varint())
             case 1:
@@ -37,6 +39,19 @@ struct Protobuf {
     }
 
     var onlyField: Int? { fieldCount == 1 ? fields.keys.first : nil }
+
+    func messages(_ number: Int) throws -> [Protobuf] {
+        guard let current = fields[number] else { return [] }
+        return try ((previous[number] ?? []) + [current]).map { field in
+            guard case .bytes(let data) = field else { throw WireError.malformed }
+            return try Protobuf(data)
+        }
+    }
+
+    func stringOrNumber(_ number: Int) throws -> String {
+        if case .integer(let value) = fields[number] { return String(value) }
+        return try text(number)
+    }
 
     func containsOnlySingularFields(in range: ClosedRange<Int>) -> Bool {
         fieldCount == fields.count && fields.keys.allSatisfy(range.contains)
