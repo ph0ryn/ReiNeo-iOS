@@ -23,6 +23,8 @@ public actor GlassesRuntime {
     var device: DeviceSession?
     var verification: Task<Void, Never>?
     var initialSync: Task<Void, Never>?
+    var dashboardRequest: DashboardRequest?
+    var pendingClock: Link?
     var wakes: [WakeRequest] = []
     var wakeCheck: Task<Void, Never>?
     var restoringAccount = false
@@ -374,6 +376,7 @@ public actor GlassesRuntime {
                 stopNetworking(on: .mfi)
                 state.mfiVerified = false
                 lostMuseAccessory()
+                if pendingClock == .mfi { pendingClock = nil }
             }
             state.accessory = status
             notifyMac()
@@ -516,6 +519,7 @@ public actor GlassesRuntime {
         disconnectPrompt()
         disconnectWalk()
         disconnectMuse()
+        disconnectDashboard()
         audio?.close()
         audio = nil
         disconnectGlassesLogs()

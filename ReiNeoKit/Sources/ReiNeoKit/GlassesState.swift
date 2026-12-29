@@ -34,6 +34,7 @@ public struct GlassesState: Sendable, Equatable {
     public internal(set) var connection: Connection = .unpaired
     public internal(set) var delivery = DeliveryReport()
     public internal(set) var info = GlassesInfo()
+    public internal(set) var dashboard = DashboardState()
     public internal(set) var account = AccountState()
     public internal(set) var speech = SpeechState()
     public internal(set) var prompt = PromptState()

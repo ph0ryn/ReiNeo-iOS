@@ -37,6 +37,11 @@ extension Message {
 }
 
 extension Dictionary where Key == String, Value == Any {
+    func integer(_ key: String) -> Int? {
+        guard let value = self[key] as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() else { return nil }
+        return value as? Int
+    }
+
     func flag(_ key: String) -> Bool? {
         switch self[key] {
         case let number as NSNumber where number == 1: true

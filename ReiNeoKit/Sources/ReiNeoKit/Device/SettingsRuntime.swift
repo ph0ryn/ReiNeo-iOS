@@ -67,6 +67,10 @@ extension GlassesRuntime {
     }
 
     func handleSettings(_ message: Message, on link: Link) throws {
+        if message.type == 19 {
+            try receiveDashboard(message, on: link)
+            return
+        }
         if message.type == 6, try message.object()["cmd"] as? String == "sync_time" {
             send(15, try Message.clock().encoded, on: link)
             return
