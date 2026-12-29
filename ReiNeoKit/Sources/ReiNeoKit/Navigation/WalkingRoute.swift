@@ -49,9 +49,17 @@ public struct WalkingRoute: Equatable, Sendable, Identifiable {
         self.points = unique
         self.polyline = Self.encode(unique)
         self.hashString = String(format: "%08x", NavigationFragments.crc32(Data("2\n\(polyline)".utf8)))
-        let lat = unique.map(\.latitudeE6)
-        let lon = unique.map(\.longitudeE6)
-        bounds = ["south_e6": lat.min()!, "north_e6": lat.max()!, "west_e6": lon.min()!, "east_e6": lon.max()!]
+        var south = unique[0].latitudeE6
+        var north = south
+        var west = unique[0].longitudeE6
+        var east = west
+        for point in unique.dropFirst() {
+            south = min(south, point.latitudeE6)
+            north = max(north, point.latitudeE6)
+            west = min(west, point.longitudeE6)
+            east = max(east, point.longitudeE6)
+        }
+        bounds = ["south_e6": south, "north_e6": north, "west_e6": west, "east_e6": east]
     }
 
     private static func encode(_ points: [GeoPoint]) -> String {
@@ -80,7 +88,7 @@ public struct WalkingRoute: Equatable, Sendable, Identifiable {
         fields["scene_id"] = "route-\(identity.generation)"
         fields["route_hash"] = hashString
         var body = fields
-        body["profile"] = "ROUTE_SCENE_V1"
+        body["profile"] = NavigationProfile.scene
         body["travel_mode"] = 2
         body["overview_polyline6"] = polyline
         body["local_polyline6"] = polyline
