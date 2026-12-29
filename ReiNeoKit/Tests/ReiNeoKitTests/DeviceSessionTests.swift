@@ -1,0 +1,56 @@
+import CryptoKit
+import Foundation
+import Testing
+@testable import ReiNeoKit
+
+struct DeviceSessionTests {
+    let peer = Peer(id: UUID(), name: "RayNeo")
+    let address = Data([2,3,4,5,6,7])
+    let client = Data([2,4,6,8,10,12])
+
+    @Test func firstPairingPersistsTheClientBeforeStartingABond() throws {
+        let session = DeviceSession(peer: peer, saved: nil, selected: true)
+        let actions = try session.accept(.status(address + [0] + Data(count: 6)))
+        let saved = try #require(actions.compactMap { if case .save(let item) = $0 { item } else { nil } }.first)
+        #expect(saved.address == address)
+        #expect(saved.client.count == 6)
+        #expect(!saved.confirmed)
+        #expect(actions == [.save(saved), .bond])
+        #expect(try session.accept(.bonded) == [.subscribe])
+        #expect(!session.isReady)
+    }
+
+    @Test func earlyMessagesAreAcknowledgedButOnlyDeliveredAfterVerification() throws {
+        let saved = Registration(id: peer.id, name: peer.name, address: address, client: client, confirmed: true)
+        let session = DeviceSession(peer: peer, saved: saved, selected: false)
+        let status = address + [2] + client
+        #expect(try session.accept(.status(status)) == [.subscribe])
+        _ = try session.accept(.subscribed)
+        let request = Frame(number: 3, bus: 19, payload: Message(type: 1).encoded, needsAck: true)
+        let ack = try #require(request.acknowledgment)
+        #expect(try session.accept(.bytes(.ble, request.encode())) == [.write(.ble, try ack.encode())])
+        let identity = TLV(0x11, TLV(17, address).encoded)
+        _ = try session.accept(.bytes(.ble, Frame(number: 4, bus: 16, payload: identity.encoded).encode()))
+        let nonce = Data([1,2,3,4])
+        let salt = Data([7,18,200,173,39,116,65,149,222,95,161,234,109,2,95,184])
+        let digest = SHA256.hash(data: nonce + client + address + salt)
+        let proof = TLV(0x19, TLV(16, nonce).encoded + TLV(17, digest).encoded)
+        let confirmation = try Frame(number: 5, bus: 16, payload: proof.encoded).encode()
+        #expect(try session.accept(.bytes(.ble, confirmation)) == [.readStatus])
+        #expect(!session.isReady)
+        let result = try session.accept(.status(status))
+        #expect(session.isReady)
+        #expect(result == [.ready, .deliver(.ble, request)])
+        #expect(try session.accept(.bytes(.ble, request.encode())) == [.write(.ble, try ack.encode())])
+    }
+
+    @Test func linksDoNotSharePartialFramesOrReceiveAcknowledgmentsForEachOther() throws {
+        let session = DeviceSession(peer: peer, saved: nil, selected: true)
+        let frame = Frame(number: 1, bus: 6, payload: Data("{}".utf8), needsAck: true)
+        let bytes = try frame.encode()
+        #expect(try session.accept(.bytes(.ble, bytes.prefix(6))).isEmpty)
+        let ack = try #require(frame.acknowledgment).encode()
+        #expect(try session.accept(.bytes(.mfi, bytes)) == [.write(.mfi, ack)])
+        #expect(try session.accept(.bytes(.ble, bytes.dropFirst(6))) == [.write(.ble, ack)])
+    }
+}
