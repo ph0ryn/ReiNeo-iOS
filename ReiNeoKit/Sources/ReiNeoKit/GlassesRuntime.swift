@@ -12,6 +12,8 @@ public actor GlassesRuntime {
     private var deadline: Task<Void, Never>?
     private var active = false
     var device: DeviceSession?
+    var verification: Task<Void, Never>?
+    var initialSync: Task<Void, Never>?
 
     public init() {}
 
@@ -110,7 +112,6 @@ public actor GlassesRuntime {
 
     private func connect(_ peer: Peer) {
         state.connection = .connecting(peer.name)
-        state.issue = nil
         log("Connecting to glasses")
         request(.connect(peer))
         publish()
@@ -125,13 +126,14 @@ public actor GlassesRuntime {
     }
 
     private func sendForeground() {
-        send(16, TLV(0x1f, [active ? 2 : 1]).encoded)
+        send(16, TLV(0x1f, [active ? 2 : 1]).encoded, needsAck: false)
     }
 
     public func pairAccessory() { request(.pickAccessory) }
 
     func handle(_ event: LinkEvent) {
-        defer { publish() }
+        let previous = state
+        defer { if previous != state { publish() } }
         switch event {
         case .available:
             log("Bluetooth available")
@@ -177,6 +179,7 @@ public actor GlassesRuntime {
             if case .connected = status {} else { device.reset(.mfi) }
             state.accessory = status
             log("MFi: \(status)")
+            if case .connected = status { send(6, Data(#"{"type":1}"#.utf8), on: .mfi) }
         case .ancs(let id, let allowed):
             if device?.id == id { state.ancs = allowed }
         case .written:
@@ -209,6 +212,7 @@ public actor GlassesRuntime {
             request(.monitorAccessory(id, session.peer, session.serial))
             sendForeground()
             refresh()
+            retryMissingReports(id)
         case .write(let link, let data):
             request(.write(id, link, data))
         case .deliver(let link, let frame):
@@ -241,6 +245,12 @@ public actor GlassesRuntime {
 
     private func endConnection() {
         deadline?.cancel()
+        initialSync?.cancel()
+        if state.pendingChange != nil {
+            finishVerification()
+            report("Disconnected before the glasses confirmed the change.")
+        }
+        state.info = GlassesInfo()
         device = nil
         selected = nil
         state.ancs = nil
@@ -257,13 +267,17 @@ public actor GlassesRuntime {
         }
     }
 
-    public func refresh() {
-        send(6, Data(#"{"type":1}"#.utf8))
-        send(15, Message(type: 1, text: #"{"cmd":"request_general_status","payload":{"value":0,"mode":0,"data":""}}"#).encoded)
-        send(15, Message(type: 4, text: #"{"cmd":"request_general_settings","payload":{"value":0,"mode":0,"data":""}}"#).encoded)
-    }
-
     private func dispatch(_ frame: Frame, on link: Link) {
-        log("\(link.rawValue) · bus \(frame.bus) · \(frame.payload.count) bytes")
+        do {
+            switch try Payload(bus: frame.bus, bytes: frame.payload) {
+            case .capabilities(let packet):
+                try handleCapabilities(packet, on: link)
+            case .message(15, let message):
+                try handleSettings(message, on: link)
+            default: break
+            }
+        } catch {
+            log("Dropped invalid message on \(link.rawValue) bus \(frame.bus)")
+        }
     }
 }

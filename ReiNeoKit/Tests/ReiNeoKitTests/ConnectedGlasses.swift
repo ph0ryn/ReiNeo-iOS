@@ -1,0 +1,36 @@
+import CryptoKit
+import Foundation
+import Testing
+@testable import ReiNeoKit
+
+/// Exercise the same handshake and dispatch path as a registered peripheral.
+struct ConnectedGlasses {
+    let runtime = GlassesRuntime()
+    let peer = Peer(id: UUID(), name: "RayNeo")
+    let id = UUID()
+
+    func connect() async throws {
+        let client = Data([2,4,6,8,10,12])
+        let address = Data([2,3,4,5,6,7])
+        let status = address + [2] + client
+        let record = Registration(id: peer.id, name: peer.name, address: address, client: client, confirmed: true)
+        await runtime.restore(record)
+        await runtime.handle(.opened(id, peer))
+        await runtime.handle(.input(id, .status(status)))
+        await runtime.handle(.input(id, .subscribed))
+        let nonce = Data([1,2,3,4])
+        let salt = Data([7,18,200,173,39,116,65,149,222,95,161,234,109,2,95,184])
+        let digest = SHA256.hash(data: nonce + client + address + salt)
+        let identity = TLV(0x11, TLV(17, address).encoded)
+        let proof = TLV(0x19, TLV(16, nonce).encoded + TLV(17, digest).encoded)
+        try await receive(16, identity.encoded)
+        try await receive(16, proof.encoded)
+        await runtime.handle(.input(id, .status(status)))
+        try #require(await runtime.state.connection.ready)
+    }
+
+    func receive(_ bus: UInt8, _ bytes: Data, on link: Link = .ble) async throws {
+        let data = try Frame(number: 0, bus: bus, payload: bytes).encode()
+        await runtime.handle(.input(id, .bytes(link, data)))
+    }
+}

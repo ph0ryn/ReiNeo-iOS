@@ -1,0 +1,113 @@
+import Foundation
+
+public enum DeviceChange: Sendable, Equatable {
+    case brightness(Int, automatic: Bool)
+    case language(String), display(height: Int, distance: Int), autoLock(Int)
+    case doubleTap(Int), longPress(Int), naturalScroll(Bool)
+    case raiseToWake(Bool), wakeAngle(Int), crownWake(Int), headGestures(Bool)
+    case focus(Bool), microphone(Bool), voiceWake(Bool), assistant(Bool), voiceLanguage(String)
+
+    public static let doubleTapActions = [0,1,2,3,5,6,7,8,9,11,12,13,14]
+    public static let longPressActions = [0,2,3,5,7,8,9,11,12,13,14]
+
+    enum Issue: LocalizedError {
+        case missing, unsupported
+        var errorDescription: String? {
+            switch self {
+            case .missing: "Refresh the glasses to read their current settings first."
+            case .unsupported: "These glasses don’t support that value."
+            }
+        }
+    }
+
+    var query: UInt32 {
+        switch self {
+        case .brightness, .focus: 1
+        default: 4
+        }
+    }
+
+    func message(for info: GlassesInfo) throws -> Message {
+        switch self {
+        case .brightness(let level, let automatic):
+            guard (0...34).contains(level) else { throw Issue.unsupported }
+            return try .command(2, "brightness_change", value: level, mode: automatic ? 2 : 1)
+        case .language(let code):
+            guard info.languages.contains(code) else { throw Issue.unsupported }
+            return try .command(5, "language_change", data: Message.json(["currentLang": code]))
+        case .display(let height, let distance):
+            return try .command(5, "display_config", data: Message.json(["height":height, "distance":distance]))
+        case .autoLock(let seconds):
+            guard seconds > 0 else { throw Issue.unsupported }
+            return try .command(5, "auto_lock_time", value: seconds)
+        case .doubleTap, .longPress, .naturalScroll:
+            guard var tap = info.doubleTap, var press = info.longPress, var natural = info.naturalScroll else {
+                throw Issue.missing
+            }
+            if case .doubleTap(let id) = self {
+                guard Self.doubleTapActions.contains(id) else { throw Issue.unsupported }
+                tap = id
+            }
+            if case .longPress(let id) = self {
+                guard Self.longPressActions.contains(id) else { throw Issue.unsupported }
+                press = id
+            }
+            if case .naturalScroll(let value) = self { natural = value }
+            let data = try Message.json(["double":tap, "longPress":press])
+            return try .command(5, "crown_config", value: natural ? 1 : 0, data: data)
+        case .raiseToWake, .wakeAngle, .crownWake:
+            guard var lift = info.raiseToWake, var angle = info.wakeAngle, var crown = info.crownWake else {
+                throw Issue.missing
+            }
+            if case .raiseToWake(let value) = self { lift = value }
+            if case .wakeAngle(let value) = self { angle = value }
+            if case .crownWake(let value) = self {
+                guard (0...6).contains(value) else { throw Issue.unsupported }
+                crown = value
+            }
+            let data = try Message.json(["headup_switch":lift ? 1 : 0, "headup_degree":angle, "crown_switch":crown])
+            return try .command(5, "wakeup_config", data: data)
+        case .headGestures(let value):
+            guard let mode = info.gestureMode else { throw Issue.missing }
+            return try .command(5, "head_gestures", value: value ? 1 : 0, mode: mode)
+        case .focus(let value):
+            guard let data = info.focusPolicy, let allow = info.allowClose else { throw Issue.missing }
+            return try .command(2, "focus_mode", value: value ? 1 : 0, mode: allow, data: data)
+        case .microphone(let enabled):
+            guard var settings = info.privacy, settings["mic_switch"] != nil,
+                  settings["log_switch"] != nil, settings["led_auto_light"] != nil,
+                  settings["led_light"] != nil else { throw Issue.missing }
+            settings["mic_switch"] = enabled ? 1 : 0
+            return try .command(5, "privacy_config", data: Message.json(settings))
+        case .voiceWake(let enabled):
+            return try .command(16, "set_ai_voice_wakeup", mode: enabled ? 1 : 0)
+        case .assistant(let enabled):
+            return try .command(16, "set_ai_state", mode: enabled ? 1 : 0)
+        case .voiceLanguage(let code):
+            guard !code.isEmpty else { throw Issue.unsupported }
+            return try .command(16, "set_ai_lang", data: code)
+        }
+    }
+
+    func confirmed(by message: Message, values info: GlassesInfo) -> Bool {
+        guard message.type == query else { return false }
+        switch self {
+        case .brightness(let level, let auto): return info.automatic == auto && (auto || info.brightness == level)
+        case .language(let code): return info.language == code
+        case .display(let height, let distance): return info.height == height && info.distance == distance
+        case .autoLock(let seconds): return info.autoLock == seconds
+        case .doubleTap(let id): return info.doubleTap == id
+        case .longPress(let id): return info.longPress == id
+        case .naturalScroll(let value): return info.naturalScroll == value
+        case .raiseToWake(let value): return info.raiseToWake == value
+        case .wakeAngle(let angle): return info.wakeAngle == angle
+        case .crownWake(let id): return info.crownWake == id
+        case .headGestures(let value): return info.headGestures == value
+        case .focus(let value): return info.focus == value
+        case .microphone(let value): return info.microphone == value
+        case .voiceWake(let value): return info.voiceWake == value
+        case .assistant(let value): return info.assistantEnabled == value
+        case .voiceLanguage(let code): return info.voiceLanguage == code
+        }
+    }
+}

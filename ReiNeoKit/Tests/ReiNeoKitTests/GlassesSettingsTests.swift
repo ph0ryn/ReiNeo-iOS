@@ -1,0 +1,93 @@
+import Foundation
+import Testing
+@testable import ReiNeoKit
+
+struct GlassesSettingsTests {
+    let status = Message(type: 1, text: """
+    {"generalStatus":{"battery":91,"brightness":5,"automaticBrightness":true,"isCharging":false,
+      "focusMode":{"enable":0,"enableGlassClose":1,"policy":{"auto":0,"begin":"11:00","end":"13:00","weekday":[1,4]}}}}
+    """)
+    let settings = Message(type: 4, text: """
+    {"generalSettings":{"autoLockTime":15,"language":"en-US","supportedLanguages":["en-US","ja-JP"],
+    "displayConfig":{"distance":2,"height":1},"crownConfig":{"direction":1,"double":0,"longPress":7},
+    "wakeupConfig":{"headupDegree":20,"headupSwitch":1,"crownSwitch":0},
+    "privacyConfig":{"led_auto_light":1,"led_light":1,"log_switch":0,"mic_switch":1},
+    "storageTotal":0,"storageUsed":0,"voiceAssistantConfig":{"enabled":1,"voiceWakeup":"0"}}}
+    """)
+
+    @Test func fullReportsAndChangesDoNotConflateMissingValuesWithZero() throws {
+        var info = GlassesInfo()
+        try info.apply(status)
+        try info.apply(settings)
+        #expect(info.battery == 91)
+        #expect(info.charging == false)
+        #expect(info.brightness == 5)
+        #expect(info.automatic == true)
+        #expect(info.storage == nil)
+        #expect(info.wakeAngle == 20)
+        #expect(info.voiceWake == false)
+        #expect(info.language == "en-US")
+        #expect(info.languages == ["en-US","ja-JP"])
+        try info.apply(Message(type: 3, text: #"{"cmd":"battery_change","payload":{"value":0,"mode":2}}"#))
+        #expect(info.battery == 0 && info.charging == true)
+        #expect(info.brightness == 5 && info.automatic == true)
+        try info.apply(Message(type: 3, text: #"{"cmd":"brightness_change","payload":{"value":0,"mode":1}}"#))
+        #expect(info.brightness == 0 && info.automatic == false)
+        #expect(throws: (any Error).self) { try info.apply(Message(type: 1, text: #"{"generalStatus":{"battery":999}}"#)) }
+        #expect(info.battery == 0)
+    }
+
+    @Test func writeRequestsKeepSiblingSettingsAndUseTheCorrectEnvelope() throws {
+        var info = GlassesInfo()
+        #expect(throws: (any Error).self) { try DeviceChange.doubleTap(3).message(for: info) }
+        try info.apply(settings)
+        try info.apply(status)
+        let crown = try DeviceChange.doubleTap(3).message(for: info)
+        #expect(crown.type == 5)
+        let body = try crown.object()
+        #expect(body["cmd"] as? String == "crown_config")
+        let payload = try #require(body["payload"] as? [String:Any])
+        #expect(payload["value"] as? Int == 1)
+        let data = try #require(payload["data"] as? String)
+        let inner = try JSONSerialization.jsonObject(with: Data(data.utf8)) as? [String:Int]
+        #expect(inner == ["double":3,"longPress":7])
+        #expect(throws: (any Error).self) { try DeviceChange.language("other").message(for: info) }
+        #expect(throws: (any Error).self) { try DeviceChange.longPress(1).message(for: info) }
+        let voice = try DeviceChange.voiceWake(true).message(for: info)
+        let params = try #require(voice.object()["payload"] as? [String:Any])
+        #expect(voice.type == 16 && params["mode"] as? Int == 1 && params["value"] as? Int == 0)
+        let focus = try DeviceChange.focus(true).message(for: info)
+        let attributes = try #require(focus.object()["payload"] as? [String:Any])
+        let details = try #require(attributes["data"] as? String)
+        let policy = try JSONSerialization.jsonObject(with: Data(details.utf8)) as? [String:Any]
+        #expect(policy?["begin"] as? String == "11:00")
+        #expect(policy?["weekday"] as? [Int] == [1,4])
+        #expect(info.doubleTap == 0 && info.focus == false)
+    }
+
+    @Test func onlyAFullReadbackConfirmsSettings() throws {
+        var info = GlassesInfo()
+        try info.apply(status)
+        let change = DeviceChange.brightness(10, automatic:false)
+        let partial = Message(type: 3, text: #"{"cmd":"brightness_change","payload":{"value":10,"mode":1}}"#)
+        try info.apply(partial)
+        #expect(!change.confirmed(by: partial, values: info))
+        let full = Message(type: 1, text: #"{"generalStatus":{"brightness":10,"automaticBrightness":false}}"#)
+        try info.apply(full)
+        #expect(change.confirmed(by: full, values: info))
+        #expect(!DeviceChange.brightness(9, automatic:false).confirmed(by: full, values: info))
+        #expect(!DeviceChange.brightness(10, automatic:true).confirmed(by: full, values: info))
+    }
+
+    @Test func timeSyncReportsUnixSecondsAndUsesTheCurrentOffset() throws {
+        let time = Date(timeIntervalSince1970: 1_800_000_012)
+        let reply = try Message.clock(time, zone: #require(TimeZone(identifier:"Asia/Tokyo")))
+        let body = try reply.object()
+        #expect(body["cmd"] as? String == "sync_time")
+        let json = try #require((body["payload"] as? [String: Any])?["data"] as? String)
+        let clock = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String:Any]
+        #expect(clock?["utc"] as? String == "1800000012")
+        #expect(clock?["offset"] as? Int == 32400)
+        #expect(clock?["timezone"] as? String == "Asia/Tokyo")
+    }
+}

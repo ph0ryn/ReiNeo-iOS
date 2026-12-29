@@ -1,0 +1,175 @@
+import Foundation
+
+public struct GlassesInfo: Sendable, Equatable {
+    public struct Storage: Sendable, Equatable {
+        public let total: Int64
+        public let used: Int64
+    }
+
+    public private(set) var battery: Int?
+    public private(set) var charging: Bool?
+    public private(set) var brightness: Int?
+    public private(set) var automatic: Bool?
+    public private(set) var focus: Bool?
+    public private(set) var microphoneActive: Bool?
+    public private(set) var screenOn: Bool?
+    public private(set) var firmware: String?
+    public private(set) var model: String?
+    public private(set) var caseFirmware: String?
+    public private(set) var storage: Storage?
+    public private(set) var language: String?
+    public private(set) var languages: [String] = []
+    public private(set) var height: Int?
+    public private(set) var distance: Int?
+    public private(set) var autoLock: Int?
+    public private(set) var raiseToWake: Bool?
+    public private(set) var wakeAngle: Int?
+    public private(set) var crownWake: Int?
+    public private(set) var naturalScroll: Bool?
+    public private(set) var doubleTap: Int?
+    public private(set) var longPress: Int?
+    public private(set) var headGestures: Bool?
+    public private(set) var microphone: Bool?
+    public private(set) var voiceWake: Bool?
+    public private(set) var assistantEnabled: Bool?
+    public private(set) var voiceLanguage: String?
+    public private(set) var lifeLog: Bool?
+    public private(set) var caseBattery: Int?
+    public private(set) var apps: [String] = []
+    public internal(set) var capabilities: [String: String] = [:]
+    public internal(set) var refreshedAt: Date?
+    private(set) var focusPolicy: String?
+    private(set) var allowClose: Int?
+    private(set) var gestureMode: Int?
+    private(set) var privacy: [String:Int]?
+    private(set) var hasStatus = false
+    private(set) var hasSettings = false
+
+    mutating func apply(_ message: Message) throws {
+        let body = try message.object()
+        switch message.type {
+        case 1:
+            guard let status = try body.nested("generalStatus") else { throw WireError.malformed }
+            let percent = status["battery"] as? Int
+            let level = status["brightness"] as? Int
+            if let percent, !(0...100).contains(percent) { throw WireError.malformed }
+            if let level, !(0...34).contains(level) { throw WireError.malformed }
+            if let config = try status.nested("focusMode") {
+                try updateFocus(config)
+            } else {
+                focus = nil
+                focusPolicy = nil
+                allowClose = nil
+            }
+            battery = percent
+            charging = status.flag("isCharging")
+            brightness = level
+            automatic = status.flag("automaticBrightness")
+            microphoneActive = status.flag("micStatus")
+            screenOn = status.flag("screenStatus")
+            hasStatus = true
+            refreshedAt = .now
+        case 4:
+            guard let settings = try body.nested("generalSettings") else { throw WireError.malformed }
+            try applySettings(settings)
+            hasSettings = true
+            refreshedAt = .now
+        case 3, 6, 17, 21, 77, 100:
+            guard let payload = try body.nested("payload") else { return }
+            let cmd = body["cmd"] as? String
+            let value = payload["value"] as? Int
+            let mode = payload["mode"] as? Int
+            switch cmd {
+            case "battery_change":
+                guard let value, (0...100).contains(value) else { throw WireError.malformed }
+                battery = value
+                if let mode { charging = mode == 2 }
+            case "brightness_change":
+                guard let value, (0...34).contains(value) else { throw WireError.malformed }
+                brightness = value
+                if let mode { automatic = mode == 2 }
+            case "mic_status": microphoneActive = payload.flag("value")
+            case "screen_status": screenOn = payload.flag("value")
+            case "focus_mode": focus = payload.flag("value")
+            case "life_log_switch": lifeLog = payload.flag("value")
+            case "auto_lock_time": autoLock = value
+            case "head_gestures":
+                headGestures = payload.flag("value")
+                gestureMode = mode
+            case "wakeup_config": if let data = try payload.nested("data") { updateWake(data) }
+            case "display_config": if let data = try payload.nested("data") { updateDisplay(data) }
+            case "language_change": language = try payload.nested("data")?["currentLang"] as? String
+            case "crown_config":
+                naturalScroll = payload.flag("value")
+                if let data = try payload.nested("data") { updateCrown(data) }
+            case "glasses_box_state", "", nil:
+                guard message.type == 77 else { return }
+                let data = try payload.nested("data") ?? payload
+                if let level = data["boxBatteryLevel"] as? Int, (0...100).contains(level) { caseBattery = level }
+            case "sync_apps" where message.type == 100:
+                guard let content = try payload.nested("data"),
+                      let entries = content["apps"] as? [[String:Any]] else { throw WireError.malformed }
+                var packages: [String] = []
+                for item in entries {
+                    guard let package = item["pkgName"] as? String, !package.isEmpty else { throw WireError.malformed }
+                    if !packages.contains(package) { packages.append(package) }
+                }
+                apps = packages
+            default: break
+            }
+        default: break
+        }
+    }
+
+    private mutating func updateFocus(_ config: [String:Any]) throws {
+        focus = config.flag("enable")
+        allowClose = config["enableGlassClose"] as? Int
+        if var policy = try config.nested("policy") {
+            policy["type"] = 2
+            focusPolicy = try Message.json(policy)
+        } else { focusPolicy = nil }
+    }
+
+    private mutating func applySettings(_ settings: [String:Any]) throws {
+        firmware = settings["firmwareVersion"] as? String
+        caseFirmware = settings["boxVersion"] as? String
+        model = settings["productModel"] as? String
+        language = settings["language"] as? String
+        languages = settings["supportedLanguages"] as? [String] ?? []
+        autoLock = settings["autoLockTime"] as? Int
+        updateDisplay(try settings.nested("displayConfig") ?? [:])
+        updateWake(try settings.nested("wakeupConfig") ?? [:])
+        let crown = try settings.nested("crownConfig") ?? [:]
+        naturalScroll = crown.flag("direction")
+        updateCrown(crown)
+        let gestures = try settings.nested("headGestures")
+        headGestures = gestures?.flag("enabled")
+        gestureMode = gestures?["mode"] as? Int
+        privacy = try settings.nested("privacyConfig") as? [String:Int]
+        microphone = (try settings.nested("privacyConfig"))?.flag("mic_switch")
+        let assistant = try settings.nested("voiceAssistantConfig")
+        voiceWake = assistant?.flag("voiceWakeup")
+        assistantEnabled = assistant?.flag("enabled")
+        voiceLanguage = assistant?["language"] as? String
+        if let total = settings["storageTotal"] as? Int64, let used = settings["storageUsed"] as? Int64,
+           total > 0, (0...total).contains(used) {
+            storage = Storage(total: total, used: used)
+        } else { storage = nil }
+    }
+
+    private mutating func updateWake(_ wake: [String:Any]) {
+        raiseToWake = wake.flag("headupSwitch") ?? wake.flag("headup_switch")
+        wakeAngle = (wake["headupDegree"] ?? wake["headup_degree"]) as? Int
+        crownWake = (wake["crownSwitch"] ?? wake["crown_switch"]) as? Int
+    }
+
+    private mutating func updateDisplay(_ display: [String:Any]) {
+        height = display["height"] as? Int
+        distance = display["distance"] as? Int
+    }
+
+    private mutating func updateCrown(_ config: [String:Any]) {
+        doubleTap = config["double"] as? Int
+        longPress = config["longPress"] as? Int
+    }
+}
