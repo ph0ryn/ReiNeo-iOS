@@ -14,6 +14,7 @@ struct GlassesView: View {
                     .disabled(model.setup.showing)
             }
         }
+        .disabled(model.state.systemSetup.waitingForPicker)
         .navigationTitle("Glasses")
         .alert(
             "Glasses Setup",
@@ -36,7 +37,11 @@ struct GlassesView: View {
     }
 
     private func findGlasses() {
-        if model.setup.canBrowseAuthorized { pairing = true } else { model.setup.find() }
+        if model.setup.canBrowseAuthorized && model.state.systemSetup != .authorizationRequired {
+            pairing = true
+        } else {
+            model.setup.find()
+        }
     }
 
     private func dashboard(_ name: String) -> some View {
@@ -58,6 +63,10 @@ struct GlassesView: View {
                     }
                     if model.connected {
                         BatteryView()
+                    } else if model.state.systemSetup == .authorizationRequired {
+                        Button("Find Nearby Glasses", systemImage: "magnifyingglass", action: findGlasses)
+                            .buttonStyle(.glassProminent)
+                            .disabled(model.setup.showing)
                     } else {
                         switch model.state.connection {
                         case .waiting, .disconnected:
@@ -200,7 +209,9 @@ struct GlassesView: View {
             case .waiting: Text("Waiting for glasses")
             case .authenticating: Text("Verifying registration…")
             default:
-                if model.state.retryAt != nil {
+                if model.state.systemSetup == .authorizationRequired {
+                    Text("Bluetooth approval needed")
+                } else if model.state.retryAt != nil {
                     Text("Waiting to reconnect")
                 } else {
                     Text("Disconnected")

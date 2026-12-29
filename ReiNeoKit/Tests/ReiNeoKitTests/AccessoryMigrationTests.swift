@@ -1,0 +1,163 @@
+import Foundation
+import Testing
+
+@testable import ReiNeoKit
+
+struct AccessoryMigrationTests {
+    let suite = "ReiNeoTests.Accessory." + UUID().uuidString
+    let peer = Peer(id: UUID(), name: "Test Glasses")
+    var record: Registration {
+        .init(
+            id: peer.id, name: peer.name, address: Data(repeating: 3, count: 6),
+            client: Data(repeating: 6, count: 6), confirmed: true)
+    }
+
+    func runtime() throws -> GlassesRuntime {
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        return GlassesRuntime(voice: SpeechService().client, defaults: defaults)
+    }
+    func clean() { UserDefaults.standard.removePersistentDomain(forName: suite) }
+
+    func request() async throws {
+        let current = try runtime()
+        await current.restore(record)
+        await current.setForeground(true)
+        await current.scheduleAccessoryMigration(true)
+        #expect(await current.state.systemSetup == .scheduled)
+    }
+
+    func connections(_ runtime: GlassesRuntime) async -> [Peer] {
+        await runtime.request(.stopScan)
+        var attempts: [Peer] = []
+        for await item in runtime.output {
+            if case .stopScan = item { break }
+            if case .connect(let peer) = item { attempts.append(peer) }
+            if case .scan = item { Issue.record("Unexpected Bluetooth scan") }
+        }
+        return attempts
+    }
+
+    @Test func permissionRevocationStopsBothLinksAndBlocksUnsolicitedReconnection() async throws {
+        defer { clean() }
+        let current = try runtime()
+        let g = ConnectedGlasses(runtime: current, peer: peer)
+        try await g.connect()
+        await current.confirmSystemAccessory(peer.id)
+        await current.handle(.accessory(g.id, .connected("Protocol")))
+        await current.systemAccessoryRemoved(UUID())
+        #expect(await current.state.connection.ready)
+        _ = await connections(current)
+        await current.systemAccessoryRemoved(peer.id)
+        #expect(await current.state.connection == .disconnected(peer.name))
+        #expect(await current.state.accessory == .disconnected)
+        #expect(await current.registeredPeer == peer.id)
+        await current.handle(.opened(UUID(), peer))
+        await current.handle(.failed(peer, "Old event"))
+        #expect(await current.state.connection == .disconnected(peer.name))
+        #expect(await current.state.retryAt == nil)
+        await current.reconnect()
+        #expect(await connections(current).isEmpty)
+        let next = try runtime()
+        await next.restore(record)
+        #expect(await next.state.connection == .disconnected(peer.name))
+        #expect(await connections(next).isEmpty)
+    }
+
+    @Test func migrationWaitsForThePickerBeforeBluetoothAndUsesTheConfirmedPeripheralOnly() async throws {
+        defer { clean() }
+        try await request()
+        let launch = try runtime()
+        await launch.restore(record, allowMigration: true)
+        #expect(await launch.state.systemSetup == .presenting(peer))
+        await launch.findGlasses()
+        await launch.reconnect()
+        await launch.completeAccessoryMigration(id: UUID(), authorized: true)
+        #expect(await connections(launch).isEmpty)
+        await launch.completeAccessoryMigration(id: peer.id, authorized: true)
+        await launch.completeAccessoryMigration(id: peer.id, authorized: true)
+        #expect(await connections(launch) == [peer])
+        #expect(await launch.state.systemSetup == .managed)
+        let next = try runtime()
+        await next.restore(record, allowMigration: true)
+        #expect(await next.state.systemSetup == .managed)
+        #expect(await connections(next) == [peer])
+    }
+
+    @Test func aBackgroundLaunchAlwaysRestoresImmediatelyAndKeepsTheRequestForLater() async throws {
+        defer { clean() }
+        try await request()
+        let launch = try runtime()
+        await launch.restore(record, allowMigration: false)
+        #expect(await connections(launch) == [peer])
+        #expect(await launch.state.systemSetup == .scheduled)
+        await launch.setForeground(true)
+        await launch.scheduleAccessoryMigration(false)
+        let next = try runtime()
+        await next.restore(record, allowMigration: true)
+        #expect(await next.state.systemSetup == .available)
+        #expect(await connections(next) == [peer])
+    }
+
+    @Test func dismissingSetupKeepsTheRegistrationAndDoesNotShowThePickerAgain() async throws {
+        defer { clean() }
+        try await request()
+        let launch = try runtime()
+        await launch.restore(record, allowMigration: true)
+        await launch.completeAccessoryMigration(id: peer.id, authorized: false)
+        #expect(await launch.registeredPeer == peer.id)
+        #expect(await connections(launch) == [peer])
+        let next = try runtime()
+        await next.restore(record, allowMigration: true)
+        #expect(await next.state.systemSetup == .available)
+        #expect(await connections(next) == [peer])
+    }
+
+    @Test func noMigrationForAPendingRegistrationOrAnUnrelatedDevice() async throws {
+        defer { clean() }
+        try await request()
+        var pending = record
+        pending.confirmed = false
+        let unconfirmed = try runtime()
+        await unconfirmed.restore(pending, allowMigration: true)
+        #expect(await unconfirmed.state.systemSetup == .unavailable)
+        #expect(await connections(unconfirmed).isEmpty)
+        let other = try runtime()
+        let another = Peer(id: UUID(), name: peer.name)
+        await other.restore(
+            Registration(
+                id: another.id, name: another.name, address: record.address,
+                client: record.client, confirmed: true), allowMigration: true)
+        #expect(await other.state.systemSetup == .available)
+        #expect(await connections(other) == [another])
+    }
+
+    @Test func removalWhileTerminatedNeedsANewSystemSelectionAndTheSameRegistration() async throws {
+        defer { clean() }
+        let current = try runtime()
+        let g = ConnectedGlasses(runtime: current, peer: peer)
+        try await g.connect()
+        await current.confirmSystemAccessory(peer.id)
+        await current.reconcileSystemAccessories([UUID(), peer.id])
+        #expect(await current.state.connection.ready)
+        await current.reconcileSystemAccessories([UUID()])
+        #expect(await current.state.systemSetup == .authorizationRequired)
+        await current.findGlasses()
+        #expect(await current.state.connection == .disconnected(peer.name))
+        await #expect(throws: PairingError.differentGlasses) {
+            try await current.setUpAccessory(id: UUID(), name: peer.name)
+        }
+        let setup = Task { try await current.setUpAccessory(id: peer.id, name: peer.name) }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+        while await current.state.connection != .connecting(peer.name), ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        await current.handle(.opened(g.id, peer))
+        try await g.authenticate()
+        _ = try await setup.value
+        await current.confirmSystemAccessory(peer.id)
+        #expect(await current.state.systemSetup == .managed)
+        let next = try runtime()
+        await next.restore(record)
+        #expect(await connections(next) == [peer])
+    }
+}

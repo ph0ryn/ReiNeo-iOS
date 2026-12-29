@@ -7,9 +7,9 @@ final class GlassesModel {
     let setup: GlassesSetup
     private(set) var state = GlassesState()
 
-    init(runtime: GlassesRuntime) {
+    init(runtime: GlassesRuntime, setup: GlassesSetup) {
         self.runtime = runtime
-        setup = GlassesSetup(runtime)
+        self.setup = setup
     }
 
     func observe() async {
@@ -30,9 +30,10 @@ final class GlassesModel {
 
 struct RootView: View {
     @State private var model: GlassesModel
+    @Environment(\.scenePhase) private var scene
 
-    init(runtime: GlassesRuntime) {
-        _model = State(initialValue: GlassesModel(runtime: runtime))
+    init(runtime: GlassesRuntime, setup: GlassesSetup) {
+        _model = State(initialValue: GlassesModel(runtime: runtime, setup: setup))
     }
 
     var body: some View {
@@ -49,6 +50,9 @@ struct RootView: View {
         }
         .environment(model)
         .task { await model.observe() }
+        .onChange(of: scene == .active ? model.state.systemSetup : .unavailable, initial: true) { _, setup in
+            model.setup.activateIfNeeded(setup)
+        }
         .alert(
             "Start Walking Directions?",
             isPresented: Binding(get: { model.state.navigation.conflict != nil }, set: { _ in }),

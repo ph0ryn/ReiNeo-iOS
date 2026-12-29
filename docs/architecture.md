@@ -35,7 +35,8 @@ flowchart TB
 | `GlassesController` | プロセスごと | iOS の Bluetooth と MFi オブジェクト、受信イベントと送信指示の順序 |
 | `DeviceSession` | グラスとの接続ごと | 機器の識別と認証、各経路のフレーム復元、機器単位の連番と受領確認 |
 | 機能別セッション | 機能の起動ごと | 翻訳の言語と未確定の字幕、AI の発話と回答など、各機能の進行状態 |
-| `GlassesModel` | ウインドウごと | ランタイムから購読した最新の状態と機器選択画面。各ビューは入力中の値を個別に持つ |
+| `GlassesSetup` | プロセスごと | iOS のアクセサリ認可、機器選択画面と権限変更の通知 |
+| `GlassesModel` | ウインドウごと | ランタイムから購読した最新の状態。各ビューは入力中の値を個別に持つ |
 
 `GlassesRuntime` は一つの `DeviceSession` と複数の機能別セッションを同時に保持できる。セッション間の依存関係はランタイムだけが管理する。各機能は他の機能の状態を直接参照せず、グラスへの送信や音声入力の割り当てをランタイムに要求する。
 
@@ -153,6 +154,10 @@ flowchart LR
 ## バックグラウンド実行と接続の復元
 
 初回の機器選択はアプリターゲットの `GlassesSetup` が担当する。[AccessorySetupKit](https://developer.apple.com/documentation/accessorysetupkit/discovering-and-configuring-accessories) の選択結果をランタイムに渡し、登録の照合後に Bluetooth Classic への引き継ぎを iOS に要求する。既に Bluetooth 利用を許可している端末では、Core Bluetooth での探索も選べる。
+
+既に登録済みの機器は、利用者が移行を選んだときに限って [ASMigrationDisplayItem](https://developer.apple.com/documentation/accessorysetupkit/asmigrationdisplayitem) を単独で提示する。iOS は移行前に `CBCentralManager` を初期化すると選択画面を表示できない。次の前面起動時に限り接続開始を保留し、選択の完了、取消、提示の失敗で接続に戻る。バックグラウンド起動では予約を維持して接続を先に復元する。
+
+iOS の管理対象になった機器は、起動時に許可済みの一覧と照合し、実行中も削除を監視する。許可を取り消した機器の登録は Keychain に残し、通信を止める。再認可には同じ機器の選択と登録先の照合が必要になる。
 
 未登録のグラスでは、新しく発行したクライアント識別子をボンディング前に Keychain に仮保存する。グラスが提示した機器情報、認証応答、登録先の再読み出しを確認してから登録を確定する。接続の復元直後で認証が済んでいない間は、受信した機能メッセージを最大 128 件まで保留する。認証失敗時には保留分を破棄する。
 

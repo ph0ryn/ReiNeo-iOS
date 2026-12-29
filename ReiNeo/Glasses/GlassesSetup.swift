@@ -10,6 +10,9 @@ final class GlassesSetup {
     private var session: ASAccessorySession?
     private var setup: Task<Void, Never>?
     private var pendingID: UUID?
+    private var migration: Peer?
+    private var activationDeadline: Task<Void, Never>?
+    private var activated = false
     private(set) var showing = false
     var issue: String?
 
@@ -17,12 +20,48 @@ final class GlassesSetup {
 
     var canBrowseAuthorized: Bool { CBManager.authorization == .allowedAlways }
 
+    func observeAccess() {
+        if session == nil { activate() }
+    }
+
+    func activateIfNeeded(_ state: SystemSetup) {
+        switch state {
+        case .managed:
+            observeAccess()
+        case .presenting(let peer):
+            guard migration == nil, !showing else { return }
+            migration = peer
+            showing = true
+            Task { [weak self, runtime] in
+                let allowed = await runtime.beginAccessoryMigration(id: peer.id)
+                guard let self, self.migration == peer else { return }
+                guard allowed else {
+                    self.showing = false
+                    self.migration = nil
+                    return
+                }
+                self.activationDeadline = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(12)) } catch { return }
+                    guard let self, self.migration == peer else { return }
+                    self.issue = "iOS didn’t open accessory setup. You can try again in Connection Details."
+                    self.finishMigration(authorized: false)
+                }
+                self.activate()
+            }
+        default: break
+        }
+    }
+
     func find() {
         guard !showing, setup == nil else { return }
         issue = nil
         showing = true
+        activate()
+    }
+
+    private func activate() {
         if let session {
-            present(session)
+            if activated && showing { present(session) }
             return
         }
         let current = ASAccessorySession()
@@ -33,6 +72,10 @@ final class GlassesSetup {
     }
 
     private func present(_ session: ASAccessorySession) {
+        if let migration, isAuthorized(migration, in: session) {
+            finishMigration(authorized: true)
+            return
+        }
         let descriptor = ASDiscoveryDescriptor()
         descriptor.bluetoothServiceUUID = CBUUID(string: "B81D")
         descriptor.bluetoothNameSubstring = "RayNeo iO"
@@ -44,28 +87,60 @@ final class GlassesSetup {
         else {
             showing = false
             issue = "Couldn’t load the glasses symbol."
+            finishMigration(authorized: false)
             return
         }
-        let item = ASPickerDisplayItem(
-            name: "RayNeo iO", productImage: image.withTintColor(.systemBlue, renderingMode: .alwaysOriginal),
-            descriptor: descriptor)
-        item.setupOptions = [.confirmAuthorization]
+        let icon = image.withTintColor(.systemBlue, renderingMode: .alwaysOriginal)
+        let item: ASPickerDisplayItem
+        if let migration {
+            let existing = ASMigrationDisplayItem(name: migration.name, productImage: icon, descriptor: descriptor)
+            existing.peripheralIdentifier = migration.id
+            item = existing
+        } else {
+            item = ASPickerDisplayItem(name: "RayNeo iO", productImage: icon, descriptor: descriptor)
+            item.setupOptions = [.confirmAuthorization]
+        }
         session.showPicker(for: [item]) { [weak self] error in
             guard let error else { return }
             Task { @MainActor in
                 self?.showing = false
                 self?.issue = "iOS couldn’t start accessory setup. " + error.localizedDescription
+                self?.finishMigration(authorized: false)
             }
         }
+    }
+
+    private func isAuthorized(_ peer: Peer, in session: ASAccessorySession) -> Bool {
+        session.accessories.contains { $0.bluetoothIdentifier == peer.id && $0.state == .authorized }
+    }
+
+    private func finishMigration(authorized: Bool) {
+        guard let migration else { return }
+        activationDeadline?.cancel()
+        activationDeadline = nil
+        self.migration = nil
+        showing = false
+        Task { await runtime.completeAccessoryMigration(id: migration.id, authorized: authorized) }
     }
 
     private func handle(_ event: ASAccessoryEvent) {
         guard let session else { return }
         switch event.eventType {
         case .activated:
-            if showing { present(session) }
+            activated = true
+            if showing {
+                present(session)
+            } else {
+                let authorized = Set(
+                    session.accessories.filter { $0.state == .authorized }.compactMap(\.bluetoothIdentifier))
+                Task { await runtime.reconcileSystemAccessories(authorized) }
+            }
+        case .pickerDidPresent:
+            activationDeadline?.cancel()
+        case .migrationComplete:
+            if let migration, isAuthorized(migration, in: session) { finishMigration(authorized: true) }
         case .accessoryAdded, .accessoryChanged:
-            guard showing, setup == nil, let item = event.accessory,
+            guard migration == nil, showing, setup == nil, let item = event.accessory,
                 item.state == .awaitingAuthorization
                     || (item.state == .authorized && event.eventType == .accessoryAdded),
                 let id = item.bluetoothIdentifier
@@ -85,6 +160,8 @@ final class GlassesSetup {
                         settings.bluetoothTransportBridgingIdentifier = address
                         try await session.finishAuthorization(for: item, settings: settings)
                     }
+                    try Task.checkCancellation()
+                    await runtime.confirmSystemAccessory(id)
                 } catch is CancellationError {
                     return
                 } catch {
@@ -97,17 +174,24 @@ final class GlassesSetup {
                 }
             }
         case .accessoryRemoved:
-            if let id = event.accessory?.bluetoothIdentifier, id == pendingID { setup?.cancel() }
+            if let id = event.accessory?.bluetoothIdentifier {
+                if id == pendingID { setup?.cancel() }
+                Task { await runtime.systemAccessoryRemoved(id) }
+            }
         case .pickerSetupFailed:
             setup?.cancel()
+            finishMigration(authorized: false)
             issue =
                 event.error?.localizedDescription
                 ?? "Accessory setup didn’t finish. Keep your glasses nearby and try again."
         case .pickerDidDismiss:
+            if let migration { finishMigration(authorized: isAuthorized(migration, in: session)) }
             showing = false
         case .invalidated:
             setup?.cancel()
+            finishMigration(authorized: false)
             showing = false
+            activated = false
             self.session = nil
             issue = event.error?.localizedDescription
         default: break

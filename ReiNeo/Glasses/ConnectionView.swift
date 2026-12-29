@@ -5,6 +5,45 @@ struct ConnectionView: View {
     @Environment(GlassesModel.self) private var model
     let repair: () -> Void
 
+    @ViewBuilder private var systemSetup: some View {
+        switch model.state.systemSetup {
+        case .managed:
+            Section {
+                Label("Added to iOS Accessories", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            } footer: {
+                Text("Keep Bluetooth on. After restarting iPhone, unlock it once to allow background reconnection.")
+            }
+        case .scheduled:
+            Section {
+                Label("Ready for iOS Setup", systemImage: "clock.arrow.circlepath")
+                Button("Cancel Setup Request", role: .cancel) {
+                    Task { await model.runtime.scheduleAccessoryMigration(false) }
+                }
+            } footer: {
+                Text(
+                    "After finishing any activities, close ReiNeo in the App Switcher and reopen it. iOS will offer to add your existing glasses before Bluetooth reconnects."
+                )
+            }
+        case .available where model.setup.canBrowseAuthorized:
+            Section {
+                Button("Use iOS Accessory Setup", systemImage: "iphone.radiowaves.left.and.right") {
+                    Task { await model.runtime.scheduleAccessoryMigration(true) }
+                }
+            } footer: {
+                Text(
+                    "Add this pair to iOS Accessories on the next launch to support background reconnection. This keeps your glasses registered and limits Bluetooth access to accessories you approve."
+                )
+            }
+        case .presenting:
+            ProgressView("Waiting for iOS setup…")
+        case .authorizationRequired:
+            Text("iOS removed access. Choose the same glasses in Find Nearby Glasses to allow access again.")
+                .foregroundStyle(.secondary)
+        default: EmptyView()
+        }
+    }
+
     var body: some View {
         List {
             Section("Bluetooth Low Energy") {
@@ -12,14 +51,17 @@ struct ConnectionView: View {
                 if let allowed = model.state.ancs {
                     LabeledContent("Share Notifications", value: allowed ? "Allowed" : "Not allowed")
                 }
-                Button("Reconnect", systemImage: "arrow.clockwise") {
-                    Task { await model.runtime.reconnect() }
+                if model.state.systemSetup != .authorizationRequired {
+                    Button("Reconnect", systemImage: "arrow.clockwise") {
+                        Task { await model.runtime.reconnect() }
+                    }
+                    .disabled(model.state.pendingChange != nil)
                 }
-                .disabled(model.state.pendingChange != nil)
                 if !model.connected {
                     Button("Find Nearby Glasses", systemImage: "magnifyingglass", action: repair)
                 }
             }
+            systemSetup
             Section {
                 switch model.state.accessory {
                 case .disconnected: LabeledContent("Connection", value: "Not connected")

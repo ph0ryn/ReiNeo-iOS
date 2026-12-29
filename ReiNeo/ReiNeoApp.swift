@@ -8,7 +8,7 @@ struct ReiNeoApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView(runtime: delegate.controller.runtime)
+            RootView(runtime: delegate.controller.runtime, setup: delegate.setup)
         }
         .onChange(of: scenePhase, initial: true) {
             let active = scenePhase == .active
@@ -19,11 +19,13 @@ struct ReiNeoApp: App {
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
     let controller = GlassesController()
+    lazy var setup = GlassesSetup(controller.runtime)
 
     func application(
         _ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
-        controller.start()
+        let foregroundLaunch = application.applicationState != .background
+        controller.start(allowMigration: foregroundLaunch, onSystemAccess: setup.observeAccess)
         return true
     }
 }

@@ -1,0 +1,107 @@
+import Foundation
+
+public enum SystemSetup: Sendable, Equatable {
+    case unavailable, available, scheduled
+    case presenting(Peer)
+    case managed, authorizationRequired
+
+    public var waitingForPicker: Bool {
+        if case .presenting = self { return true }
+        return false
+    }
+
+    var allowsAutomaticConnection: Bool { !waitingForPicker && self != .authorizationRequired }
+}
+
+extension GlassesRuntime {
+    private static let pendingMigration = "accessory.setupRequested"
+    private static let systemAccessory = "accessory.managed"
+    private static let revokedAccessory = "accessory.revoked"
+
+    /// Migration has to be presented before this process creates a CBCentralManager.
+    /// A Bluetooth restoration launch must never wait for a scene or an onscreen picker.
+    func restoreSystemSetup(_ saved: Registration, allowMigration: Bool) {
+        guard saved.confirmed else {
+            state.systemSetup = .unavailable
+            return
+        }
+        if defaults.string(forKey: Self.revokedAccessory) == saved.id.uuidString {
+            state.systemSetup = .authorizationRequired
+            state.connection = .disconnected(saved.name)
+            publish()
+        } else if defaults.string(forKey: Self.systemAccessory) == saved.id.uuidString {
+            state.systemSetup = .managed
+        } else if defaults.string(forKey: Self.pendingMigration) == saved.id.uuidString {
+            if allowMigration {
+                defaults.removeObject(forKey: Self.pendingMigration)
+                state.systemSetup = .presenting(.init(id: saved.id, name: saved.name))
+                state.connection = .disconnected(saved.name)
+                // A background-only launch might never present a SwiftUI scene.
+                migrationDeadline = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(8)) } catch { return }
+                    await self?.completeAccessoryMigration(id: saved.id, authorized: false)
+                }
+                publish()
+            } else {
+                state.systemSetup = .scheduled
+            }
+        } else {
+            state.systemSetup = .available
+        }
+    }
+
+    public func scheduleAccessoryMigration(_ wanted: Bool) {
+        guard active, let registeredPeer, state.systemSetup == .available || state.systemSetup == .scheduled else {
+            return
+        }
+        if wanted {
+            defaults.set(registeredPeer.uuidString, forKey: Self.pendingMigration)
+        } else {
+            defaults.removeObject(forKey: Self.pendingMigration)
+        }
+        state.systemSetup = wanted ? .scheduled : .available
+        publish()
+    }
+
+    public func beginAccessoryMigration(id: UUID) -> Bool {
+        guard case .presenting(let peer) = state.systemSetup, peer.id == id else { return false }
+        migrationDeadline?.cancel()
+        migrationDeadline = nil
+        return true
+    }
+
+    public func completeAccessoryMigration(id: UUID, authorized: Bool) {
+        guard !Task.isCancelled, case .presenting(let peer) = state.systemSetup, peer.id == id else { return }
+        migrationDeadline?.cancel()
+        migrationDeadline = nil
+        state.systemSetup = .available
+        if authorized { confirmSystemAccessory(id) }
+        reconnect()
+    }
+
+    public func confirmSystemAccessory(_ id: UUID) {
+        guard registeredPeer == id, !state.systemSetup.waitingForPicker else { return }
+        defaults.removeObject(forKey: Self.pendingMigration)
+        defaults.removeObject(forKey: Self.revokedAccessory)
+        defaults.set(id.uuidString, forKey: Self.systemAccessory)
+        state.systemSetup = .managed
+        publish()
+    }
+
+    public func reconcileSystemAccessories(_ authorized: Set<UUID>) {
+        guard let registeredPeer, state.systemSetup == .managed, !authorized.contains(registeredPeer) else {
+            return
+        }
+        systemAccessoryRemoved(registeredPeer)
+    }
+
+    public func systemAccessoryRemoved(_ id: UUID) {
+        guard registeredPeer == id, state.systemSetup == .managed else { return }
+        defaults.set(id.uuidString, forKey: Self.revokedAccessory)
+        defaults.removeObject(forKey: Self.systemAccessory)
+        state.systemSetup = .authorizationRequired
+        cancelSelection(id)
+        if walk != nil { stopWalk() }
+        report("iOS removed access to these glasses. Use Find Nearby Glasses to authorize them again.")
+    }
+}

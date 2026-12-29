@@ -23,6 +23,7 @@ public actor GlassesRuntime {
     var device: DeviceSession?
     var verification: Task<Void, Never>?
     var initialSync: Task<Void, Never>?
+    var migrationDeadline: Task<Void, Never>?
     var dashboardRequest: DashboardRequest?
     var pendingClock: Link?
     var wakes: [WakeRequest] = []
@@ -92,7 +93,7 @@ public actor GlassesRuntime {
 
     nonisolated var output: AsyncStream<LinkCommand> { commands.stream }
 
-    func start() {
+    func start(allowMigration: Bool = false) {
         restoreAnswerSettings()
         startRecorder()
         restoringAccount = true
@@ -100,7 +101,7 @@ public actor GlassesRuntime {
         do {
             if let saved = try keychain.read(.registration, as: Registration.self) {
                 guard saved.address.count == 6, saved.client.count == 6 else { throw WireError.malformed }
-                restore(saved)
+                restore(saved, allowMigration: allowMigration)
             }
         } catch {
             report("Unable to read registration. " + error.localizedDescription)
@@ -109,12 +110,13 @@ public actor GlassesRuntime {
         restoreRecordingPreferences()
     }
 
-    func restore(_ saved: Registration) {
+    func restore(_ saved: Registration, allowMigration: Bool = false) {
         registration = saved
         restoreLifeLog(for: saved.id)
         restoreAnswerPermission(for: saved.id)
         restoreRewind(for: saved.id)
         restoreMuse(for: saved.id)
+        restoreSystemSetup(saved, allowMigration: allowMigration)
         if saved.confirmed {
             reconnect()
         } else {
@@ -163,7 +165,7 @@ public actor GlassesRuntime {
     }
 
     public func findGlasses() {
-        guard device == nil else { return }
+        guard device == nil, state.systemSetup.allowsAutomaticConnection else { return }
         cancelRetry()
         state.issue = nil
         state.nearby.removeAll()
@@ -180,7 +182,9 @@ public actor GlassesRuntime {
     }
 
     public func pair(_ peer: Peer) {
-        guard device == nil, state.nearby.contains(peer) else { return }
+        guard device == nil, state.systemSetup.allowsAutomaticConnection, state.nearby.contains(peer) else {
+            return
+        }
         guard registration == nil || registration?.id == peer.id else {
             report(PairingError.differentGlasses.localizedDescription)
             return
@@ -194,7 +198,8 @@ public actor GlassesRuntime {
     public func setUpAccessory(id: UUID, name: String) async throws -> Data {
         try Task.checkCancellation()
         guard registration == nil || registration?.id == id else { throw PairingError.differentGlasses }
-        guard device == nil, selected == nil, !name.isEmpty else { throw PairingError.unexpectedState }
+        guard device == nil, selected == nil, !state.systemSetup.waitingForPicker, !name.isEmpty
+        else { throw PairingError.unexpectedState }
         let peer = Peer(id: id, name: registration?.name ?? name)
         selected = peer
         connect(peer)
@@ -215,7 +220,7 @@ public actor GlassesRuntime {
         throw CancellationError()
     }
 
-    private func cancelSelection(_ id: UUID) {
+    func cancelSelection(_ id: UUID) {
         if let device { request(.cancel(device.id)) } else { request(.cancelSelection(id)) }
         endConnection()
     }
@@ -227,7 +232,7 @@ public actor GlassesRuntime {
     }
 
     public func reconnect() {
-        guard let registration else { return }
+        guard state.systemSetup.allowsAutomaticConnection, let registration else { return }
         if case .waiting = state.connection { request(.cancelSelection(registration.id)) }
         if let device {
             guard device.isReady else { return }
@@ -327,7 +332,9 @@ public actor GlassesRuntime {
             stopSearching()
             if state.nearby.isEmpty { report("No glasses found. Put your glasses in pairing mode and try again.") }
         case .opened(let id, let peer):
-            guard peer.id == (selected?.id ?? registration?.id) else {
+            guard selected != nil || state.systemSetup.allowsAutomaticConnection,
+                peer.id == (selected?.id ?? registration?.id)
+            else {
                 request(.cancel(id))
                 return
             }
@@ -342,7 +349,9 @@ public actor GlassesRuntime {
             log("BLE connected. Verifying registration")
             armDeadline(id: id, seconds: selected != nil ? 60 : 12)
         case .failed(let peer, let issue):
-            guard device == nil, peer.id == (selected?.id ?? registration?.id) else { return }
+            guard device == nil, selected != nil || state.systemSetup.allowsAutomaticConnection,
+                peer.id == (selected?.id ?? registration?.id)
+            else { return }
             endConnection()
             scheduleRetry()
             report(issue)
@@ -402,6 +411,7 @@ public actor GlassesRuntime {
         case .save(let record):
             try keychain.save(record, for: .registration)
             registration = record
+            if record.confirmed { restoreSystemSetup(record, allowMigration: false) }
         case .bond:
             log("Requesting iOS pairing")
             request(.bond(id))
@@ -493,7 +503,8 @@ public actor GlassesRuntime {
     }
 
     private func scheduleRetry() {
-        guard registration?.confirmed == true, !bluetoothUnavailable else { return }
+        guard registration?.confirmed == true, !bluetoothUnavailable, state.systemSetup.allowsAutomaticConnection
+        else { return }
         cancelRetry()
         let delay = retryDelay
         retryDelay = min(60, delay * 2)
