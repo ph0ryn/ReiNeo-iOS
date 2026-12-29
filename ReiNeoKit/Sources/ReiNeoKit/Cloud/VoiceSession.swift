@@ -24,9 +24,18 @@ struct TranslationRoute: Sendable {
 
     init(capabilities: Data, route: Data, mode: String = "TRANSLATION") throws {
         let options = try CloudAccount.response(capabilities, business: true, failure: .invalidResponse)
-        guard let defaults = options["default"] as? [String: Any],
-            let vendor = defaults[mode] as? String, !vendor.isEmpty
+        let selected: String?
+        switch options["default"] {
+        case let vendor as String: selected = vendor
+        case let byMode as [String: Any]: selected = byMode[mode] as? String
+        default: throw CloudError.invalidResponse
+        }
+        guard let vendor = selected, !vendor.isEmpty,
+            vendor == vendor.trimmingCharacters(in: .whitespacesAndNewlines)
         else { throw CloudError.invalidResponse }
+        if let engines = options["engines"] as? [String], !engines.contains(vendor) {
+            throw CloudError.invalidResponse
+        }
         let resolved = try CloudAccount.response(route, business: true, failure: .invalidResponse)
         guard let destinations = resolved["translationEndpoint"] as? [String], let destination = destinations.first
         else {

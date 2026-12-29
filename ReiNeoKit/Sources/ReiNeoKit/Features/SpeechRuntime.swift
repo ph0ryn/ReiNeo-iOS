@@ -3,6 +3,7 @@ import Foundation
 public struct SpeechPreferences: Codable, Sendable, Equatable {
     public var allowTranslation = false
     public var allowCaptions = false
+    public var captionInterimText = true
     public var allowAssistant = false
     public var translation = CaptionSettings()
     fileprivate var authorizedGlasses: UUID?
@@ -14,6 +15,7 @@ public struct SpeechPreferences: Codable, Sendable, Equatable {
         allowAssistant = try values.decode(Bool.self, forKey: .allowAssistant)
         translation = try values.decode(CaptionSettings.self, forKey: .translation)
         allowCaptions = try values.decodeIfPresent(Bool.self, forKey: .allowCaptions) ?? false
+        captionInterimText = try values.decodeIfPresent(Bool.self, forKey: .captionInterimText) ?? true
         authorizedGlasses = try values.decodeIfPresent(UUID.self, forKey: .authorizedGlasses)
     }
 

@@ -27,7 +27,11 @@ extension GlassesInfo {
 
 extension GlassesRuntime {
     private func captionSettings(_ only: Bool) -> CaptionSettings? {
-        if only { return state.account.voice.map { CaptionSettings(transcribing: $0) } }
+        if only {
+            return state.account.voice.map {
+                CaptionSettings(transcribing: $0, interimText: state.speech.preferences.captionInterimText)
+            }
+        }
         return state.speech.preferences.translation
     }
 
@@ -195,12 +199,14 @@ extension GlassesRuntime {
         case .finished: endTranslation(reason: 2)
         case .caption(let incoming):
             let settings = captions.settings
+            let complete = incoming.isComplete(captionsOnly: settings.captionsOnly)
+            guard settings.interimText || complete else { return }
             do {
                 // A new service connection can restart round numbering in the same glasses session.
                 guard !incoming.round.isEmpty else { throw VoiceFailure.badReply }
                 let line = CaptionLine(
                     round: "\(captions.streamIndex)-\(incoming.round)", original: incoming.original,
-                    translation: settings.captionsOnly ? "" : incoming.translation, final: incoming.final,
+                    translation: settings.captionsOnly ? "" : incoming.translation, final: complete,
                     label: incoming.label)
                 guard
                     let message = try captions.stream.render(
@@ -208,7 +214,7 @@ extension GlassesRuntime {
                 else { return }
                 sendSpeech(19, on: captions.link, message)
                 state.speech.translation?.line = line
-                if line.final && !line.original.isEmpty && (settings.captionsOnly || !line.translation.isEmpty) {
+                if line.final {
                     let now = Date()
                     archive { try await $0.saveCaption(line, to: session.id, settings: settings, at: now) }
                 }

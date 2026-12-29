@@ -68,7 +68,12 @@ struct CaptionProtocolTests {
         let classic = try #require(classicMessage)
         #expect(classic.type == 15)
         #expect(try classic.object().nested("content")?["target_translation"] as? String == "はい")
-        #expect(stream.completed == [final, line])
+        #expect(try body.nested("content")?["source_transcript"] as? String == final.original)
+        #expect(try body.nested("content")?["target_translation"] as? String == final.translation)
+        #expect(try classic.object().nested("content")?["source_transcript"] as? String == line.original)
+        #expect(stream.confirmed == [final.id, line.id])
+        let third = CaptionLine(round: "three", original: "New", translation: "", final: false)
+        #expect(try stream.render(third, bilingual: true)?.object().nested("content")?["segment_id"] as? Int == 2)
     }
 
     @Test func controlsAndAssistantWakesRecognizeDedicatedAndSharedInput() throws {

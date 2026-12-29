@@ -15,6 +15,25 @@ private actor VoiceInbox {
 }
 
 struct VoiceSessionTests {
+    @Test func modeSpecificCatalogCanReturnANameOrAnExplicitModeMapping() throws {
+        let route = Data(
+            #"{"code":0,"data":{"accessMode":"DIRECT","translationEndpoint":["https://xr-api-eu-p.rayneo.com"]}}"#
+                .utf8)
+        func choose(_ options: String) throws -> String {
+            let catalog = Data(#"{"code":0,"data":\#(options)}"#.utf8)
+            return try TranslationRoute(capabilities: catalog, route: route, mode: "TRANSCRIPTION").engine.vendor
+        }
+        #expect(try choose(#"{"default":"SONIOX_ASR","engines":["SONIOX_ASR","AZURE"]}"#) == "SONIOX_ASR")
+        #expect(try choose(#"{"default":{"TRANSCRIPTION":"AZURE"}}"#) == "AZURE")
+        for broken in [
+            #"{"default":{"TRANSLATION":"SONIOX"}}"#,
+            #"{"default":"SONIOX_ASR","engines":["AZURE"]}"#,
+            #"{"default":"  "}"#, #"{"default":23}"#,
+        ] {
+            #expect(throws: CloudError.invalidResponse) { try choose(broken) }
+        }
+    }
+
     let settings = CaptionSettings()
     let engine = TranslationEngine(vendor: "SONIOX", access: .direct, token: "route")
 

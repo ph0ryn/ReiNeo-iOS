@@ -128,7 +128,7 @@ struct VoiceWire: Sendable {
             config.integer(10, engine.access.rawValue)
             config.string(11, engine.token)
             config.string(12, engine.vendor)
-            config.string(13, "partial")
+            config.string(13, settings.interimText ? "partial" : "stable")
             body.integer(2, UInt32(1))
             body.blob(3, config)
         case .recognition, .answers:

@@ -158,8 +158,10 @@ struct TranslationView: View {
                         LabeledContent(
                             "Voice Language", value: model.state.account.voice.map(languageName) ?? "Account")
                     }
+                    Toggle("Show Interim Text", isOn: model.speechPreference(\.captionInterimText))
+                        .accessibilityIdentifier("captions-interim-text")
                 } footer: {
-                    Text("Your glasses show what’s said in the selected language.")
+                    Text("Interim captions update as you speak. Turn this off to see only complete phrases.")
                 }
             } else {
                 Section {
@@ -172,10 +174,10 @@ struct TranslationView: View {
                 }
                 Section {
                     Toggle("Show Original Text", isOn: model.speechPreference(\.translation.bilingual))
+                    Toggle("Show Interim Text", isOn: model.speechPreference(\.translation.interimText))
+                        .accessibilityIdentifier("translation-interim-text")
                 } footer: {
-                    Text(
-                        options.bilingual
-                            ? "Show both languages on the glasses." : "Show only the translation on the glasses.")
+                    Text("Interim text can change as you speak. Only complete translations are saved.")
                 }
             }
             Section {

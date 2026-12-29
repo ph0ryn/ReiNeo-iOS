@@ -4,6 +4,7 @@ public struct CaptionSettings: Codable, Sendable, Equatable {
     public var source: String
     public var target: String
     public var bilingual: Bool
+    public var interimText = true
     public let captionsOnly: Bool
 
     public init(source: String = "en-US", target: String = "ja-JP", bilingual: Bool = true) {
@@ -13,10 +14,11 @@ public struct CaptionSettings: Codable, Sendable, Equatable {
         captionsOnly = false
     }
 
-    public init(transcribing language: String) {
+    public init(transcribing language: String, interimText: Bool = true) {
         source = language
         target = language
         bilingual = false
+        self.interimText = interimText
         captionsOnly = true
     }
 
@@ -25,6 +27,7 @@ public struct CaptionSettings: Codable, Sendable, Equatable {
         source = try values.decode(String.self, forKey: .source)
         target = try values.decode(String.self, forKey: .target)
         bilingual = try values.decode(Bool.self, forKey: .bilingual)
+        interimText = try values.decodeIfPresent(Bool.self, forKey: .interimText) ?? true
         captionsOnly = try values.decodeIfPresent(Bool.self, forKey: .captionsOnly) ?? false
     }
 
@@ -162,6 +165,10 @@ public struct CaptionLine: Codable, Sendable, Equatable, Identifiable {
     public let final: Bool
     public var label: Int = 0
     public var id: String { "\(label)/\(round)" }
+
+    func isComplete(captionsOnly: Bool) -> Bool {
+        final && !original.isEmpty && (captionsOnly || !translation.isEmpty)
+    }
 }
 
 struct CaptionStream {
@@ -169,8 +176,8 @@ struct CaptionStream {
     private(set) var revision: Int?
     private var sequence: Int?
     private var segments: [String: Int] = [:]
-    private var confirmed: Set<String> = []
-    private(set) var completed: [CaptionLine] = []
+    private var nextSegment = 1
+    private(set) var confirmed: Set<String> = []
 
     init(sid: String) { self.sid = sid }
 
@@ -193,7 +200,7 @@ struct CaptionStream {
             line.original.utf8.count <= 8192, line.translation.utf8.count <= 8192
         else { throw WireError.malformed }
         guard !confirmed.contains(line.id), !line.original.isEmpty || !line.translation.isEmpty else { return nil }
-        let finished = line.final && !line.original.isEmpty && (captionsOnly || !line.translation.isEmpty)
+        let finished = line.isComplete(captionsOnly: captionsOnly)
         var content: [String: Any] = [
             "source_transcript": line.original, "target_translation": line.translation,
             "label": line.label, "round_id": line.round,
@@ -202,7 +209,10 @@ struct CaptionStream {
         if let revision { json["stream_revision"] = revision }
         let segmented = bilingual || captionsOnly
         if segmented {
-            if segments[line.id] == nil { segments[line.id] = segments.count + 1 }
+            if segments[line.id] == nil {
+                segments[line.id] = nextSegment
+                nextSegment += 1
+            }
             content["segment_id"] = segments[line.id]
             json["display_mode"] = captionsOnly ? 1 : 2
             json["mode_revision"] = 1
@@ -214,7 +224,7 @@ struct CaptionStream {
         let outgoing = try Message(type: type, object: json)
         guard outgoing.encoded.count <= 65531 else { throw WireError.tooLarge }
         if finished {
-            completed.append(line)
+            segments[line.id] = nil
             confirmed.insert(line.id)
         }
         return outgoing

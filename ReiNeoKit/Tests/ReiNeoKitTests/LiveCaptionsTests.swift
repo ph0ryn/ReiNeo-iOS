@@ -4,6 +4,8 @@ import Testing
 @testable import ReiNeoKit
 
 extension GlassesRuntime {
+    func setCaptionUpdatesForTest(_ enabled: Bool) { state.speech.preferences.captionInterimText = enabled }
+
     func allowOnlySubtitlesForTest() {
         state.speech.preferences.allowCaptions = true
         state.speech.preferences.allowTranslation = false
@@ -11,6 +13,32 @@ extension GlassesRuntime {
 }
 
 struct LiveCaptionsTests {
+    @Test func finalOnlyCaptionsRequestStableResultsAndIgnoreUnexpectedPartials() async throws {
+        let fixture = SpeechRuntimeTests()
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
+        let g = try await fixture.setup()
+        await g.runtime.allowOnlySubtitlesForTest()
+        await g.runtime.setCaptionUpdatesForTest(false)
+        try await g.receive(19, start.encoded)
+        let run = try await fixture.service.call(0)
+        guard case .translation(let options) = run.plan else {
+            Issue.record("Wrong voice service")
+            return
+        }
+        let voice = VoiceWire(
+            service: .translation(options, .init(vendor: "AZURE", access: .direct, token: "")), language: "ja-JP",
+            account: "account")
+        let config = try Protobuf(Protobuf(Protobuf(voice.config()).bytes(7)).bytes(3))
+        #expect(try config.text(13) == "stable")
+        await run.emit(.ready)
+        await run.emit(.caption(.init(round: "1", original: "こん", translation: "", final: false)))
+        #expect(await g.runtime.state.speech.translation?.line == nil)
+        await run.emit(.caption(.init(round: "1", original: "こんにちは", translation: "", final: true)))
+        #expect(await g.runtime.state.speech.translation?.line?.original == "こんにちは")
+        await g.runtime.stopTranslation()
+        #expect(try await g.runtime.conversations().first?.entries.count == 1)
+    }
+
     private let settings = CaptionSettings(transcribing: "ja-JP")
     private let start = Message(
         type: 1, text: #"{"sid":"subtitles","trigger":2,"settings":{"mode":"transcription"}}"#)

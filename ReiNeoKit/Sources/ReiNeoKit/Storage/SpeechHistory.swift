@@ -68,7 +68,7 @@ actor SpeechHistory {
     }
 
     func saveCaption(_ line: CaptionLine, to session: UUID, settings: CaptionSettings, at date: Date) throws {
-        guard line.final, !line.original.isEmpty, settings.captionsOnly || !line.translation.isEmpty else { return }
+        guard line.isComplete(captionsOnly: settings.captionsOnly) else { return }
         try store(
             SpokenTurn(
                 session: session, kind: settings.captionsOnly ? .captions : .translation, round: line.id,
