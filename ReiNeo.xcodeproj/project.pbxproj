@@ -14,6 +14,7 @@
             isa = PBXGroup;
             children = (
                 A00000000000000000000004 /* ReiNeo */,
+                B00000000000000000000001 /* ReiNeoUITests */,
                 A00000000000000000000005 /* ReiNeoKit */,
                 A00000000000000000000006 /* ReiNeo.xcconfig */,
                 A00000000000000000000007 /* Info.plist */,
@@ -21,7 +22,28 @@
             );
             sourceTree = "<group>";
         };
-        A00000000000000000000009 /* Products */ = {isa = PBXGroup; children = (A00000000000000000000003,); name = Products; sourceTree = "<group>"; };
+        A00000000000000000000009 /* Products */ = {isa = PBXGroup; children = (A00000000000000000000003,B00000000000000000000002,); name = Products; sourceTree = "<group>"; };
+        B00000000000000000000001 /* ReiNeoUITests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = ReiNeoUITests; sourceTree = "<group>"; };
+        B00000000000000000000002 /* ReiNeoUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ReiNeoUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+        B00000000000000000000003 /* ReiNeoUITests */ = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = B00000000000000000000004;
+            buildPhases = (B00000000000000000000005,);
+            buildRules = ();
+            dependencies = (B00000000000000000000006,);
+            fileSystemSynchronizedGroups = (B00000000000000000000001,);
+            name = ReiNeoUITests;
+            packageProductDependencies = ();
+            productName = ReiNeoUITests;
+            productReference = B00000000000000000000002;
+            productType = "com.apple.product-type.bundle.ui-testing";
+        };
+        B00000000000000000000004 = {isa = XCConfigurationList; buildConfigurations = (B00000000000000000000008,B00000000000000000000009,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+        B00000000000000000000005 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        B00000000000000000000006 = {isa = PBXTargetDependency; target = A00000000000000000000010; targetProxy = B00000000000000000000007; };
+        B00000000000000000000007 = {isa = PBXContainerItemProxy; containerPortal = A00000000000000000000015; proxyType = 1; remoteGlobalIDString = A00000000000000000000010; remoteInfo = ReiNeo; };
+        B00000000000000000000008 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; PRODUCT_BUNDLE_IDENTIFIER = dev.ph0ryn.ReiNeoUITests; PRODUCT_NAME = "$(TARGET_NAME)"; TARGETED_DEVICE_FAMILY = 1; TEST_TARGET_NAME = ReiNeo;}; name = Debug; };
+        B00000000000000000000009 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; PRODUCT_BUNDLE_IDENTIFIER = dev.ph0ryn.ReiNeoUITests; PRODUCT_NAME = "$(TARGET_NAME)"; TARGETED_DEVICE_FAMILY = 1; TEST_TARGET_NAME = ReiNeo;}; name = Release; };
         A00000000000000000000010 /* ReiNeo */ = {
             isa = PBXNativeTarget;
             buildConfigurationList = A00000000000000000000011;
@@ -52,7 +74,7 @@
             productRefGroup = A00000000000000000000009;
             projectDirPath = "";
             projectRoot = "";
-            targets = (A00000000000000000000010,);
+            targets = (A00000000000000000000010,B00000000000000000000003,);
         };
         A00000000000000000000016 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000018, A00000000000000000000019,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
         A00000000000000000000011 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000020, A00000000000000000000021,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };

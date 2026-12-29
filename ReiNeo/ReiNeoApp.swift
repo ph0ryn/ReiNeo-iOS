@@ -20,7 +20,9 @@ struct ReiNeoApp: App {
 final class AppDelegate: NSObject, UIApplicationDelegate {
     let controller = GlassesController()
 
-    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+    func application(
+        _ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?
+    ) -> Bool {
         controller.start()
         return true
     }

@@ -1,0 +1,266 @@
+import ReiNeoKit
+import SwiftUI
+
+struct GlassesView: View {
+    @Environment(GlassesModel.self) private var model
+    @State private var pairing = false
+
+    var body: some View {
+        Group {
+            if let name = model.state.connection.name {
+                dashboard(name)
+            } else {
+                PairingIntro { pairing = true }
+            }
+        }
+        .navigationTitle("Glasses")
+        .toolbar {
+            if model.connected {
+                ToolbarItem(placement: .topBarTrailing) { RefreshButton() }
+            }
+        }
+        .sheet(isPresented: $pairing, onDismiss: { Task { await model.runtime.stopSearching() } }) {
+            NearbyView()
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+    }
+
+    private func dashboard(_ name: String) -> some View {
+        List {
+            Section {
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack(alignment: .center) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(name).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+                            status
+                        }
+                        Spacer()
+                        if !model.connected {
+                            switch model.state.connection {
+                            case .connecting, .authenticating: ProgressView()
+                            default: EmptyView()
+                            }
+                        }
+                    }
+                    if model.connected {
+                        BatteryView()
+                    } else if case .disconnected = model.state.connection {
+                        Button("Reconnect", systemImage: "arrow.clockwise") {
+                            Task { await model.runtime.reconnect() }
+                        }
+                        .buttonStyle(.glassProminent)
+                    }
+                }
+                .padding(.vertical, 10)
+                NavigationLink {
+                    ConnectionView(repair: { pairing = true })
+                } label: {
+                    Label("Connection Details", systemImage: "antenna.radiowaves.left.and.right")
+                }
+            }
+            if model.connected {
+                Section {
+                    NavigationLink {
+                        DisplayView()
+                    } label: {
+                        LabeledContent {
+                            if let level = model.info.brightness {
+                                Text(model.info.automatic == true ? "Auto · \(level)" : "\(level)")
+                            }
+                        } label: {
+                            RowLabel("Brightness", "sun.max.fill", .orange)
+                        }
+                    }
+                    FocusControl()
+                }
+            }
+            Section {
+                NavigationLink {
+                    ToDoView()
+                } label: {
+                    RowLabel("To-Dos", "checklist", .blue)
+                }
+                .disabled(!model.connected)
+                NavigationLink {
+                    StorageView()
+                } label: {
+                    RowLabel("Storage & Logs", "internaldrive.fill", .indigo)
+                }
+            }
+        }
+        .refreshable { await model.runtime.refresh() }
+    }
+
+    private var status: some View {
+        HStack(spacing: 7) {
+            Circle()
+                .fill(model.connected ? Color.green : Color.secondary)
+                .frame(width: 8, height: 8)
+                .accessibilityHidden(true)
+            switch model.state.connection {
+            case .connected: Text("Connected")
+            case .connecting: Text("Connecting automatically…")
+            case .authenticating: Text("Verifying registration…")
+            default:
+                if model.state.retryAt != nil {
+                    Text("Waiting to reconnect")
+                } else {
+                    Text("Disconnected")
+                }
+            }
+        }
+        .foregroundStyle(.secondary)
+        .font(.subheadline)
+    }
+}
+
+private struct BatteryView: View {
+    @Environment(GlassesModel.self) private var model
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let level = model.info.battery {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        percentage(level)
+                        batteryStatus
+                    }
+                    VStack(alignment: .leading) {
+                        percentage(level)
+                        batteryStatus
+                    }
+                }
+                ProgressView(value: Double(level), total: 100)
+                    .tint(level <= 10 ? .red : level <= 20 ? .orange : .green)
+                    .scaleEffect(x: 1, y: 1.6)
+                    .accessibilityHidden(true)
+                if let level = model.info.caseBattery {
+                    LabeledContent("Charging Case", value: "\(level)%").font(.subheadline)
+                }
+            } else {
+                ProgressView("Reading battery…")
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func percentage(_ value: Int) -> some View {
+        Text("\(value)%")
+            .font(.system(.largeTitle, design: .rounded, weight: .semibold))
+            .contentTransition(.numericText())
+            .monospacedDigit()
+    }
+
+    @ViewBuilder private var batteryStatus: some View {
+        Group {
+            switch model.info.charging {
+            case true: Label("Charging", systemImage: "bolt.fill")
+            case false: Text("Not charging")
+            default: Text("Battery")
+            }
+        }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+    }
+}
+
+private struct PairingIntro: View {
+    let find: () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 22) {
+                ZStack {
+                    ForEach(0..<3) { index in
+                        Circle()
+                            .stroke(.blue.opacity(0.22 - Double(index) * 0.06), lineWidth: 1.5)
+                            .frame(width: CGFloat(102 + index * 38))
+                    }
+                    Image(systemName: "antenna.radiowaves.left.and.right")
+                        .font(.system(size: 46, weight: .medium))
+                        .foregroundStyle(.blue.gradient)
+                }
+                .accessibilityHidden(true)
+                .frame(height: 184)
+                VStack(spacing: 12) {
+                    Text("Connect Your RayNeo iO")
+                        .font(.title2.bold())
+                    Text(
+                        "Open the arms of your glasses and keep them near this iPhone. Turn on Bluetooth to get started."
+                    )
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .multilineTextAlignment(.center)
+                Button(action: find) {
+                    Label("Find Nearby Glasses", systemImage: "magnifyingglass")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                }
+                .buttonStyle(.glassProminent)
+                .controlSize(.large)
+                .padding(.top, 4)
+                Text("Pairing works without signing in.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 30)
+            .padding(.vertical, 36)
+            .frame(maxWidth: 480)
+            .frame(maxWidth: .infinity)
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+    }
+}
+
+private struct NearbyView: View {
+    @Environment(GlassesModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if model.state.connection == .scanning {
+                    Section {
+                        ForEach(model.state.nearby) { peer in
+                            Button {
+                                Task { await model.runtime.pair(peer) }
+                            } label: {
+                                HStack {
+                                    Label(peer.name, systemImage: "dot.radiowaves.left.and.right")
+                                    Spacer()
+                                    Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                                }
+                            }
+                        }
+                        HStack(spacing: 12) {
+                            ProgressView()
+                            Text("Searching nearby…").foregroundStyle(.secondary)
+                        }
+                    } footer: {
+                        Text("Choose your glasses, then approve the Bluetooth pairing request if one appears.")
+                    }
+                } else if let issue = model.state.issue {
+                    Text(issue)
+                    Button("Search Again") { Task { await model.runtime.findGlasses() } }
+                } else {
+                    ProgressView("Connecting…")
+                }
+            }
+            .navigationTitle("Nearby Glasses")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close", systemImage: "xmark") { dismiss() }
+                }
+            }
+        }
+        .task { await model.runtime.findGlasses() }
+        .onChange(of: model.state.connection) {
+            if case .connecting = model.state.connection { dismiss() }
+            if model.connected { dismiss() }
+        }
+    }
+}

@@ -1,59 +1,107 @@
 import ReiNeoKit
 import SwiftUI
 
-struct RootView: View {
+@Observable
+final class GlassesModel {
     let runtime: GlassesRuntime
-    @State private var state = GlassesState()
+    private(set) var state = GlassesState()
+
+    init(runtime: GlassesRuntime) { self.runtime = runtime }
+
+    func observe() async {
+        for await next in await runtime.updates() {
+            guard !Task.isCancelled else { return }
+            state = next
+        }
+    }
+
+    var info: GlassesInfo { state.info }
+    var connected: Bool { state.connection.ready }
+    var canEdit: Bool { connected && state.pendingChange == nil }
+
+    func apply(_ change: DeviceChange) {
+        Task { await runtime.change(change) }
+    }
+}
+
+struct RootView: View {
+    @State private var model: GlassesModel
+
+    init(runtime: GlassesRuntime) {
+        _model = State(initialValue: GlassesModel(runtime: runtime))
+    }
 
     var body: some View {
         TabView {
             Tab("Glasses", systemImage: "eyeglasses") {
-                NavigationStack {
-                    List {
-                        switch state.connection {
-                        case .unpaired: Button("Find Nearby Glasses") { Task { await runtime.findGlasses() } }
-                        case .scanning:
-                            ProgressView("Searching…")
-                            ForEach(state.nearby) { peer in
-                                Button(peer.name) { Task { await runtime.pair(peer) } }
-                            }
-                        case .connecting(let name): LabeledContent(name, value: "Connecting")
-                        case .authenticating(let name): LabeledContent(name, value: "Verifying")
-                        case .connected(let name):
-                            LabeledContent(name, value: "Connected")
-                            Button("Refresh") { Task { await runtime.refresh() } }
-                            Button("Connect MFi Accessory") { Task { await runtime.pairAccessory() } }
-                        case .disconnected(let name):
-                            LabeledContent(name, value: "Disconnected")
-                            Button("Reconnect") { Task { await runtime.reconnect() } }
-                        }
-                        if let issue = state.issue { Text(issue).foregroundStyle(.red) }
-                        Section("Activity") {
-                            ForEach(state.diagnostics.reversed()) { event in
-                                Text(event.message).font(.footnote)
-                            }
-                        }
-                    }
-                    .navigationTitle("Glasses")
-                }
+                NavigationStack { GlassesView() }
             }
-            Tab("Launcher", systemImage: "square.grid.2x2") {
-                NavigationStack {
-                    ContentUnavailableView("Connect Your Glasses", systemImage: "square.grid.2x2")
-                        .navigationTitle("Launcher")
-                }
+            Tab("Launcher", systemImage: "square.grid.2x2.fill") {
+                NavigationStack { LauncherView() }
             }
-            Tab("Settings", systemImage: "gearshape") {
-                NavigationStack {
-                    Form { LabeledContent("App", value: "ReiNeo") }
-                        .navigationTitle("Settings")
-                }
+            Tab("Settings", systemImage: "gearshape.fill") {
+                NavigationStack { SettingsView() }
             }
         }
-        .task {
-            for await update in await runtime.updates() {
-                state = update
+        .environment(model)
+        .task { await model.observe() }
+        .safeAreaInset(edge: .top) {
+            if let issue = model.state.issue {
+                HStack(spacing: 12) {
+                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+                    Text(issue).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+                    Button("Dismiss", systemImage: "xmark") {
+                        Task { await model.runtime.dismissIssue() }
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.plain)
+                    .frame(minWidth: 34, minHeight: 44)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 4)
+                .glassEffect(.regular, in: .rect(cornerRadius: 24))
+                .padding(.horizontal)
             }
         }
     }
+}
+
+struct RowLabel: View {
+    let title: String
+    let icon: String
+    let color: Color
+
+    init(_ title: String, _ icon: String, _ color: Color) {
+        self.title = title
+        self.icon = icon
+        self.color = color
+    }
+
+    var body: some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(systemName: icon)
+                .symbolRenderingMode(.hierarchical)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .background(color.gradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+struct RefreshButton: View {
+    @Environment(GlassesModel.self) private var model
+
+    var body: some View {
+        Button("Refresh", systemImage: "arrow.clockwise") {
+            Task { await model.runtime.refresh() }
+        }
+        .disabled(!model.canEdit)
+    }
+}
+
+func languageName(_ code: String) -> String {
+    Locale(identifier: "en").localizedString(forIdentifier: code) ?? code
 }

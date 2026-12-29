@@ -1,0 +1,187 @@
+import ReiNeoKit
+import SwiftUI
+
+struct SettingsView: View {
+    @Environment(GlassesModel.self) private var model
+
+    var body: some View {
+        Form {
+            Section {
+                NavigationLink {
+                    AccountView()
+                } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: "person.crop.circle.fill")
+                            .font(.system(size: 46))
+                            .symbolRenderingMode(.hierarchical)
+                            .foregroundStyle(.blue.gradient)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("RayNeo Account").font(.headline)
+                            Text(model.state.account.email ?? "Sign in for voice services")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                }
+                .accessibilityIdentifier("account")
+            }
+            Section("Speech") {
+                NavigationLink {
+                    VoiceLanguageView()
+                } label: {
+                    LabeledContent {
+                        if let code = model.state.account.voice {
+                            Text(languageName(code))
+                        } else {
+                            Text("Account")
+                        }
+                    } label: {
+                        RowLabel("Voice Language", "waveform", .purple)
+                    }
+                }
+                .accessibilityIdentifier("voice-language")
+            }
+            Section {
+                NavigationLink {
+                    DisplayView()
+                } label: {
+                    RowLabel("Display & Brightness", "sun.max.fill", .blue)
+                }
+                NavigationLink {
+                    MotionView()
+                } label: {
+                    RowLabel("Crown & Gestures", "digitalcrown.horizontal.press.fill", .orange)
+                }
+                NavigationLink {
+                    GlassesLanguageView()
+                } label: {
+                    RowLabel("Glasses Language", "globe", .teal)
+                }
+                NavigationLink {
+                    PrivacyView()
+                } label: {
+                    RowLabel("Microphone & Voice Wake", "mic.fill", .red)
+                }
+                FocusControl()
+            } header: {
+                Text("Glasses")
+            } footer: {
+                if !model.connected { Text("Connect your glasses to change these settings.") }
+            }
+            .disabled(!model.connected)
+            Section {
+                NavigationLink {
+                    StorageView()
+                } label: {
+                    RowLabel("Storage & Logs", "internaldrive.fill", .indigo)
+                }
+                NavigationLink {
+                    ActivityView()
+                } label: {
+                    RowLabel("Connection Activity", "waveform.path.ecg", .green)
+                }
+            }
+        }
+        .navigationTitle("Settings")
+        .toolbar { if model.connected { RefreshButton() } }
+    }
+}
+
+struct FocusControl: View {
+    @Environment(GlassesModel.self) private var model
+
+    var body: some View {
+        if let enabled = model.info.focus {
+            Toggle(isOn: Binding(get: { enabled }, set: { model.apply(.focus($0)) })) {
+                RowLabel("Focus", "moon.fill", .indigo)
+            }
+            .disabled(!model.canEdit)
+        }
+    }
+}
+
+struct VerifiedSettings<Content: View>: View {
+    @Environment(GlassesModel.self) private var model
+    let title: String
+    @ViewBuilder let content: Content
+
+    init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        Group {
+            if !model.connected {
+                ContentUnavailableView(
+                    "Glasses Disconnected", systemImage: "antenna.radiowaves.left.and.right.slash",
+                    description: Text("Settings will be available when your glasses reconnect."))
+            } else {
+                Form { content }
+                    .disabled(!model.canEdit)
+                    .refreshable { await model.runtime.refresh() }
+            }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if model.state.pendingChange != nil {
+                ProgressView().accessibilityLabel("Checking the new setting")
+            } else {
+                RefreshButton()
+            }
+        }
+    }
+}
+
+struct SettingToggle: View {
+    @Environment(GlassesModel.self) private var model
+    let title: String
+    let value: Bool
+    let change: (Bool) -> DeviceChange
+
+    init(_ title: String, value: Bool, change: @escaping (Bool) -> DeviceChange) {
+        self.title = title
+        self.value = value
+        self.change = change
+    }
+
+    var body: some View {
+        Toggle(title, isOn: Binding(get: { value }, set: { model.apply(change($0)) }))
+    }
+}
+
+struct PrivacyView: View {
+    @Environment(GlassesModel.self) private var model
+    var body: some View {
+        VerifiedSettings("Microphone & Voice Wake") {
+            Section {
+                if let value = model.info.microphone {
+                    SettingToggle("Glasses Microphone", value: value, change: DeviceChange.microphone)
+                } else {
+                    LabeledContent("Microphone", value: "Not reported")
+                }
+                if let value = model.info.microphoneActive {
+                    LabeledContent("Microphone Activity", value: value ? "In use" : "Idle")
+                }
+            } footer: {
+                Text("Controls the microphone on your glasses. Voice services also require a RayNeo account.")
+            }
+            Section {
+                if let enabled = model.info.assistantEnabled {
+                    SettingToggle("Assistant", value: enabled, change: DeviceChange.assistant)
+                }
+                if let wake = model.info.voiceWake {
+                    SettingToggle("Voice Wake", value: wake, change: DeviceChange.voiceWake)
+                } else {
+                    LabeledContent("Voice Wake", value: "Not reported")
+                }
+            } footer: {
+                if model.info.voiceWake == nil {
+                    Text("These glasses haven’t reported a voice wake setting.")
+                }
+            }
+        }
+    }
+}
