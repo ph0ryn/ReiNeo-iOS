@@ -37,8 +37,9 @@ struct LiveCaptionsTests {
     private let start = Message(
         type: 1, text: #"{"sid":"subtitles","trigger":2,"settings":{"mode":"transcription"}}"#)
 
-    @Test func glassesTitleModeStartsCaptionsInTheSelectedVoiceLanguage() async throws {
+    @Test func glassesTitleModeReturnsPlainTextInTheSelectedVoiceLanguage() async throws {
         let fixture = SpeechRuntimeTests()
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
         let g = try await fixture.setup()
         _ = try await g.messages(on: 19)
         let request = try Message(
@@ -61,8 +62,30 @@ struct LiveCaptionsTests {
         #expect(effective["mode"] as? String == "title")
         #expect(effective["source_language"] as? String == "ja-JP")
         #expect(effective["target_language"] as? String == "")
-        #expect(try await fixture.service.call(0).plan == .translation(settings))
+        let run = try await fixture.service.call(0)
+        #expect(run.plan == .translation(settings))
+        await run.emit(.ready)
+        let audio = try Message(
+            type: 14, object: ["sid": "captions", "seq": 0, "stream_revision": 7], data: Data([1]))
+        try await g.receive(19, audio.encoded)
+        for (text, final) in [("こん", false), ("こんにちは", true)] {
+            await run.emit(.caption(.init(round: "1", original: text, translation: "", final: final)))
+            let result = try #require(try await g.messages(on: 19).first)
+            #expect(result.type == 15)
+            let fields = try result.object()
+            #expect(fields["sid"] as? String == "captions")
+            #expect(fields.integer("stream_revision") == 7)
+            #expect(fields.integer("mode") == 3)
+            #expect(fields.integer("status") == (final ? 1 : 0))
+            #expect(fields["display_mode"] == nil && fields["mode_revision"] == nil)
+            let content = try #require(try fields.nested("content"))
+            #expect(content["source_transcript"] as? String == text)
+            #expect(content["target_translation"] as? String == "")
+            #expect(content["keyword_info"] as? String == "")
+            #expect(content["segment_id"] == nil)
+        }
         await g.runtime.stopTranslation()
+        #expect(try await g.runtime.conversations().first?.entries.count == 1)
     }
 
     @Test func malformedOrAmbiguousStartsCannotChooseTheMorePermissiveSetting() throws {
@@ -104,14 +127,15 @@ struct LiveCaptionsTests {
         #expect(body["source_language"] as? String == "ja-JP")
     }
 
-    @Test func originalOnlySegmentsAreFinalInTranscriptionAndNeverInTranslation() throws {
+    @Test func originalOnlyLinesAreFinalInTranscriptionAndNeverInTranslation() throws {
         let line = CaptionLine(round: "1", original: "おはよう", translation: "", final: true)
         var stream = CaptionStream(sid: "s")
         let first = try #require(try stream.render(line, bilingual: false, captionsOnly: true))
-        #expect(first.type == 12)
+        #expect(first.type == 5)
         #expect(try first.object()["mode"] as? Int == 3)
         #expect(try first.object()["status"] as? Int == 1)
-        #expect(try first.object()["display_mode"] as? Int == 1)
+        #expect(try first.object()["display_mode"] == nil)
+        #expect(try first.object().nested("content")?["keyword_info"] as? String == "")
         #expect(try stream.render(line, bilingual: false, captionsOnly: true) == nil)
         var translation = CaptionStream(sid: "t")
         let other = try #require(try translation.render(line, bilingual: true))

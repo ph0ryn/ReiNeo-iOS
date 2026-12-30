@@ -215,20 +215,21 @@ struct CaptionStream {
         ]
         var json: [String: Any] = ["sid": sid, "mode": captionsOnly ? 3 : 1, "status": finished ? 1 : 0]
         if let revision { json["stream_revision"] = revision }
-        let segmented = bilingual || captionsOnly
-        if segmented {
+        let type: UInt32
+        if bilingual {
+            type = revision == nil ? 12 : 16
             if segments[line.id] == nil {
                 segments[line.id] = nextSegment
                 nextSegment += 1
             }
             content["segment_id"] = segments[line.id]
-            json["display_mode"] = captionsOnly ? 1 : 2
+            json["display_mode"] = 2
             json["mode_revision"] = 1
         } else {
+            type = revision == nil ? 5 : 15
             content["keyword_info"] = ""
         }
         json["content"] = content
-        let type: UInt32 = revision == nil ? (segmented ? 12 : 5) : (segmented ? 16 : 15)
         let outgoing = try Message(type: type, object: json)
         guard outgoing.encoded.count <= 65531 else { throw WireError.tooLarge }
         if finished {
