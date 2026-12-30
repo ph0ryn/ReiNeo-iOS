@@ -524,6 +524,8 @@ public actor GlassesRuntime {
             updateDelivery(session)
         case .deliver(let link, let frame):
             dispatch(frame, on: link)
+        case .rewindOverflow(let link, let frame):
+            rejectEarlyRewind(frame, on: link)
         case .alsoReceivedOnBLE(let frame):
             // Only redirect work still waiting for device reports. Never execute a duplicate.
             retryWakeOnBLE(frame)

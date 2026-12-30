@@ -47,6 +47,85 @@ struct WakeTests {
         #expect(await g.runtime.state.rewind.phase == .idle)
     }
 
+    @Test func aRewindBurstDuringAuthenticationDoesNotDisplaceStartupReportsOrDisconnectBLE() async throws {
+        let g = try await begin()
+        let wire = RewindTests()
+        await g.runtime.rewindFixture(true)
+        try await g.receive(6, recall.encoded())
+        for number in 0..<160 {
+            try await g.receive(29, wire.packet(number, [UInt8(number)], end: number == 159).encoded)
+        }
+        try await g.receive(15, speech.settings.encoded)
+        #expect(await speech.service.calls.isEmpty)
+        try await g.authenticate()
+        let call = try await speech.service.call(0)
+        var samples = call.feed.makeAsyncIterator()
+        for number in 0..<160 {
+            try #require(try await samples.next() == Data([UInt8(number)]))
+        }
+        #expect(try await samples.next() == nil)
+        await call.emit(.ready)
+        await call.emit(.finished)
+        #expect(await g.runtime.state.rewind.phase == .idle)
+        #expect(await g.runtime.state.connection.ready)
+    }
+
+    @Test(arguments: [1, 4096])
+    func tooMuchEarlyRewindAudioIsRejectedAsOneClipWithoutLosingSettings(packetSize: Int) async throws {
+        let g = try await begin()
+        let wire = RewindTests()
+        await g.runtime.rewindFixture(true)
+        try await g.receive(6, recall.encoded())
+        try await g.receive(15, speech.settings.encoded)
+        let count = packetSize == 1 ? 1025 : 513
+        let bytes = Array(repeating: UInt8(7), count: packetSize)
+        for number in 0..<count {
+            try await g.receive(29, wire.packet(number, bytes, end: number == count - 1).encoded)
+        }
+        #expect(try await g.frames(on: 29).isEmpty)
+        try await g.authenticate()
+        #expect(await g.runtime.state.info.supportsRewind)
+        #expect(await g.runtime.state.rewind.phase == .idle)
+        #expect(await g.runtime.state.rewind.issue != nil)
+        #expect(try await g.messages(on: 29) == [RewindFailure.overflow.message("r")])
+        try await g.receive(29, wire.packet(0, [9], end: true).encoded)
+        #expect(await speech.service.calls.isEmpty)
+        try await g.receive(29, wire.packet(0, [8], id: "next", end: true).encoded)
+        let next = try await speech.service.call(0)
+        #expect(next.plan == .rewind(language: "ja-JP", task: "next"))
+        await g.runtime.stopRewind()
+    }
+
+    @Test(arguments: ["denied", "revoked", "lost"])
+    func earlyRewindRequiresPermissionAndItsOriginalConnection(_ condition: String) async throws {
+        let g = try await begin()
+        let wire = RewindTests()
+        await g.runtime.rewindFixture(condition != "denied")
+        await g.runtime.handle(.accessory(g.id, .connected("fixture")))
+        for number in 0..<160 {
+            try await g.receive(29, wire.packet(number, [1], end: number == 159).encoded, on: .mfi)
+        }
+        if condition == "revoked" { await g.runtime.allowRewind(false) }
+        if condition == "lost" { await g.runtime.handle(.accessory(g.id, .disconnected)) }
+        try await g.authenticate()
+        try await g.receive(15, speech.settings.encoded)
+        try await g.receive(6, recall.encoded())
+        #expect(await speech.service.calls.isEmpty)
+        #expect(await g.runtime.state.rewind.phase == .idle)
+        let replies = try await g.messages(on: 29, link: .mfi)
+        if condition == "lost" {
+            #expect(replies.isEmpty)
+            try await g.receive(29, wire.packet(0, [8], end: true).encoded)
+            let replacement = try await speech.service.call(0)
+            var samples = replacement.feed.makeAsyncIterator()
+            #expect(try await samples.next() == Data([8]))
+            #expect(try await samples.next() == nil)
+            await g.runtime.stopRewind()
+        } else {
+            #expect(try replies == [RewindFailure.unavailable.message("r")])
+        }
+    }
+
     @Test func rewindCanWaitForAccountRestoreIndependentlyOfTheDeviceReports() async throws {
         let g = try await begin()
         await g.runtime.rewindFixture(true)

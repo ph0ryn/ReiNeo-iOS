@@ -31,6 +31,7 @@ final class DeviceSession {
         case bond, subscribe, readStatus, needsAuthorization, ready
         case write(Link, Data)
         case deliver(Link, Frame)
+        case rewindOverflow(Link, Frame)
         case alsoReceivedOnBLE(Frame)
         case invalid(Link, WireError)
         case acknowledged(Link, UInt16, UInt8)
@@ -51,7 +52,10 @@ final class DeviceSession {
     private var decoders: [Link: FrameDecoder] = [:]
     private var next: UInt16 = 0
     var lastNumber: UInt16 { next }
-    private var waiting: [(link: Link, frame: Frame, received: ContinuousClock.Instant)] = []
+    private typealias EarlyFrame = (link: Link, frame: Frame, received: ContinuousClock.Instant)
+    private var waiting: [EarlyFrame] = []
+    private var earlyRewind = (count: 0, bytes: 0)
+    private var rejectedRewind: EarlyFrame?
     private var recent: [(link: Link, frame: Frame)] = []
     private struct Request {
         let link: Link
@@ -64,8 +68,10 @@ final class DeviceSession {
     func awaitsAcknowledgment(_ number: UInt16) -> Bool { requests[number] != nil }
     var nextDeadline: ContinuousClock.Instant? { requests.values.map(\.deadline).min() }
 
-    init(id: UUID = UUID(), peer: Peer, saved: Registration?, selected: Bool, identity: AppIdentity? = nil,
-        requiresAuthorization: Bool = false) {
+    init(
+        id: UUID = UUID(), peer: Peer, saved: Registration?, selected: Bool, identity: AppIdentity? = nil,
+        requiresAuthorization: Bool = false
+    ) {
         self.id = id
         self.peer = peer
         self.selected = selected
@@ -89,13 +95,25 @@ final class DeviceSession {
         for item in waiting where now - item.received < .seconds(5) {
             actions.append(.deliver(item.link, item.frame))
         }
+        if let rejectedRewind, now - rejectedRewind.received < .seconds(5) {
+            actions.append(.rewindOverflow(rejectedRewind.link, rejectedRewind.frame))
+        }
         waiting.removeAll()
+        earlyRewind = (0, 0)
+        rejectedRewind = nil
         return actions
     }
 
     func reset(_ link: Link) {
         decoders[link] = nil
-        for item in waiting where item.link == link { recent.removeAll { $0.frame == item.frame } }
+        for item in waiting where item.link == link {
+            recent.removeAll { $0.frame == item.frame }
+            if item.frame.bus == 29 {
+                earlyRewind.count -= 1
+                earlyRewind.bytes -= item.frame.payload.count
+            }
+        }
+        if rejectedRewind?.link == link { rejectedRewind = nil }
         waiting.removeAll { $0.link == link }
         dropRequests { $0.link == link }
     }
@@ -243,10 +261,31 @@ final class DeviceSession {
         } else if isReady {
             actions.append(.deliver(link, frame))
         } else if frame.bus != 16 {
-            // Bound memory while a restored subscription is already receiving data.
-            guard waiting.count < 128 else { throw WireError.tooLarge }
-            waiting.append((link, frame, now))
+            try bufferUntilVerified((link, frame, now))
         }
         return actions
+    }
+
+    private func bufferUntilVerified(_ item: EarlyFrame) throws {
+        // A restored subscription can deliver an entire clip before the first settings report.
+        // Keep its budget separate while preserving arrival order across all buses.
+        if item.frame.bus == 29 {
+            guard rejectedRewind == nil else { return }
+            let size = item.frame.payload.count
+            guard earlyRewind.count < RewindWindow.packetLimit,
+                size <= RewindWindow.byteLimit - earlyRewind.bytes
+            else {
+                // Keep one envelope for the error reply. Never play a partial clip into a new session.
+                rejectedRewind = item
+                waiting.removeAll { $0.frame.bus == 29 }
+                earlyRewind = (0, 0)
+                return
+            }
+            earlyRewind.count += 1
+            earlyRewind.bytes += size
+        } else {
+            guard waiting.count - earlyRewind.count < 128 else { throw WireError.tooLarge }
+        }
+        waiting.append(item)
     }
 }

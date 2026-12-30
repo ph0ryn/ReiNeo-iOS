@@ -15,7 +15,7 @@ final class RewindSession {
     let link: Link
     var window = RewindWindow()
     var replies: RewindText
-    let feed = AudioFeed(capacity: 1025)
+    let feed = AudioFeed(capacity: RewindWindow.packetLimit + 1)
     var task: Task<Void, Never>?
     var timeout: Task<Void, Never>?
     var waitingUntil: ContinuousClock.Instant?
@@ -201,6 +201,19 @@ extension GlassesRuntime {
     private func rememberRewind(_ id: String) {
         completedRewinds.append(id)
         if completedRewinds.count > 16 { completedRewinds.removeFirst() }
+    }
+
+    func rejectEarlyRewind(_ frame: Frame, on link: Link) {
+        do {
+            let packet = try RewindPacket(Message(decoding: frame.payload))
+            guard !completedRewinds.contains(packet.id) else { return }
+            rememberRewind(packet.id)
+            let reason: RewindFailure = state.rewind.permitted ? .overflow : .unavailable
+            sendSpeech(29, on: link, try reason.message(packet.id))
+            state.rewind.issue = "Live Rewind couldn’t buffer the full clip while connecting."
+        } catch {
+            log("Dropped an invalid Live Rewind request during connection")
+        }
     }
 
     func endRewind(_ failure: RewindFailure? = nil, after receipt: UInt16? = nil) {

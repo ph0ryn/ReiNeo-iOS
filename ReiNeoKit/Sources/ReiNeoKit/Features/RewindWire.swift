@@ -32,6 +32,8 @@ struct RewindPacket: Sendable, Equatable {
 }
 
 struct RewindWindow {
+    static let packetLimit = 1024
+    static let byteLimit = 2_097_152
     private let maxCount: Int
     private let maxBytes: Int
     private var pending: [Int: RewindPacket] = [:]
@@ -40,7 +42,7 @@ struct RewindWindow {
     private(set) var pendingBytes = 0
     var finished: Bool { last.map { next > $0 } ?? false }
 
-    init(maxCount: Int = 1024, maxBytes: Int = 2_097_152) {
+    init(maxCount: Int = Self.packetLimit, maxBytes: Int = Self.byteLimit) {
         self.maxCount = maxCount
         self.maxBytes = maxBytes
     }
