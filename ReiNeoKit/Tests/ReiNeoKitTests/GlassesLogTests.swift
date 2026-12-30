@@ -3,11 +3,104 @@ import Testing
 
 @testable import ReiNeoKit
 
+extension GlassesRuntime {
+    fileprivate var logWindow: (id: UUID, expires: ContinuousClock.Instant)? {
+        guard let logJob else { return nil }
+        return (logJob.id, logJob.expires)
+    }
+}
+
 struct GlassesLogTests {
     private func transferReplies(_ link: Link) async throws -> [Transfer] {
         let frames = try await glasses.frames(on: 17, link: link)
         #expect(frames.allSatisfy { !$0.needsAck })
         return try frames.map { try Transfer(decoding: $0.payload) }
+    }
+
+    @Test func duplicateChunksDoNotChangeTheRouteOrRequestTheNextRangeTwice() async throws {
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        await runtime.handle(.accessory(glasses.id, .connected("test")))
+        await runtime.collectGlassesLogs()
+        try await offer(file)
+        try await prepared(id: id)
+        let first = Transfer.Chunk(id: id, number: 0, offset: 0, size: 4096)
+        let last = Transfer.Chunk(id: id, number: 0, offset: 4096, size: 4)
+        let firstPacket = try Transfer.data(first, content.prefix(4096)).encoded()
+        try await glasses.receive(17, firstPacket)
+        #expect(try await transferReplies(.ble) == [.ack(id), .request(first), .request(last)])
+        try await glasses.receive(17, firstPacket, on: .mfi)
+        #expect(try await transferReplies(.mfi).isEmpty)
+        await runtime.handle(.accessory(glasses.id, .notFound))
+        #expect(try await transferReplies(.ble).isEmpty)
+        #expect(await runtime.state.glassesLogs == .receiving(4096, 4100))
+        try await glasses.receive(17, Transfer.data(last, content.suffix(4)).encoded())
+        #expect(try await transferReplies(.ble) == [.done(id, error: nil)])
+    }
+
+    @Test func aCorruptResponseOnlyRetriesTheCurrentDiagnosticRange() async throws {
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        await runtime.collectGlassesLogs()
+        try await prepared(id: id)
+        try await offer(file)
+        let first = Transfer.Chunk(id: id, number: 0, offset: 0, size: 4096)
+        let last = Transfer.Chunk(id: id, number: 0, offset: 4096, size: 4)
+        try await glasses.receive(17, Transfer.data(first, content.prefix(4096)).encoded())
+        _ = try await transferReplies(.ble)
+        let payload = try Transfer.data(last, content.suffix(4)).encoded()
+        var broken = try Frame(number: 8, bus: 17, payload: payload).encode()
+        broken[broken.endIndex - 1] ^= 1
+        await runtime.handle(.input(glasses.id, .bytes(.ble, broken)))
+        #expect(try await transferReplies(.ble).isEmpty)
+        let window = try #require(await runtime.logWindow)
+        await runtime.checkLogProgress(window.id, at: window.expires.advanced(by: .seconds(-116)))
+        #expect(try await transferReplies(.ble).isEmpty)
+        await runtime.checkLogProgress(window.id, at: window.expires.advanced(by: .seconds(-115)))
+        #expect(try await transferReplies(.ble) == [.request(last)])
+        #expect(await runtime.state.glassesLogs == .receiving(4096, 4100))
+        try await glasses.receive(17, payload)
+        #expect(try await transferReplies(.ble) == [.done(id, error: nil)])
+    }
+
+    @Test func aStallOnlyRetriesThreeTimesAndExpiresWithoutRecompressingOrExtendingTheDeadline() async throws {
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        await runtime.collectGlassesLogs()
+        try await offer(file)
+        try await prepared(id: id)
+        _ = try await transferReplies(.ble)
+        let first = Transfer.Chunk(id: id, number: 0, offset: 0, size: 4096)
+        let window = try #require(await runtime.logWindow)
+        for remaining in [115, 85, 55] {
+            await runtime.checkLogProgress(window.id, at: window.expires.advanced(by: .seconds(-remaining)))
+            #expect(try await transferReplies(.ble) == [.request(first)])
+        }
+        await runtime.checkLogProgress(window.id, at: window.expires.advanced(by: .seconds(-1)))
+        #expect(try await transferReplies(.ble).isEmpty)
+        #expect(await runtime.logWindow?.expires == window.expires)
+        await runtime.checkLogProgress(window.id, at: window.expires)
+        #expect(try await transferReplies(.ble) == [.cancel(id, "cancelled")])
+        #expect(await !runtime.state.glassesLogs.isBusy)
+        #expect(await runtime.state.connection.ready)
+        await runtime.collectGlassesLogs()
+        await runtime.checkLogProgress(window.id, at: window.expires.advanced(by: .seconds(200)))
+        #expect(await runtime.state.glassesLogs == .preparing)
+        await runtime.cancelGlassesLogs()
+    }
+
+    @Test func wakingLateRetriesOnceInsteadOfReplayingEveryTimer() async throws {
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        await runtime.collectGlassesLogs()
+        try await offer(file)
+        try await prepared(id: id)
+        _ = try await transferReplies(.ble)
+        let window = try #require(await runtime.logWindow)
+        await runtime.checkLogProgress(window.id, at: window.expires.advanced(by: .seconds(-9)))
+        await runtime.checkLogProgress(window.id, at: window.expires.advanced(by: .seconds(-8)))
+        #expect(try await transferReplies(.ble) == [.request(.init(id: id, number: 0, offset: 0, size: 4096))])
+        await runtime.cancelGlassesLogs()
     }
 
     @Test func accessoryLossRetriesOnlyTheMissingDiagnosticRangeOverBLE() async throws {

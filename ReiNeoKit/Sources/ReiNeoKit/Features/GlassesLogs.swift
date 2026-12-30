@@ -22,6 +22,10 @@ final class GlassesLogJob {
     var offer: Transfer.Info?
     var link: Link = .ble
     var receiver: FileReceiver?
+    var expires = ContinuousClock.now.advanced(by: .seconds(180))
+    var retryAt: ContinuousClock.Instant?
+    var retries = 0
+    var nextCheck: ContinuousClock.Instant { min(retryAt ?? expires, expires) }
     var timeout: Task<Void, Never>?
     var inspection: Task<Void, Never>?
 
@@ -47,7 +51,7 @@ extension GlassesRuntime {
             state.glassesLogs = .preparing
             log("Requested glasses diagnostics")
             send(11, start.encoded)
-            logDeadline(job, seconds: 180)
+            scheduleLogCheck(job)
             publish()
         } catch {
             finishGlassesLogs(.failed("Couldn’t request a diagnostic file."))
@@ -80,25 +84,53 @@ extension GlassesRuntime {
         do {
             // Request the same unreceived range. Never start a second compression job.
             try sendTransfer(receiver.next, on: .ble)
+            if job.retryAt != nil {
+                job.retryAt = .now.advanced(by: .seconds(5))
+                scheduleLogCheck(job)
+            }
             log("Requested the remaining diagnostic data over BLE")
         } catch {
             finishGlassesLogs(.failed("Couldn’t continue the download over Bluetooth LE."))
         }
     }
 
-    private func logDeadline(_ job: GlassesLogJob, seconds: Int) {
+    private func waitForLogRange(_ job: GlassesLogJob) {
+        let now = ContinuousClock.now
+        job.expires = now.advanced(by: .seconds(120))
+        job.retries = 0
+        job.retryAt = now.advanced(by: .seconds(5))
+        scheduleLogCheck(job)
+    }
+
+    private func scheduleLogCheck(_ job: GlassesLogJob) {
         job.timeout?.cancel()
         let id = job.id
+        let deadline = job.nextCheck
         job.timeout = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
-            await self?.expireGlassesLogs(id)
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+            await self?.checkLogProgress(id, at: .now)
         }
     }
 
-    private func expireGlassesLogs(_ id: UUID) {
-        guard !Task.isCancelled, logJob?.id == id else { return }
-        stopLogTransfer()
-        finishGlassesLogs(.failed("The glasses didn’t finish sending diagnostics in time."))
+    func checkLogProgress(_ id: UUID, at now: ContinuousClock.Instant) {
+        guard !Task.isCancelled, let job = logJob, job.id == id,
+            state.glassesLogs != .inspecting, now >= job.nextCheck
+        else { return }
+        guard now < job.expires, let receiver = job.receiver else {
+            stopLogTransfer()
+            finishGlassesLogs(.failed("The glasses didn’t finish sending diagnostics in time."))
+            return
+        }
+        // Retry only the outstanding read. A wake after a long suspension must not replay missed timers.
+        do {
+            try sendTransfer(receiver.next, on: job.link)
+            job.retries += 1
+            job.retryAt = job.retries < 3 ? now.advanced(by: .seconds(30)) : nil
+            scheduleLogCheck(job)
+            log("Requested missing diagnostic range (retry \(job.retries) of 3)")
+        } catch {
+            finishGlassesLogs(.failed("Couldn’t request the missing diagnostic data."))
+        }
     }
 
     func acceptLogStatus(_ message: Message) {
@@ -133,7 +165,7 @@ extension GlassesRuntime {
         state.glassesLogs = .receiving(0, Int(offer.size))
         try sendTransfer(.ack(offer.id), on: job.link)
         try sendTransfer(receiver.next, on: job.link)
-        logDeadline(job, seconds: 120)
+        waitForLogRange(job)
         log("Started downloading \(offer.size) bytes of glasses diagnostics")
     }
 
@@ -151,9 +183,10 @@ extension GlassesRuntime {
                 guard job.transferID == id else { return }
                 finishGlassesLogs(.failed("The glasses stopped sending diagnostics."))
             case .data(let part, let bytes) where job.transferID == part.id:
-                guard let reply = try job.receiver?.receive(part, bytes: bytes), let receiver = job.receiver else {
-                    return
-                }
+                let previous = job.receiver?.count
+                guard let reply = try job.receiver?.receive(part, bytes: bytes), let receiver = job.receiver,
+                    receiver.count != previous
+                else { return }
                 job.link = link
                 try sendTransfer(reply, on: link)
                 if receiver.completion != nil {
@@ -167,7 +200,7 @@ extension GlassesRuntime {
                     inspectLogFile(data, job: job)
                 } else {
                     state.glassesLogs = .receiving(receiver.count, Int(receiver.file.size))
-                    logDeadline(job, seconds: 120)
+                    waitForLogRange(job)
                 }
             default: break
             }
