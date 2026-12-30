@@ -447,9 +447,16 @@ final class ReiNeoUITests: XCTestCase {
 @MainActor
 private extension XCUIApplication {
     func reveal(_ row: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        for _ in 0..<4 {
-            if row.isHittable { return }
-            swipeUp()
+        // One full swipe can carry a row from behind the tab bar to behind Search.
+        let upper = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.36))
+        let lower = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
+        for _ in 0..<8 {
+            let exists = row.exists
+            if exists && row.isHittable { return }
+            let above = exists && row.frame.midY < frame.midY
+            let start = above ? upper : lower
+            let end = above ? lower : upper
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 0.15)
         }
         XCTAssertTrue(row.isHittable, "The row is unreachable.", file: file, line: line)
     }
