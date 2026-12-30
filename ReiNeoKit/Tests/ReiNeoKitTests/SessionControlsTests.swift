@@ -5,9 +5,6 @@ import Testing
 
 @Suite(.timeLimit(.minutes(1)))
 struct SessionControlsTests {
-    private let apps = Message(
-        type: 100, text: #"{"cmd":"sync_apps","payload":{"data":{"apps":[{"pkgName":"com.rayneo.liteos.recorder"}]}}}"#)
-
     @Test(arguments: [false, true])
     func onlyTheActiveModeOffersControlsWhenStartingFromGlasses(captionsOnly: Bool) async throws {
         let fixture = SpeechRuntimeTests()
@@ -78,13 +75,17 @@ struct SessionControlsTests {
         #expect(await g.runtime.state.answerControls == .start)
     }
 
-    @Test func recordingStartsOnIPhoneWithoutGrantingGlassesPermission() async throws {
+    @Test func recordingControlsFollowStartsFromEitherDevice() async throws {
         let fixture = RecordingRuntimeTests()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let g = try await fixture.setup(allowed: false)
-        try await g.receive(15, apps.encoded)
+        let g = try await fixture.setup()
+        #expect(await g.runtime.state.recordingControls == .start)
         try await g.receive(14, fixture.begin.encoded)
-        #expect(await g.runtime.state.recording.phase == .idle)
+        try await fixture.wait(g, for: .recording)
+        try #require(await g.runtime.state.recordingControls == .pauseAndEnd)
+        try await g.receive(14, fixture.sample.encoded)
+        try await g.receive(14, fixture.end.encoded)
+        try await fixture.wait(g, for: .idle)
         #expect(await g.runtime.state.recordingControls == .start)
         await g.runtime.startRecording()
         try await fixture.wait(g, for: .starting)
@@ -105,7 +106,6 @@ struct SessionControlsTests {
         try await g.receive(14, RecordingWire.Control.stop.message(request.id, response: true).encoded)
         try await fixture.wait(g, for: .idle)
         #expect(await g.runtime.state.recordingControls == .start)
-        #expect(await !g.runtime.state.recording.allowFromGlasses)
     }
 
     @Test func publishedControlsRespectMicrophoneUseAndAllowConfirmedSwitches() async throws {
@@ -115,7 +115,6 @@ struct SessionControlsTests {
         let capabilities = ["small.aisubtitle.segment": "1.4.0.1", "small.conversationassist.main": "1.0.0.1"]
         try await g.receive(6, CapabilityPacket.response("OK", capabilities).encoded())
         await g.runtime.answerFixture(permitted: true)
-        try await g.receive(15, apps.encoded)
         var updates = await g.runtime.updates().makeAsyncIterator()
         let ready = try #require(await updates.next())
         #expect(ready.recordingControls == .start)

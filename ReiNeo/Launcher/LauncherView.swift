@@ -45,17 +45,6 @@ struct GlassesApp: Identifiable {
         }
     }
 
-    func startPermission(in state: GlassesState) -> Bool? {
-        switch key {
-        case "recorder": state.recording.allowFromGlasses
-        case "translation": state.speech.preferences.allowTranslation
-        case "aiSubtitle": state.speech.preferences.allowCaptions
-        case "conversationAssist": state.answers.permitted
-        case "musechat": state.muse.voiceAllowed
-        default: nil
-        }
-    }
-
     @ViewBuilder var destination: some View {
         switch key {
         case "recorder": RecordingsView()
@@ -85,32 +74,6 @@ struct GlassesApp: Identifiable {
 enum LauncherSheet: Identifiable {
     case customize, script, toDo, events
     var id: Self { self }
-}
-
-struct GlassesStartPermissions: View {
-    @Environment(GlassesModel.self) private var model
-
-    var body: some View {
-        let apps = model.info.apps.map(GlassesApp.init).filter { $0.startPermission(in: model.state) != nil }
-        if !apps.isEmpty {
-            Section {
-                ForEach(apps) { app in
-                    NavigationLink {
-                        app.destination
-                    } label: {
-                        LabeledContent(
-                            app.key == "musechat" ? "Muse Voice Input" : app.name,
-                            value: app.startPermission(in: model.state) == true ? "Allowed" : "Off")
-                    }
-                    .accessibilityIdentifier("glasses-start-\(app.key)")
-                }
-            } header: {
-                Text("Start from Glasses")
-            } footer: {
-                Text("Choose an app to review its permission. Assigning a crown shortcut doesn’t grant access.")
-            }
-        }
-    }
 }
 
 struct LauncherView: View {
@@ -153,7 +116,7 @@ struct LauncherView: View {
             if model.connected && !apps.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink {
-                        MotionView(showAppPermissions: true)
+                        MotionView()
                     } label: {
                         Label("Crown Shortcuts", systemImage: "digitalcrown.horizontal.press.fill")
                     }

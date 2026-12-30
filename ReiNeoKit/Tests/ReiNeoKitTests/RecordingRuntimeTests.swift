@@ -4,7 +4,6 @@ import Testing
 @testable import ReiNeoKit
 
 extension GlassesRuntime {
-    func allowGlassesRecordingForTest() { state.recording.allowFromGlasses = true }
     func recordingRequestForTest() -> RecordingStart? { recording?.request }
     func delayRecordingTimer() throws {
         let session = try #require(recording)
@@ -26,14 +25,24 @@ struct RecordingRuntimeTests {
     let sample = Message(type: 3, text: #"{"uuid":"g","sid":"s","dataType":" 1 "}"#, data: opusSilence)
     let idle = Message(type: 12, text: #"{"action":2,"total_items":0,"hasPendingData":false,"items":[]}"#)
 
-    func setup(allowed: Bool = true) async throws -> ConnectedGlasses {
-        let g = ConnectedGlasses(
+    private func makeGlasses() -> ConnectedGlasses {
+        ConnectedGlasses(
             runtime: GlassesRuntime(
                 voice: speech.service.client, recordings: RecordingLibrary(directory: root)))
-        await g.runtime.configureSpeechFixture(history: root)
-        if allowed { await g.runtime.allowGlassesRecordingForTest() }
-        try await g.connect()
+    }
+
+    func reportRecorder(to g: ConnectedGlasses) async throws {
+        let apps = Message(
+            type: 100, text: #"{"cmd":"sync_apps","payload":{"data":{"apps":[{"pkgName":"com.rayneo.liteos.recorder"}]}}}"#)
         try await g.receive(15, speech.settings.encoded)
+        try await g.receive(15, apps.encoded)
+    }
+
+    func setup() async throws -> ConnectedGlasses {
+        let g = makeGlasses()
+        await g.runtime.configureSpeechFixture(history: root)
+        try await g.connect()
+        try await reportRecorder(to: g)
         return g
     }
 
@@ -150,14 +159,48 @@ struct RecordingRuntimeTests {
         #expect(try await g.runtime.recordings.list().first?.duration == 0.02)
     }
 
-    @Test func noUnsolicitedAudioOrAutomaticResume() async throws {
+    @Test(arguments: [false, true])
+    func earlyRecordingWaitsForMicrophoneSettingsUnlessStopped(stopped: Bool) async throws {
         defer { try? FileManager.default.removeItem(at: root) }
-        let g = try await setup(allowed: false)
+        let g = makeGlasses()
+        try await g.connect()
         try await g.receive(14, begin.encoded)
+        #expect(await g.runtime.state.recording.phase == .idle)
+        #expect(try await g.messages(on: 14).allSatisfy { $0.type != 1 })
+        if stopped { try await g.receive(14, end.encoded) }
+        try await g.receive(15, speech.settings.encoded)
+        if stopped {
+            #expect(await g.runtime.state.recording.phase == .idle)
+            #expect(try await g.runtime.recordings.list().isEmpty)
+            return
+        }
+        try await wait(g, for: .recording)
+        let replies = try await g.messages(on: 14).filter { $0.type == 1 }
+        #expect(try replies == [RecordingStart(begin).message(result: 1)])
+        try await g.receive(14, sample.encoded)
+        try await g.receive(14, end.encoded)
+        try await wait(g, for: .idle)
+        #expect(try await g.runtime.recordings.list().first?.duration == 0.02)
+        #expect(await speech.service.calls.isEmpty)
+    }
+
+    @Test func microphoneOffBlocksBothStartsAndEnablingItDoesNotResumeCapture() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let g = try await setup()
+        let disabled = Message(
+            type: 4, text: #"{"generalSettings":{"productModel":"RayNeo iO","privacyConfig":{"mic_switch":0}}}"#)
+        try await g.receive(15, disabled.encoded)
+        #expect(await g.runtime.state.recordingControls.blocker != nil)
+        await g.runtime.startRecording()
+        #expect(await g.runtime.state.recording.phase == .idle)
+        try await g.receive(14, begin.encoded)
+        let replies = try await g.messages(on: 14).filter { $0.type == 1 }
+        #expect(try replies == [RecordingStart(begin).message(result: 21)])
         try await g.receive(14, sample.encoded)
         #expect(await g.runtime.state.recording.issue != nil)
         #expect(await g.runtime.state.recording.phase == .idle)
-        await g.runtime.allowGlassesRecordingForTest()
+        try await g.receive(15, speech.settings.encoded)
+        #expect(await g.runtime.state.recordingControls == .start)
         try await g.receive(14, Message(type: 5, text: #"{"uuid":"g","state":1}"#).encoded)
         try await g.receive(14, sample.encoded)
         #expect(await g.runtime.state.recording.phase == .idle)
@@ -325,7 +368,7 @@ struct RecordingRuntimeTests {
 
     @Test func phoneInitiatedCaptureWaitsForMatchingResponsesAndIgnoresPausedSamples() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
-        let g = try await setup(allowed: false)
+        let g = try await setup()
         await g.runtime.startRecording()
         try await wait(g, for: .starting)
         let request = try #require(await g.runtime.recordingRequestForTest())

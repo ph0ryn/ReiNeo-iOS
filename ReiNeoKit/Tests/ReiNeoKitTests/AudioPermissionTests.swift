@@ -23,7 +23,6 @@ struct AudioPermissionTests {
         choices.allowCaptions = true
         choices.translation = CaptionSettings(source: "de-DE", target: "fr-FR")
         await runtime.updateSpeech(choices)
-        await runtime.allowRecordingFromGlasses(true)
     }
 
     @Test func offlineSettingsCanChangeButCannotPreauthorizeAnotherPairOrAccount() async throws {
@@ -34,7 +33,7 @@ struct AudioPermissionTests {
         #expect(!denied.speech.preferences.allowAssistant)
         #expect(!denied.speech.preferences.allowTranslation)
         #expect(!denied.speech.preferences.allowCaptions)
-        #expect(!denied.recording.allowFromGlasses)
+        #expect(denied.recordingControls.blocker != nil)
         var choices = SpeechPreferences()
         choices.translation = CaptionSettings(source: "de-DE", target: "it-IT")
         await runtime.updateSpeech(choices)
@@ -49,6 +48,7 @@ struct AudioPermissionTests {
         let g = ConnectedGlasses(runtime: runtime)
         try await g.connect()
         await runtime.configureSpeechFixture(history: .temporaryDirectory, allow: false)
+        try await RecordingRuntimeTests().reportRecorder(to: g)
         await grant(runtime)
         await runtime.allowLifeLog(true)
         await runtime.allowAnswers(true)
@@ -62,7 +62,7 @@ struct AudioPermissionTests {
         #expect(!signedOut.speech.preferences.allowCaptions)
         #expect(!signedOut.speech.preferences.allowTranslation)
         #expect(!signedOut.lifeLog.permitted && !signedOut.answers.permitted)
-        #expect(signedOut.recording.allowFromGlasses)
+        #expect(signedOut.recordingControls == .start)
         #expect(signedOut.speech.preferences.translation.source == "de-DE")
         await runtime.restoreSpeech()
         #expect(await runtime.state.speech.preferences == signedOut.speech.preferences)
@@ -86,7 +86,9 @@ struct AudioPermissionTests {
         try await cloud.login(email: "owner@example.net", password: "fixture")
         let settings = try #require(UserDefaults(suiteName: suite))
         let runtime = GlassesRuntime(voice: .live(cloud), cloud: cloud, defaults: settings)
-        try await ConnectedGlasses(runtime: runtime).connect()
+        let g = ConnectedGlasses(runtime: runtime)
+        try await g.connect()
+        try await RecordingRuntimeTests().reportRecorder(to: g)
         await runtime.configureSpeechFixture(history: .temporaryDirectory)
         await grant(runtime)
         await runtime.refreshVoiceLanguages()
@@ -94,7 +96,7 @@ struct AudioPermissionTests {
         #expect(signedOut.account.email == nil)
         #expect(!signedOut.speech.preferences.allowTranslation)
         #expect(!signedOut.speech.preferences.allowAssistant)
-        #expect(signedOut.recording.allowFromGlasses)
+        #expect(signedOut.recordingControls == .start)
         #expect(signedOut.account.voiceOverride == "ja-JP")
         #expect(signedOut.connection.ready)
         #expect(signedOut.issue == CloudError.signInRequired.localizedDescription)
@@ -130,7 +132,7 @@ struct AudioPermissionTests {
         #expect(await runtime.state.connection.ready)
     }
 
-    @Test func grantsAreNotInheritedByADifferentPairOfGlasses() async throws {
+    @Test func cloudAudioGrantsAreNotInheritedByADifferentPairOfGlasses() async throws {
         defer { removePreferences() }
         let runtime = try makeRuntime()
         let g = ConnectedGlasses(runtime: runtime)
@@ -138,7 +140,7 @@ struct AudioPermissionTests {
         await runtime.configureSpeechFixture(history: .temporaryDirectory, allow: false)
         await grant(runtime)
         let allowed = await runtime.state
-        #expect(allowed.recording.allowFromGlasses && allowed.speech.preferences.allowTranslation)
+        #expect(allowed.speech.preferences.allowTranslation)
         for same in [true, false] {
             let next = try makeRuntime()
             let saved = Registration(
@@ -146,9 +148,7 @@ struct AudioPermissionTests {
                 confirmed: true)
             await next.restore(saved)
             await next.restoreSpeech()
-            await next.restoreRecordingPreferences()
             let restored = await next.state
-            #expect(restored.recording.allowFromGlasses == same)
             #expect(restored.speech.preferences.allowTranslation == same)
             #expect(restored.speech.preferences.allowAssistant == same)
             #expect(restored.speech.preferences.allowCaptions == same)

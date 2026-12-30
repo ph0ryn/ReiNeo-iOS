@@ -41,14 +41,6 @@ struct RecordingsView: View {
                 } else {
                     RecorderControls()
                 }
-                Toggle(
-                    "Allow Starts from Glasses",
-                    isOn: Binding(
-                        get: { state.allowFromGlasses },
-                        set: { value in Task { await model.runtime.allowRecordingFromGlasses(value) } })
-                )
-                .accessibilityIdentifier("allow-recording")
-                .disabled(!state.allowFromGlasses && !model.connected)
                 if model.connected && model.info.microphone == false {
                     NavigationLink("Microphone & Voice Wake") { PrivacyView() }
                 }

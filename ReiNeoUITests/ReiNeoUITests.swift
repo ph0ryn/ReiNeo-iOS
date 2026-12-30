@@ -205,7 +205,7 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["No Entries"].waitForExistence(timeout: 3))
     }
 
-    func testRecordingLibraryIsAvailableOfflineWithIndependentConsent() {
+    func testRecordingLibraryIsAvailableOfflineWhileCaptureRequiresGlasses() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
@@ -215,8 +215,7 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertTrue(recordings.waitForExistence(timeout: 3))
         recordings.tap()
         XCTAssertTrue(app.navigationBars["Recordings"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.switches["allow-recording"].exists)
-        XCTAssertFalse(app.switches["allow-recording"].isEnabled)
+        XCTAssertFalse(app.switches.firstMatch.exists)
         XCTAssertTrue(app.buttons["start-recording"].exists)
         XCTAssertFalse(app.buttons["start-recording"].isEnabled)
         XCTAssertTrue(app.staticTexts["No Recordings"].waitForExistence(timeout: 3))

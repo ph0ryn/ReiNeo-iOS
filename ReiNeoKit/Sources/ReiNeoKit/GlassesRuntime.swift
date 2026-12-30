@@ -117,7 +117,6 @@ public actor GlassesRuntime {
             report("Unable to read registration. " + error.localizedDescription)
         }
         restoreSpeech()
-        restoreRecordingPreferences()
     }
 
     func restore(_ saved: Registration, allowMigration: Bool = false) {

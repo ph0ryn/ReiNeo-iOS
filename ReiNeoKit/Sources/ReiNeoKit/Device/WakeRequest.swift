@@ -108,7 +108,7 @@ extension GlassesRuntime {
             let checkingSupport = !supported && !state.info.hasCapabilities
             let accountMissing = state.account.email == nil || request.captionsOnly && state.account.voice == nil
             return allowed && (deviceSettings || checkingSupport || restoringAccount && accountMissing)
-        case .recording: return state.recording.allowFromGlasses && deviceSettings
+        case .recording: return deviceSettings
         case .assistant, .lifeLog:
             let allowed = feature == .assistant ? state.speech.preferences.allowAssistant : state.lifeLog.permitted
             return allowed

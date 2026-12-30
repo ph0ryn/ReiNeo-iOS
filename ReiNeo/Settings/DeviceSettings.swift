@@ -71,7 +71,6 @@ struct DisplayView: View {
 struct MotionView: View {
     @Environment(GlassesModel.self) private var model
     private var info: GlassesInfo { model.info }
-    var showAppPermissions = false
 
     private static let actions = [
         0: "Ask AI", 1: "Dashboard", 2: "Focus", 3: "Recording", 5: "Teleprompter", 6: "Life Log", 7: "None",
@@ -97,9 +96,6 @@ struct MotionView: View {
                 } else {
                     Text("Crown controls aren’t available.").foregroundStyle(.secondary)
                 }
-            }
-            if showAppPermissions {
-                GlassesStartPermissions()
             }
             if let enabled = info.raiseToWake, let angle = info.wakeAngle, let wake = info.crownWake {
                 Section("Wake Display") {

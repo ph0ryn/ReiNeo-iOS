@@ -8,7 +8,6 @@ public struct RecordingState: Sendable, Equatable {
         case idle, checking, received(RecordingInventory), failed(String)
     }
     public internal(set) var phase: Phase = .idle
-    public internal(set) var allowFromGlasses = false
     public internal(set) var seconds = 0
     public internal(set) var markers = 0
     public internal(set) var inventoryRead: InventoryRead = .idle
@@ -61,33 +60,6 @@ final class RecordingSession {
 }
 
 extension GlassesRuntime {
-    private static let recordingKey = "recording.allowFromGlasses"
-
-    func restoreRecordingPreferences() {
-        state.recording.allowFromGlasses =
-            registeredPeer != nil
-            && defaults.string(forKey: Self.recordingKey) == registeredPeer?.uuidString
-    }
-
-    public func allowRecordingFromGlasses(_ enabled: Bool) {
-        if enabled {
-            guard let peer = registeredPeer, peer == device?.peer.id, state.connection.ready else {
-                recordingIssue("Connect your glasses to allow recording starts.")
-                return
-            }
-            defaults.set(peer.uuidString, forKey: Self.recordingKey)
-        } else {
-            defaults.removeObject(forKey: Self.recordingKey)
-        }
-        state.recording.allowFromGlasses = enabled
-        state.recording.issue = nil
-        if !enabled {
-            cancelWake(.recording)
-            if recording?.fromGlasses == true { stopRecording() }
-        }
-        publish()
-    }
-
     public func checkRecordings() {
         guard state.connection.ready, inventoryCheck == nil else { return }
         // An earlier empty list cannot identify unmarked audio on a new recording.
@@ -132,10 +104,6 @@ extension GlassesRuntime {
         func decline(_ code: Int, _ reason: String) {
             if fromGlasses { sendSpeech(14, on: link, try request.message(result: code)) }
             recordingIssue(reason)
-        }
-        guard !fromGlasses || state.recording.allowFromGlasses else {
-            decline(20, "Allow starts from your glasses in Recordings.")
-            return
         }
         guard state.info.microphone == true else {
             decline(21, "Allow microphone access on your glasses.")

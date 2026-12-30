@@ -35,7 +35,7 @@ xcodebuild -project ReiNeo.xcodeproj -scheme ReiNeo \
 
 1. 「Glasses」→「Find Nearby Glasses」でグラスを選ぶ。iOS のペアリングが求められたら表示された機器を確認する。登録済みの場合はグラスを開いて「Connection Details」で接続を確認する。
 2. 「Settings」→「RayNeo Account」を開く。クライアント設定が同梱されていない旨の表示がある場合は、[ビルドと署名](#ビルドと署名)の手順で設定を追加してビルドし直す。
-3. メールアドレスとパスワードでログインし、「Voice Language」で認識言語を選ぶ。グラスからの起動は「Live Translation」「Live Captions」「AI Assistant」「Conversation Assist」「Live Rewind」で個別に許可する。録音と Life Log の許可は各機能の画面で確認する。
+3. メールアドレスとパスワードでログインし、「Voice Language」で認識言語を選ぶ。音声を RayNeo に送信する場合は「Live Translation」「Live Captions」「AI Assistant」「Conversation Assist」「Live Rewind」「Life Log」で個別に許可する。iPhone に保存する録音はログインせずに使える。
 4. 設定変更後はグラスからの読み戻しを待つ。確認できない場合は「Refresh」で状態を取得し直し、意図した値か確認する。
 
 ### ロック中の BLE 自動復元を確認する
