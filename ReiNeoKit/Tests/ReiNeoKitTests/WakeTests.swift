@@ -72,18 +72,23 @@ struct WakeTests {
 
     @Test(arguments: [1, 4096])
     func tooMuchEarlyRewindAudioIsRejectedAsOneClipWithoutLosingSettings(packetSize: Int) async throws {
-        let g = try await begin()
         let wire = RewindTests()
-        await g.runtime.rewindFixture(true)
-        try await g.receive(6, recall.encoded())
-        try await g.receive(15, speech.settings.encoded)
         let count = packetSize == 1 ? 1025 : 513
         let bytes = Array(repeating: UInt8(7), count: packetSize)
-        for number in 0..<count {
-            try await g.receive(29, wire.packet(number, bytes, end: number == count - 1).encoded)
+        // Construct the glasses' side of the exchange before the phone starts its handshake deadline.
+        let burst = try (0..<count).map { number in
+            let packet = try wire.packet(number, bytes, end: number == count - 1)
+            return try Frame(number: UInt16(number), bus: 29, payload: packet.encoded).encode()
         }
+        var g = try await begin()
+        await g.runtime.rewindFixture(true)
+        g.inputTime = .now
+        try await g.receive(6, recall.encoded())
+        try await g.receive(15, speech.settings.encoded)
+        for frame in burst { await g.input(.bytes(.ble, frame)) }
         #expect(try await g.frames(on: 29).isEmpty)
         try await g.authenticate()
+        g.inputTime = nil
         #expect(await g.runtime.state.info.supportsRewind)
         #expect(await g.runtime.state.rewind.phase == .idle)
         #expect(await g.runtime.state.rewind.issue != nil)
@@ -94,6 +99,18 @@ struct WakeTests {
         let next = try await speech.service.call(0)
         #expect(next.plan == .rewind(language: "ja-JP", task: "next"))
         await g.runtime.stopRewind()
+    }
+
+    @Test func expiredCapabilitiesAreNotRestoredWithFreshSettings() async throws {
+        var g = try await begin()
+        let now = ContinuousClock.now
+        g.inputTime = now - .seconds(5)
+        try await g.receive(6, recall.encoded())
+        g.inputTime = now
+        try await g.receive(15, speech.settings.encoded)
+        try await g.authenticate()
+        #expect(await !g.runtime.state.info.supportsRewind)
+        #expect(await g.runtime.state.info.model != nil)
     }
 
     @Test(arguments: ["denied", "revoked", "lost"])

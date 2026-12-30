@@ -60,13 +60,13 @@ struct NavigationRuntimeTests {
 
     func requestTile(_ g: ConnectedGlasses, _ request: Message) async throws -> Message {
         try await g.receive(32, request.encoded)
-        var response: Message?
-        for _ in 0..<30 {
-            response = try await g.messages(on: 32).first(where: { $0.type == 0x68 })
-            if response != nil { break }
-            try await Task.sleep(for: .milliseconds(10))
+        let replies = try await g.frames(on: 32) { frame in
+            let response = try Message(decoding: frame.payload)
+            return response.type == 0x68 || response.type == 0x6c
         }
-        return try #require(response)
+        let response = try Message(decoding: #require(replies.last).payload)
+        try #require(response.type == 0x68)
+        return response
     }
 
     @Test func locationStartsOnlyForAnExplicitForegroundWalkWithCapableGlasses() async throws {
@@ -116,7 +116,8 @@ struct NavigationRuntimeTests {
         #expect(try await g.messages(on: 32).isEmpty)
     }
 
-    @Test func reconnectWaitsForTheSameGlassesRouteAndFreshReadinessBeforeSendingPosition() async throws {
+    @Test(.timeLimit(.minutes(1)))
+    func reconnectWaitsForTheSameGlassesRouteAndFreshReadinessBeforeSendingPosition() async throws {
         let g = try await capable()
         let id = try await begin(g)
         let body = try await guide(g, id)
@@ -201,7 +202,8 @@ struct NavigationRuntimeTests {
         #expect(try await g.messages(on: 32).isEmpty)
     }
 
-    @Test func staleRequestsAndTileWorkBelongToTheOpenWalk() async throws {
+    @Test(.timeLimit(.minutes(1)))
+    func staleRequestsAndTileWorkBelongToTheOpenWalk() async throws {
         let g = try await capable()
         let id = try await begin(g)
         _ = try await guide(g, id)

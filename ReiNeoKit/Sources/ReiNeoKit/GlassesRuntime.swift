@@ -355,7 +355,7 @@ public actor GlassesRuntime {
         }
     }
 
-    func handle(_ event: LinkEvent) {
+    func handle(_ event: LinkEvent, receivedAt: ContinuousClock.Instant = .now) {
         let previous = state
         defer {
             if let device { updateDelivery(device) }
@@ -441,7 +441,7 @@ public actor GlassesRuntime {
                 record(.bytes(id, link, .received, bytes, .now))
             }
             do {
-                for action in try device.accept(input) { try apply(action, to: device) }
+                for action in try device.accept(input, now: receivedAt) { try apply(action, to: device) }
             } catch is DeviceSession.PendingInputOverflow {
                 fail("Too much data arrived before the glasses finished connecting.", retry: selected == nil)
             } catch {

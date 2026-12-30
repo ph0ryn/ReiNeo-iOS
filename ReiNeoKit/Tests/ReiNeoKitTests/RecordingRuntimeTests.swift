@@ -16,6 +16,7 @@ extension GlassesRuntime {
     }
 }
 
+@Suite(.timeLimit(.minutes(1)))
 struct RecordingRuntimeTests {
     let speech = SpeechRuntimeTests()
     var root: URL { speech.folder }
@@ -37,17 +38,19 @@ struct RecordingRuntimeTests {
     }
 
     func wait(_ g: ConnectedGlasses, for phase: RecordingState.Phase) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
-        while ContinuousClock.now < deadline {
-            let snapshot = await g.runtime.state.recording
+        for await state in await g.runtime.updates() {
+            let snapshot = state.recording
             if snapshot.phase == phase && (phase != .idle || snapshot.pendingSaves == 0) { return }
-            try await Task.sleep(for: .milliseconds(4))
+            if snapshot.phase == .idle, phase != .idle {
+                Issue.record("Recording ended before \(phase): \(snapshot.issue ?? "no reported issue")")
+                return
+            }
         }
+        try Task.checkCancellation()
         Issue.record("Expected recording to reach \(phase)")
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func waveformFollowsTheVisiblePageWhileTheArchiveContinuesInBackground() async throws {
+    @Test func waveformFollowsTheVisiblePageWhileTheArchiveContinuesInBackground() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let g = try await setup()
         await g.runtime.setForeground(true)
@@ -75,8 +78,7 @@ struct RecordingRuntimeTests {
         #expect(try await g.runtime.recordings.list().first?.duration == 0.06)
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func waveformIgnoresOfflineDataAndStartsFreshAfterAPause() async throws {
+    @Test func waveformIgnoresOfflineDataAndStartsFreshAfterAPause() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let g = try await setup()
         await g.runtime.setForeground(true)
@@ -101,8 +103,7 @@ struct RecordingRuntimeTests {
         #expect(try await g.runtime.recordings.list().first?.duration == Double(RecordingLevel.capacity + 2) / 50)
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func aMeterDecodeFailureDoesNotInterruptTheRecording() async throws {
+    @Test func aMeterDecodeFailureDoesNotInterruptTheRecording() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let g = try await setup()
         await g.runtime.setForeground(true)
