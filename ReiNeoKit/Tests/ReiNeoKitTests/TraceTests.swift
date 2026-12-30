@@ -32,6 +32,17 @@ struct TraceTests {
         #expect(records.last?.bytes == availability)
     }
 
+    @Test func aBareMuseCredentialNeverReachesADiagnosticRecord() throws {
+        var stream = TraceCapture(connection: id, link: .ble, direction: .received)
+        for value in [#"{"detail":"mgst_not-for-export"}"#, #"{"detail":"mg\u0073t_not-for-export"}"#] {
+            let payload = Message(type: 6, text: value).encoded
+            let frame = try Frame(number: 8, bus: 15, payload: payload).encode()
+            let records = stream.append(frame)
+            #expect(records.count == 1 && records[0].kind == .omitted && records[0].bytes == nil)
+            #expect(records.first?.size == frame.count)
+        }
+    }
+
     @Test func escapedAndOpaqueCredentialsAreOmittedEvenWhenTheEnvelopeIsValid() throws {
         var stream = TraceCapture(connection: id, link: .ble, direction: .received)
         let message = Message(type: 6, text: #"{"payload":[{"refreshTo\u006ben":"abcd"}]}"#)

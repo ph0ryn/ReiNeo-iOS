@@ -83,13 +83,12 @@ private struct LogInspection {
         var safe = Data()
         var hidden = 0
         var rest = data
+        var privacy = DiagnosticPrivacy.clear
         while !rest.isEmpty {
             let end = rest.firstIndex(of: 10).map { $0 + 1 } ?? rest.endIndex
             let line = rest[..<end]
             rest = rest[end...]
-            if line.count <= 32 * 1024, !line.contains(0),
-                let value = String(data: line, encoding: .utf8), !TraceCapture.sensitive(value)
-            {
+            if !privacy.excludes(line) {
                 if hidden > 0 {
                     try append(
                         nil, reason: "Private or invalid diagnostic lines", file: file, offset: offset - hidden,
@@ -126,5 +125,55 @@ private struct LogInspection {
                 id: UUID(), time: time, connection: connection,
                 kind: bytes == nil ? .omitted : .deviceLog, bytes: bytes, text: reason, chunk: file, offset: offset,
                 size: length))
+    }
+}
+
+/// State is confined to one archive member. Count omitted bytes before decoding the next line.
+private enum DiagnosticPrivacy {
+    case clear, awaitingValue, quoted(Character), privateKey
+
+    mutating func excludes(_ line: Data) -> Bool {
+        guard line.count <= 32 * 1024, !line.contains(0), let text = String(data: line, encoding: .utf8)
+        else { return true }
+        switch self {
+        case .clear:
+            guard TraceCapture.sensitive(text) else { return false }
+        case .awaitingValue: break
+        case .quoted(let quote):
+            readQuoted(text[...], until: quote)
+            return true
+        case .privateKey:
+            if text.contains("-----END "), text.contains("PRIVATE KEY-----") { self = .clear }
+            return true
+        }
+
+        let field = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = field.split(maxSplits: 1, omittingEmptySubsequences: false) { $0 == ":" || $0 == "=" }
+            .last?.drop(while: \.isWhitespace) ?? ""
+        let scheme = field.split(whereSeparator: { $0 == ":" || $0.isWhitespace }).last?.lowercased()
+        if field.contains("-----BEGIN "), field.contains("PRIVATE KEY-----") {
+            self = .privateKey
+        } else if value.isEmpty || field.hasSuffix(":") || scheme == "bearer" || scheme == "basic"
+            || ((value == field || field.hasSuffix("=")) && TraceCapture.endsWithCredentialName(field))
+        {
+            self = .awaitingValue
+        } else if let quote = value.first, quote == "\"" || quote == "'" {
+            readQuoted(value.dropFirst(), until: quote)
+        } else {
+            self = .clear
+        }
+        return true
+    }
+
+    private mutating func readQuoted(_ value: Substring, until quote: Character) {
+        var escaped = false
+        for character in value {
+            if !escaped, character == quote {
+                self = .clear
+                return
+            }
+            escaped = !escaped && character == "\\"
+        }
+        self = .quoted(quote)
     }
 }

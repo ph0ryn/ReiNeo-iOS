@@ -48,6 +48,41 @@ struct LogArchiveTests {
         #expect(records.allSatisfy { !($0.text ?? "").contains("abcd") })
     }
 
+    @Test(arguments: [
+        "access_token=\nnot-for-export\n",
+        "  \"refreshToken\":\r\n \t\r\n    \"not-for-export\",\r\n",
+        "Authorization: Bearer\n  not-for-export\n",
+        "12:34:56 Authorization: Bearer\n  not-for-export\n",
+        "12:34:56 Authorization: Basic\n  not-for-export\n",
+        "password\n=\nnot-for-export\n",
+        "accessToken=secret\n",
+        "accessToken=YWJjZA==\n",
+        "\"accessTo\\u006ben\":\n\"not-for-export\"\n",
+        "sessionKey=\"start\\\"=line\nnot-for-export\"\n",
+        "clientSecret=\"part-one\nnot-for-export\"\n",
+        "-----BEGIN PRIVATE KEY-----\nnot-for-export\nmore-data\n-----END PRIVATE KEY-----\n",
+        "link=mgst_not-for-export\n",
+    ])
+    func credentialContinuationsAreOmittedWithTheirOriginalByteRanges(_ field: String) throws {
+        let before = Data("正常\n".utf8)
+        let hidden = Data(field.utf8)
+        let after = Data("Next event\n".utf8)
+        let file = tar("ap.log", before + hidden + after)
+        let records = try LogArchive.inspect(file, connection: UUID())
+        #expect(records.map(\.kind) == [.deviceLog, .omitted, .deviceLog])
+        #expect(records.compactMap(\.bytes) == [before, after])
+        #expect(records.compactMap(\.offset) == [0, before.count, before.count + hidden.count])
+        #expect(records.compactMap(\.size) == [before.count, hidden.count, after.count])
+        #expect(records.allSatisfy { !($0.text ?? "").contains("not-for-export") })
+    }
+
+    @Test func anUnfinishedCredentialCannotConsumeAnotherArchiveMember() throws {
+        let file = tar("first.log", Data("password:\n".utf8)) + tar("next.log", Data("ok\n".utf8))
+        let records = try LogArchive.inspect(file, connection: UUID())
+        #expect(records.map(\.kind) == [.omitted, .deviceLog])
+        #expect(records.compactMap(\.bytes) == [Data("ok\n".utf8)])
+    }
+
     @Test func corruptArchivesProduceNoPartialLog() throws {
         let first = tar("a.log", Data("ok\n".utf8))
         var second = tar("b.log", Data("ok\n".utf8))

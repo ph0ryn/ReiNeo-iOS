@@ -155,13 +155,21 @@ struct TraceCapture {
         return false
     }
 
+    private static let credentialNames = [
+        "token", "authorization", "password", "passcode", "appkey", "secret", "credential",
+        "syncaccount", "syncuser", "cookie", "apikey", "privatekey", "authcode", "appcert", "bearer",
+        "accesskey", "sessionkey", "clientkey", "presharedkey", "authkey", "sessioncookie",
+    ]
+
+    static func endsWithCredentialName(_ line: String) -> Bool {
+        let name = line.lowercased().filter { $0.isLetter || $0.isNumber }
+        return credentialNames.contains(where: name.hasSuffix)
+    }
+
     private static func containsCredential(_ text: String) -> Bool {
-        let clean = text.lowercased().filter { $0.isLetter }
-        return [
-            "token", "authorization", "password", "passcode", "appkey", "secret", "credential",
-            "syncaccount", "syncuser", "cookie", "apikey", "privatekey", "authcode", "appcert", "bearer",
-            "accesskey", "sessionkey", "clientkey", "presharedkey", "authkey", "sessioncookie",
-        ]
-        .contains(where: clean.contains)
+        let lower = text.lowercased()
+        if lower.contains("mgst_") { return true }
+        let clean = lower.filter { $0.isLetter }
+        return credentialNames.contains(where: clean.contains)
     }
 }
