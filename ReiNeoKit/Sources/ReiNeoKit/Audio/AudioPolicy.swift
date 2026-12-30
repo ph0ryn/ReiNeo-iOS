@@ -23,7 +23,7 @@ enum AudioPolicy {
         _ feature: AudioFeature, owner: AudioSession?, sharing source: AudioFeature?,
         available: Bool, permitted: Bool, interrupted: Bool,
         approved: AudioSession?
-    ) throws -> Allocation {
+    ) throws(AudioConflict) -> Allocation {
         guard permitted else { throw AudioConflict.permission }
         guard !interrupted else { throw AudioConflict.interrupted }
         if let source {

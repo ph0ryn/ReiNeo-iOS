@@ -198,13 +198,12 @@ extension GlassesRuntime {
         self.assistant = nil
         cancelVoice(.assistant)
         session.timer?.cancel()
-        audio?.end(session.audio)
         if let reason {
             if session.recording { sendSpeech(13, on: session.link, try AssistantWire.control(2, 2)) }
             sendSpeech(13, on: session.link, try AssistantWire.exit(reason, error: error))
         }
         state.speech.assistant = nil
-        if captions?.endAfterAssistant == true { endTranslation(reason: 7) }
+        releaseAssistant(session.audio)
         publish()
     }
 }

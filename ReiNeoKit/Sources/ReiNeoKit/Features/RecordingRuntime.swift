@@ -221,8 +221,7 @@ extension GlassesRuntime {
         if phase == .recording {
             audio?.resume(recording.audio)
         } else {
-            if audio?.current(.assistant) != nil, audio?.owner == recording.audio { endAssistant(reason: 1) }
-            audio?.pause(recording.audio)
+            pauseAudioSource(recording.audio)
         }
         updateRecordingDisplay()
         log("Recording \(phase)")
@@ -318,8 +317,7 @@ extension GlassesRuntime {
         stopRecordingMeter()
         self.recording = nil
         recording.finish(complete: complete)
-        if audio?.owner == recording.audio, audio?.current(.assistant) != nil { endAssistant(reason: 1) }
-        audio?.end(recording.audio)
+        releaseAudioSource(recording.audio)
         state.recording.phase = .idle
         if complete, recording.samples == 0 {
             recordingIssue("No audio arrived. Check for an offline copy on your glasses.")

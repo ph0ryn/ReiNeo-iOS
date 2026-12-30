@@ -29,9 +29,26 @@ final class AudioRouter {
     deinit { for consumer in consumers.values { consumer.feed?.close() } }
 
     func current(_ feature: AudioFeature) -> AudioSession? { consumers[feature]?.session }
+
+    /// The dependency survives stopListening while the assistant waits for a reply.
+    func sharedInput(of feature: AudioFeature) -> AudioSession? {
+        guard let consumer = current(feature), consumer != owner else { return nil }
+        return owner
+    }
+
     func feed(_ key: AudioSession) -> AudioFeed? {
         guard current(key.feature) == key else { return nil }
         return consumers[key.feature]?.feed
+    }
+
+    func allocation(
+        for feature: AudioFeature, sharing: AudioFeature? = nil, permitted: Bool = true,
+        approved: AudioSession? = nil
+    ) throws(AudioConflict) -> AudioPolicy.Allocation {
+        let available = owner.map { consumers[$0.feature]?.paused == false } ?? false
+        return try AudioPolicy.decide(
+            feature, owner: owner, sharing: sharing, available: available,
+            permitted: permitted, interrupted: interrupted, approved: approved)
     }
 
     func start(
@@ -45,10 +62,7 @@ final class AudioRouter {
             guard !interrupted else { throw AudioConflict.interrupted }
             return Start(session: existing, ended: [], duplicate: true)
         }
-        let available = owner.map { consumers[$0.feature]?.paused == false } ?? false
-        let allocation = try AudioPolicy.decide(
-            feature, owner: owner, sharing: sharing, available: available,
-            permitted: permitted, interrupted: interrupted, approved: approved)
+        let allocation = try allocation(for: feature, sharing: sharing, permitted: permitted, approved: approved)
         var removed: [AudioSession] = []
         let key = AudioSession(connection: connection, feature: feature)
         switch allocation {

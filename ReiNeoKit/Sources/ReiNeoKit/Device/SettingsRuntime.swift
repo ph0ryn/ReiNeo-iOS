@@ -90,7 +90,7 @@ extension GlassesRuntime {
         state.info = updated
         if message.type == 21 { try receiveLifeLogSetting(message) }
         if updated.microphone == false {
-            stopCloudSpeech(notify: true)
+            stopCloudSpeech()
             stopRecording()
         } else if updated.assistantEnabled == false {
             endAssistant(reason: 1)

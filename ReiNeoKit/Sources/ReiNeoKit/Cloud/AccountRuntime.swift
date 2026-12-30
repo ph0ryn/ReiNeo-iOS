@@ -56,7 +56,7 @@ extension GlassesRuntime {
         if state.rewind.permitted { allowRewind(false) }
         if state.muse.voiceAllowed { allowMuseVoice(false) }
         if state.lifeLog.permitted { allowLifeLog(false) }
-        stopCloudSpeech(notify: true)
+        stopCloudSpeech()
     }
 
     public func logout() async throws {

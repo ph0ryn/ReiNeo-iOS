@@ -45,14 +45,18 @@ extension GlassesRuntime {
         guard state.account.email != nil, state.info.model != nil, state.info.supportsTranslation else { return 65 }
         guard state.info.microphone == true else { return 8 }
         guard settings.valid else { return 43 }
-        if audio.interrupted { return 16 }
-        switch audio.owner?.feature {
-        case .recording: return 9
-        case .teleprompter: return 10
-        case .answers: return 33
-        case .muse: return 38
-        case nil, .lifeLog, .assistant: return nil
-        default: return 49
+        do {
+            _ = try audio.allocation(for: .captions)
+            return nil
+        } catch {
+            switch error {
+            case .interrupted: return 16
+            case .inUse(.recording): return 9
+            case .inUse(.teleprompter): return 10
+            case .inUse(.answers): return 33
+            case .inUse(.muse): return 38
+            default: return 49
+            }
         }
     }
 
@@ -246,9 +250,8 @@ extension GlassesRuntime {
             state.speech.translation?.phase != .paused
         else { return }
         captions.userPaused = fromPhone
-        audio?.pause(session)
+        pauseAudioSource(session)
         cancelVoice(.captions)
-        if assistant?.shared == true { endAssistant(reason: 1) }
         state.speech.translation?.phase = .paused
         if fromPhone { sendSpeech(19, on: captions.link, try CaptionWire.control(captions.id, reason: 8)) }
         publish()
@@ -274,10 +277,7 @@ extension GlassesRuntime {
         cancelVoice(.captions)
         if let owner = session.audio {
             lastCaptionPackets = (session.id, session.stream.packetCount)
-            if audio?.owner == owner && assistant?.shared == true {
-                endAssistant(reason: reason != nil || assistant?.link != session.link ? 1 : nil)
-            }
-            audio?.end(owner)
+            releaseAudioSource(owner, silentOn: reason == nil ? session.link : nil)
         }
         if let reason { sendSpeech(19, on: session.link, try CaptionWire.control(session.id, reason: reason)) }
         state.speech.translation = nil

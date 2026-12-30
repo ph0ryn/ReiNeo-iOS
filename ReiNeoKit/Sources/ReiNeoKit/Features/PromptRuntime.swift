@@ -349,8 +349,7 @@ extension GlassesRuntime {
 
     private func releasePromptAudio(_ session: PromptSession) {
         guard let owner = session.owner else { return }
-        if audio?.owner == owner && assistant?.shared == true { endAssistant(reason: 1) }
-        audio?.end(owner)
+        releaseAudioSource(owner)
         cancelVoice(.teleprompter)
         session.owner = nil
         state.prompt.listening = false

@@ -13,6 +13,7 @@ struct AudioRouterTests {
         let primary = try #require(router.feed(source))
         try #require(router.forward(Data([1]), from: source).isEmpty)
         let ai = try router.start(.assistant, sharing: feature).session
+        #expect(router.sharedInput(of: .assistant) == source)
         let assistant = try #require(router.feed(ai))
         let duplicate = try router.start(.assistant, sharing: feature)
         #expect(duplicate.duplicate && duplicate.session == ai)
@@ -30,8 +31,10 @@ struct AudioRouterTests {
         #expect(try await question.next() == nil)
         #expect(try await base.next() == Data([5]))
         #expect(router.current(.assistant) == ai)
+        #expect(router.sharedInput(of: .assistant) == source)
         #expect(Set(router.end(source)) == [source, ai])
         #expect(router.current(.assistant) == nil)
+        #expect(router.sharedInput(of: .assistant) == nil)
     }
 
     @Test func missingPausedAndConflictingSourcesNeverFallBackToDedicatedInput() throws {

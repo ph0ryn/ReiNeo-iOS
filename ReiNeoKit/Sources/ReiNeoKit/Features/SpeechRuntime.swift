@@ -243,7 +243,7 @@ extension GlassesRuntime {
     func failVoice(_ session: AudioSession, _ message: String) {
         switch session.feature {
         case .captions:
-            if audio?.current(.assistant) != nil, audio?.owner == session {
+            if audio?.sharedInput(of: .assistant) == session {
                 // The glasses are still streaming. Keep the input until the assistant has finished.
                 audio?.stopListening(session)
                 cancelVoice(.captions)
@@ -281,23 +281,55 @@ extension GlassesRuntime {
         }
     }
 
-    func stopCloudSpeech(notify: Bool) {
-        endMuseVoice(notify ? .invalid : nil)
-        endRewind(notify ? .unavailable : nil)
-        if notify { endAnswers(reason: 14) } else { disconnectAnswers() }
-        endLifeLog(notify: notify)
-        cancelLifeLogChange()
-        if notify && state.prompt.mode == .followSpeech { stopScript() }
-        endAssistant(reason: notify ? 1 : nil)
-        endTranslation(reason: notify ? 2 : nil)
+    func pauseAudioSource(_ owner: AudioSession) {
+        audio?.pause(owner)
+        if audio?.sharedInput(of: .assistant) == owner { endAssistant(reason: 1) }
     }
 
-    func stopSpeech(on link: Link) {
-        if museVoice?.source.link == link { endMuseVoice() }
-        if rewind?.link == link { endRewind() }
-        if answers?.link == link { disconnectAnswers() }
-        if lifeLog?.link == link { endLifeLog(notify: false) }
-        if assistant?.link == link { endAssistant(reason: nil) }
-        if captions?.link == link { endTranslation(reason: nil) }
+    func releaseAudioSource(_ owner: AudioSession, silentOn link: Link? = nil) {
+        guard let ended = audio?.end(owner), let assistant, ended.contains(assistant.audio) else { return }
+        endAssistant(reason: assistant.link == link ? nil : 1)
+    }
+
+    func releaseAssistant(_ key: AudioSession) {
+        let source = audio?.sharedInput(of: .assistant)
+        audio?.end(key)
+        if let source, captions?.audio == source, captions?.endAfterAssistant == true {
+            endTranslation(reason: 7)
+        }
+    }
+
+    func stopCloudSpeech() {
+        endMuseVoice(.invalid)
+        endRewind(.unavailable)
+        endAnswers(reason: 14)
+        endLifeLog(notify: true)
+        cancelLifeLogChange()
+        if state.prompt.mode == .followSpeech { stopScript() }
+        endAssistant(reason: 1)
+        endTranslation(reason: 2)
+    }
+
+    func disconnectSpeech(on link: Link? = nil) {
+        func lost(_ route: Link?) -> Bool { link == nil || route == link }
+
+        // Revoke every input first on a full disconnect. With one link left, the
+        // owner can still need to close an assistant on that surviving link.
+        if link == nil { audio?.close() }
+        if lost(museVoice?.source.link) { endMuseVoice() }
+        if lost(rewind?.link) { endRewind() }
+        if lost(answers?.link) { disconnectAnswers() }
+        if lost(lifeLog?.link) { endLifeLog(notify: false) }
+        if lost(captions?.link) { endTranslation(reason: nil) }
+        if lost(assistant?.link) { endAssistant(reason: nil) }
+        if lost(recording?.link) { interruptRecording() }
+        if lost(prompter?.link) { disconnectPrompt() }
+        guard link == nil else { return }
+        for job in completions.keys { endCompletion(job) }
+        cancelLifeLogChange()
+        lastCaptionPackets = nil
+        state.speech.setup = CaptionSetup()
+        finishInventoryCheck(.idle)
+        audio = nil
     }
 }

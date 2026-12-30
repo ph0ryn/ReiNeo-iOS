@@ -455,9 +455,7 @@ public actor GlassesRuntime {
             if case .connected = state.accessory {
                 device.reset(.mfi)
                 for index in wakes.indices where wakes[index].link == .mfi { wakes[index].link = nil }
-                stopSpeech(on: .mfi)
-                if recording?.link == .mfi { interruptRecording() }
-                if prompter?.link == .mfi { disconnectPrompt() }
+                disconnectSpeech(on: .mfi)
                 stopNetworking(on: .mfi)
                 state.mfiVerified = false
                 resumeLogDownloadOnBLE()
@@ -613,19 +611,11 @@ public actor GlassesRuntime {
         deliveryCheck = nil
         state.delivery = DeliveryReport()
         capabilityAnnouncement?.cancel()
-        stopCloudSpeech(notify: false)
-        for job in completions.keys { endCompletion(job) }
-        lastCaptionPackets = nil
-        state.speech.setup = CaptionSetup()
-        interruptRecording()
-        finishInventoryCheck(.idle)
-        disconnectPrompt()
+        disconnectSpeech()
         disconnectWalk()
         disconnectMuse()
         disconnectDashboard()
         lastClockUpdate = nil
-        audio?.close()
-        audio = nil
         disconnectGlassesLogs()
         maintenanceTimer?.cancel()
         hardwareTimer?.cancel()

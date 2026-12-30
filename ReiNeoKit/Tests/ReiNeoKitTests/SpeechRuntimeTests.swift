@@ -121,6 +121,73 @@ struct SpeechRuntimeTests {
         #expect(await g.runtime.state.connection.ready)
     }
 
+    @Test(arguments: [Link.ble, .mfi])
+    func disconnectingAStalledTranslationDoesNotSendAStopOverTheLostLink(_ link: Link) async throws {
+        let g = try await setup()
+        if link == .mfi { await g.runtime.handle(.accessory(g.id, .connected("test"))) }
+        try await g.receive(19, start.encoded, on: link)
+        let translation = try await service.call(0)
+        await translation.emit(.ready)
+        try await g.receive(13, wake.encoded, on: link)
+        let assistant = try await service.call(1)
+        await assistant.emit(.ready)
+        await service.fail(0, with: .rejected)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+        while translation.feed.isOpen, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(await g.runtime.state.speech.translation?.phase == .unavailable)
+        _ = try await g.frames(on: 19, link: link)
+        if link == .mfi {
+            await g.runtime.handle(.accessory(g.id, .disconnected))
+        } else {
+            await g.runtime.handle(.closed(g.id, "Disconnected"))
+        }
+        #expect(try await g.frames(on: 19, link: link).isEmpty)
+        #expect(await g.runtime.state.speech.assistant == nil)
+        #expect(await g.runtime.state.speech.translation == nil)
+        #expect(!assistant.feed.isOpen)
+        #expect(await g.runtime.state.connection.ready == (link == .mfi))
+    }
+
+    @Test func losingOnlyTheAssistantLinkFinishesAStalledTranslationOnTheSurvivingLink() async throws {
+        let g = try await setup()
+        await g.runtime.handle(.accessory(g.id, .connected("test")))
+        try await g.receive(19, start.encoded)
+        let translation = try await service.call(0)
+        await translation.emit(.ready)
+        try await g.receive(13, wake.encoded, on: .mfi)
+        let ai = try await service.call(1)
+        await ai.emit(.ready)
+        await service.fail(0, with: .rejected)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+        while translation.feed.isOpen, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(await g.runtime.state.speech.translation?.phase == .unavailable)
+        _ = try await g.frames(on: 19)
+        await g.runtime.handle(.accessory(g.id, .disconnected))
+        #expect(try await g.messages(on: 19) == [CaptionWire.control(sid, reason: 7)])
+        #expect(await g.runtime.state.speech.translation == nil)
+        #expect(await g.runtime.state.speech.assistant == nil)
+        #expect(await g.runtime.state.connection.ready)
+    }
+
+    @Test func endingTheSourceWhileTheAssistantAnswersReleasesBothSessions() async throws {
+        let g = try await setup()
+        try await g.receive(19, start.encoded)
+        let translation = try await service.call(0)
+        await translation.emit(.ready)
+        try await g.receive(13, wake.encoded)
+        let ai = try await service.call(1)
+        await ai.emit(.ready)
+        await ai.emit(.thinking)
+        let pending = try #require(await g.completionChanges().began.first)
+        #expect(!ai.feed.isOpen && translation.feed.isOpen)
+        await g.runtime.stopTranslation()
+        #expect(await g.completionChanges().ended == [pending])
+        #expect(!translation.feed.isOpen)
+        await ai.emit(.answer("Late answer", final: true))
+        #expect(await g.runtime.state.speech.assistant == nil)
+        #expect(await g.runtime.state.speech.translation == nil)
+    }
+
     @Test func rejectedTranslationDoesNotTakeTheMicrophoneAwayFromAQuestion() async throws {
         let g = try await setup()
         try await g.receive(19, start.encoded)
