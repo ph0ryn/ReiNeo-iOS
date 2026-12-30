@@ -28,6 +28,11 @@ struct ConnectedGlasses {
     }
 
     func authenticate() async throws {
+        try await proveRegistration()
+        try #require(await runtime.state.connection.ready)
+    }
+
+    func proveRegistration() async throws {
         let client = Data([2, 4, 6, 8, 10, 12])
         let address = Data([2, 3, 4, 5, 6, 7])
         let status = address + [2] + client
@@ -41,7 +46,6 @@ struct ConnectedGlasses {
         try await receive(16, identity.encoded)
         try await receive(16, proof.encoded)
         await runtime.handle(.input(id, .status(status)))
-        try #require(await runtime.state.connection.ready)
     }
 
     func receive(_ bus: UInt8, _ bytes: Data, on link: Link = .ble) async throws {

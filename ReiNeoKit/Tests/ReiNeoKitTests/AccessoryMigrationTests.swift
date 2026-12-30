@@ -160,4 +160,83 @@ struct AccessoryMigrationTests {
         await next.restore(record)
         #expect(await connections(next) == [peer])
     }
+
+    @Test func aSecondRemovalDuringSystemSetupCancelsThePendingConnection() async throws {
+        defer { clean() }
+        let current = try runtime()
+        let g = ConnectedGlasses(runtime: current, peer: peer)
+        try await g.connect()
+        await current.confirmSystemAccessory(peer.id)
+        await current.systemAccessoryRemoved(peer.id)
+        let setup = Task { try await current.setUpAccessory(id: peer.id, name: peer.name) }
+        defer { setup.cancel() }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+        while await current.state.connection != .connecting(peer.name), ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        await current.handle(.opened(g.id, peer))
+        await current.systemAccessoryRemoved(peer.id)
+        #expect(await current.state.connection == .disconnected(peer.name))
+        #expect(await current.state.systemSetup == .authorizationRequired)
+        await current.handle(.opened(UUID(), peer))
+        #expect(await current.state.connection == .disconnected(peer.name))
+    }
+
+    @Test(arguments: [true, false])
+    func theSystemMustFinishAuthorizationBeforeFeaturesBecomeAvailable(granted: Bool) async throws {
+        defer { clean() }
+        let current = try runtime()
+        let g = ConnectedGlasses(runtime: current, peer: peer)
+        try await g.connect()
+        await current.confirmSystemAccessory(peer.id)
+        await current.systemAccessoryRemoved(peer.id)
+        _ = try await g.messages(on: 15)
+        let (answers, sender) = AsyncStream<Bool>.makeStream()
+        let (started, start) = AsyncStream<Data>.makeStream()
+        let setup = Task {
+            try await current.setUpAccessory(id: peer.id, name: peer.name) { address in
+                start.yield(address)
+                start.finish()
+                for await answer in answers {
+                    if !answer { throw PairingError.authenticationFailed }
+                    return
+                }
+                throw CancellationError()
+            }
+        }
+        defer {
+            setup.cancel()
+            sender.finish()
+        }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+        while await current.state.connection != .connecting(peer.name), ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        await current.handle(.opened(g.id, peer))
+        try await g.proveRegistration()
+        let address = try #require(await started.first { _ in true })
+        #expect(address == Data([2, 3, 4, 5, 6, 7]))
+        try await g.receive(15, GlassesSettingsTests().status.encoded)
+        #expect(await !current.state.connection.ready)
+        #expect(await current.state.info.battery == nil)
+        #expect(try await g.messages(on: 15).isEmpty)
+        let pendingLaunch = try runtime()
+        await pendingLaunch.restore(record)
+        #expect(await connections(pendingLaunch).isEmpty)
+        sender.yield(granted)
+        if granted {
+            _ = try await setup.value
+            #expect(await current.state.connection.ready)
+            #expect(await current.state.info.battery == 91)
+            #expect(await current.state.systemSetup == .managed)
+            #expect(try await g.messages(on: 15).contains { $0.type == 1 })
+        } else {
+            await #expect(throws: PairingError.authenticationFailed) { try await setup.value }
+            #expect(await current.state.connection == .disconnected(peer.name))
+            #expect(await current.state.systemSetup == .authorizationRequired)
+            #expect(await current.state.info.battery == nil)
+            await current.reconnect()
+            #expect(await connections(current).isEmpty)
+        }
+    }
 }

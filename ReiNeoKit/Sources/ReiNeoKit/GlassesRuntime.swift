@@ -14,6 +14,7 @@ public actor GlassesRuntime {
     private var registration: Registration?
     var registeredPeer: UUID? { registration?.confirmed == true ? registration?.id : nil }
     private var selected: Peer?
+    private var requiresSystemAuthorization = false
     private var resumeAfterSearch = false
     private var deadline: Task<Void, Never>?
     private var deliveryCheck: Task<Void, Never>?
@@ -217,7 +218,10 @@ public actor GlassesRuntime {
 
     /// Release the address to the system picker only after the glasses have
     /// confirmed this phone's registration.
-    public func setUpAccessory(id: UUID, name: String) async throws -> Data {
+    public func setUpAccessory(
+        id: UUID, name: String,
+        finishAuthorization: (@MainActor @Sendable (Data) async throws -> Void)? = nil
+    ) async throws -> Data {
         try Task.checkCancellation()
         guard registration == nil || registration?.id == id else { throw PairingError.differentGlasses }
         guard device == nil, selected == nil, state.discovery == .idle,
@@ -225,9 +229,36 @@ public actor GlassesRuntime {
         else { throw PairingError.unexpectedState }
         let peer = Peer(id: id, name: registration?.name ?? name)
         selected = peer
+        requiresSystemAuthorization = finishAuthorization != nil
+        if requiresSystemAuthorization && registeredPeer == id {
+            requireSystemAuthorization(id)
+        }
         connect(peer)
         for await _ in updates() {
             if Task.isCancelled { break }
+            if let finishAuthorization, let session = device, session.needsAuthorization, selected?.id == id {
+                guard let registration, registration.confirmed, registration.id == id else {
+                    cancelSelection(id)
+                    publish()
+                    throw PairingError.differentGlasses
+                }
+                do {
+                    try await finishAuthorization(registration.address)
+                    try Task.checkCancellation()
+                    guard device === session, selected?.id == id else { throw PairingError.unexpectedState }
+                    requiresSystemAuthorization = false
+                    confirmSystemAccessory(id)
+                    for action in try session.finishAuthorization() { try apply(action, to: session) }
+                    publish()
+                    return registration.address
+                } catch {
+                    if device === session {
+                        cancelSelection(id)
+                        publish()
+                    }
+                    throw error
+                }
+            }
             if state.connection.ready {
                 guard let registration, registration.confirmed, registration.id == id else {
                     throw PairingError.differentGlasses
@@ -366,8 +397,9 @@ public actor GlassesRuntime {
             }
             cancelRetry()
             if device != nil { endConnection() }
-            device = DeviceSession(id: id, peer: peer, saved: registration, selected: selected?.id == peer.id)
-            if registration?.confirmed == true {
+            device = DeviceSession(id: id, peer: peer, saved: registration, selected: selected?.id == peer.id,
+                requiresAuthorization: requiresSystemAuthorization)
+            if registration?.confirmed == true && !requiresSystemAuthorization {
                 request(.monitorAccessory(id, peer, nil))
             }
             state.connection = .authenticating(peer.name)
@@ -436,9 +468,12 @@ public actor GlassesRuntime {
         let id = session.id
         switch action {
         case .save(let record):
+            if requiresSystemAuthorization && record.confirmed {
+                requireSystemAuthorization(record.id)
+            }
             try keychain.save(record, for: .registration)
             registration = record
-            if record.confirmed { restoreSystemSetup(record, allowMigration: false) }
+            if record.confirmed && !requiresSystemAuthorization { restoreSystemSetup(record, allowMigration: false) }
         case .bond:
             log("Requesting iOS pairing")
             request(.bond(id))
@@ -448,6 +483,9 @@ public actor GlassesRuntime {
         case .readStatus:
             log("Proof verified. Checking registration")
             request(.read(id))
+        case .needsAuthorization:
+            armDeadline(id: id, seconds: 30)
+            log("Registration verified. Waiting for iOS authorization")
         case .ready:
             audio = AudioRouter(connection: id)
             verifyAnswerPeer(session.peer.id)
@@ -585,6 +623,7 @@ public actor GlassesRuntime {
         state.lastLauncherRequest = nil
         device = nil
         selected = nil
+        requiresSystemAuthorization = false
         state.ancs = nil
         notificationCheck?.cancel()
         state.notifications = NotificationChannel()

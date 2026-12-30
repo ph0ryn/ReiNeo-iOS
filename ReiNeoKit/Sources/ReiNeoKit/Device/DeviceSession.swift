@@ -28,7 +28,7 @@ final class DeviceSession {
 
     enum Action: Equatable {
         case save(Registration)
-        case bond, subscribe, readStatus, ready
+        case bond, subscribe, readStatus, needsAuthorization, ready
         case write(Link, Data)
         case deliver(Link, Frame)
         case invalid(Link, WireError)
@@ -36,12 +36,13 @@ final class DeviceSession {
     }
 
     private enum Step {
-        case checking, bonding, subscribing, authenticating, verifying, ready
+        case checking, bonding, subscribing, authenticating, verifying, authorizing, ready
     }
 
     let id: UUID
     let peer: Peer
     private let selected: Bool
+    private let requiresAuthorization: Bool
     private let identity: AppIdentity?
     private(set) var registration: Registration?
     private var handshake: Handshake?
@@ -61,16 +62,34 @@ final class DeviceSession {
     private(set) var delivery = DeliveryReport()
     var nextDeadline: ContinuousClock.Instant? { requests.values.map(\.deadline).min() }
 
-    init(id: UUID = UUID(), peer: Peer, saved: Registration?, selected: Bool, identity: AppIdentity? = nil) {
+    init(id: UUID = UUID(), peer: Peer, saved: Registration?, selected: Bool, identity: AppIdentity? = nil,
+        requiresAuthorization: Bool = false) {
         self.id = id
         self.peer = peer
         self.selected = selected
+        self.requiresAuthorization = requiresAuthorization
         self.registration = saved
         self.identity = identity
     }
 
     var isReady: Bool { step == .ready }
+    var needsAuthorization: Bool { step == .authorizing }
     var serial: String? { handshake?.serial }
+
+    func finishAuthorization(now: ContinuousClock.Instant = .now) throws -> [Action] {
+        guard needsAuthorization else { throw PairingError.unexpectedState }
+        return activate(now: now)
+    }
+
+    private func activate(now: ContinuousClock.Instant) -> [Action] {
+        step = .ready
+        var actions: [Action] = [.ready]
+        for item in waiting where now - item.received < .seconds(5) {
+            actions.append(.deliver(item.link, item.frame))
+        }
+        waiting.removeAll()
+        return actions
+    }
 
     func reset(_ link: Link) {
         decoders[link] = nil
@@ -133,12 +152,12 @@ final class DeviceSession {
                 registration = record
                 actions.append(.save(record))
             }
-            step = .ready
-            actions.append(.ready)
-            for item in waiting where now - item.received < .seconds(5) {
-                actions.append(.deliver(item.link, item.frame))
+            if requiresAuthorization {
+                step = .authorizing
+                actions.append(.needsAuthorization)
+            } else {
+                actions += activate(now: now)
             }
-            waiting.removeAll()
             return actions
 
         case (_, .bytes(let link, let data)):

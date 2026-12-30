@@ -95,11 +95,17 @@ extension GlassesRuntime {
         systemAccessoryRemoved(registeredPeer)
     }
 
-    public func systemAccessoryRemoved(_ id: UUID) {
-        guard registeredPeer == id, state.systemSetup == .managed else { return }
+    func requireSystemAuthorization(_ id: UUID) {
         defaults.set(id.uuidString, forKey: Self.revokedAccessory)
         defaults.removeObject(forKey: Self.systemAccessory)
         state.systemSetup = .authorizationRequired
+    }
+
+    public func systemAccessoryRemoved(_ id: UUID) {
+        guard registeredPeer == id,
+            state.systemSetup == .managed || state.systemSetup == .authorizationRequired
+        else { return }
+        requireSystemAuthorization(id)
         cancelSelection(id)
         if walk != nil { stopWalk() }
         report("iOS removed access to these glasses. Use Find Nearby Glasses to authorize them again.")

@@ -153,15 +153,18 @@ final class GlassesSetup {
                     self?.pendingID = nil
                 }
                 do {
-                    let address = try await runtime.setUpAccessory(id: id, name: name)
-                    try Task.checkCancellation()
                     if item.state == .awaitingAuthorization {
-                        let settings = ASAccessorySettings()
-                        settings.bluetoothTransportBridgingIdentifier = address
-                        try await session.finishAuthorization(for: item, settings: settings)
+                        _ = try await runtime.setUpAccessory(id: id, name: name) { address in
+                            try Task.checkCancellation()
+                            let settings = ASAccessorySettings()
+                            settings.bluetoothTransportBridgingIdentifier = address
+                            try await session.finishAuthorization(for: item, settings: settings)
+                        }
+                    } else {
+                        _ = try await runtime.setUpAccessory(id: id, name: name)
+                        try Task.checkCancellation()
+                        await runtime.confirmSystemAccessory(id)
                     }
-                    try Task.checkCancellation()
-                    await runtime.confirmSystemAccessory(id)
                 } catch is CancellationError {
                     return
                 } catch {

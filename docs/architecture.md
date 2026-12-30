@@ -165,7 +165,7 @@ flowchart LR
 
 iOS の管理対象になった機器は、起動時に許可済みの一覧と照合し、実行中も削除を監視する。許可を取り消した機器の登録は Keychain に残し、通信を止める。再認可には同じ機器の選択と登録先の照合が必要になる。
 
-未登録のグラスでは、新しく発行したクライアント識別子をボンディング前に Keychain に仮保存する。グラスが提示した機器情報、認証応答、登録先の再読み出しを確認してから登録を確定する。接続の復元直後で認証が済んでいない間は、受信した機能メッセージを最大 128 件まで保留する。認証失敗時には保留分を破棄する。
+未登録のグラスでは、新しく発行したクライアント識別子をボンディング前に Keychain に仮保存する。グラスが提示した機器情報、認証応答、登録先の再読み出しを確認してから登録を確定する。システムが追加の認可を求める場合は [finishAuthorization](https://developer.apple.com/documentation/accessorysetupkit/asaccessorysession/finishauthorization(for:settings:completionhandler:)) の成功も待つ。待機中の接続は機能、MFi、Mac に渡さない。拒否や途中終了後は、保存済みの登録を残して再選択を求める。接続の復元直後で認証が済んでいない間は、受信した機能メッセージを最大 128 件まで保留する。認証失敗時には保留分を破棄する。
 
 グラスとの接続には Core Bluetooth の[バックグラウンド実行](https://developer.apple.com/documentation/xcode/configuring-background-execution-modes)と[状態復元](https://developer.apple.com/documentation/corebluetooth/central-manager-state-restoration-options)を使う。セントラルマネージャーには起動をまたいで同じ復元用識別子を指定する。
 
