@@ -387,6 +387,66 @@ struct SpeechRuntimeTests {
         #expect(await g.runtime.state.speech.translation == nil)
     }
 
+    @Test(arguments: [true, false])
+    func aWorkingTranslationRestoresRetriesForLaterOutages(silent: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let g = try await setup()
+        try await g.receive(19, start.encoded)
+        for index in 0...3 {
+            let call = try await service.call(index)
+            await call.emit(.ready)
+            if silent {
+                await call.emit(.pong)
+            } else {
+                let caption = CaptionLine(round: "1", original: "line \(index)", translation: "訳", final: true)
+                await call.emit(.caption(caption))
+                #expect(await g.runtime.state.speech.translation?.line?.original == caption.original)
+            }
+            if index < 3 { await service.fail(index, with: .disconnected) }
+        }
+        #expect(await g.runtime.state.speech.translation?.id == sid)
+        await g.runtime.stopTranslation()
+        let history = try await g.runtime.conversations()
+        #expect(history.first?.entries.count ?? 0 == (silent ? 0 : 4))
+    }
+
+    @Test func aPongNeverReplaysAnAssistantQuestionAfterDisconnect() async throws {
+        let g = try await setup()
+        try await g.receive(13, solo.encoded)
+        let ai = try await service.call(0)
+        await ai.emit(.ready)
+        await ai.emit(.transcript("Hello", final: true))
+        await ai.emit(.pong)
+        await service.fail(0, with: .disconnected)
+        let deadline = ContinuousClock.now + .seconds(1)
+        while await g.runtime.state.speech.assistant != nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await g.runtime.state.speech.assistant == nil)
+        #expect(await service.calls.count == 1)
+    }
+
+    @Test func repeatedHandshakeSuccessWithoutSpeechProgressStillExhaustsRetries() async throws {
+        let g = try await setup()
+        try await g.receive(19, start.encoded)
+        var previous: SpeechService.Call?
+        for index in 0...2 {
+            let call = try await service.call(index)
+            await call.emit(.ready)
+            await previous?.emit(.caption(.init(round: "1", original: "old", translation: "古い", final: true)))
+            #expect(await g.runtime.state.speech.translation?.line == nil)
+            previous = call
+            await service.fail(index, with: .timedOut)
+        }
+        let deadline = ContinuousClock.now + .seconds(1)
+        while await g.runtime.state.speech.translation != nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await g.runtime.state.speech.translation == nil)
+        #expect(await g.runtime.state.speech.issue == VoiceFailure.timedOut.localizedDescription)
+        #expect(await g.runtime.state.connection.ready)
+    }
+
     @Test func failedCaptionConnectionRetriesIndependentlyOfSharedAudio() async throws {
         let g = try await setup()
         try await g.receive(19, start.encoded)

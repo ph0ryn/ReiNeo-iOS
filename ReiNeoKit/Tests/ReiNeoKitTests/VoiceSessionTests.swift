@@ -7,6 +7,13 @@ private actor VoiceInbox {
     let frames = AsyncStream<Data>.makeStream()
     var sent: [Data] = []
     var events: [VoiceEvent] = []
+    private var pings = 0
+
+    func ping() throws {
+        pings += 1
+        if pings > 1 { throw VoiceFailure.disconnected }
+    }
+
     func record(_ event: VoiceEvent) { events.append(event) }
     func write(_ bytes: Data) {
         sent.append(bytes)
@@ -186,6 +193,26 @@ struct VoiceSessionTests {
         try await socket.run(wire, feed: feed, handshakeTimeout: .seconds(1)) { await output.record($0) }
         #expect(await output.sent == [wire.config(), wire.audio(clip, index: 1, last: true)])
         #expect(await output.events == [.ready, .finished])
+    }
+
+    @Test func aSilentStreamConfirmsRecoveryOnlyAfterTheKeepaliveSucceeds() async throws {
+        let wire = VoiceWire(service: .recognition, language: "en-US", account: "demo")
+        let input = AsyncStream<Data>.makeStream()
+        let output = VoiceInbox()
+        input.continuation.yield(Data([8, 1, 50, 2, 16, 3]))
+        let socket = VoiceSocket(
+            send: { _ in },
+            receive: {
+                for await bytes in input.stream { return bytes }
+                throw VoiceFailure.disconnected
+            }, close: { input.continuation.finish() },
+            ping: { try await output.ping() })
+        await #expect(throws: VoiceFailure.disconnected) {
+            try await socket.run(wire, feed: AudioFeed(capacity: 1), pingInterval: .milliseconds(10)) {
+                await output.record($0)
+            }
+        }
+        #expect(await output.events == [.ready, .pong])
     }
 
     @Test func aStalledHandshakeCannotDrainBufferedAudio() async throws {

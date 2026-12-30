@@ -51,6 +51,7 @@ enum VoiceService: Equatable, Sendable {
 
 enum VoiceEvent: Sendable, Equatable {
     case ready
+    case pong
     case caption(CaptionLine)
     case hint(AnswerHint)
     case transcript(String, final: Bool)

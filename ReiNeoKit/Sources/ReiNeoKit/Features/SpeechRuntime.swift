@@ -62,15 +62,6 @@ public struct SpeechState: Sendable, Equatable {
     public internal(set) var issue: String?
 }
 
-struct VoiceJob {
-    let session: AudioSession
-    let id: UUID
-    let attempt: Int
-    let plan: VoicePlan
-    let task: Task<Void, Never>
-    var ready = false
-}
-
 extension GlassesRuntime {
     private static let speechKey = "speech.preferences"
 
@@ -171,30 +162,18 @@ extension GlassesRuntime {
         }
     }
 
-    func startVoice(_ plan: VoicePlan, for session: AudioSession, attempt: Int = 0, feed detached: AudioFeed? = nil)
-    {
+    func startVoice(
+        _ plan: VoicePlan, for session: AudioSession, attempt: VoiceJob.Attempt = .initial,
+        feed detached: AudioFeed? = nil
+    ) {
         guard let feed = detached ?? audio?.feed(session), let model = state.info.model else { return }
         cancelVoice(session.feature)
-        let id = UUID()
-        let task = Task { [weak self, voice] in
-            do {
-                if attempt > 0 { try await Task.sleep(for: .milliseconds(attempt == 1 ? 600 : 1800)) }
-                try Task.checkCancellation()
-                try await voice.run(plan, model, feed) { [weak self] event in
-                    await self?.receiveVoice(event, for: session, job: id)
-                }
-                if !Task.isCancelled { await self?.voiceFailed(VoiceFailure.disconnected, session, id) }
-            } catch {
-                if await self?.handleAccountExpiry(error) == true { return }
-                guard !Task.isCancelled else { return }
-                await self?.voiceFailed(error, session, id)
-            }
-        }
-        voices[session.feature] = VoiceJob(session: session, id: id, attempt: attempt, plan: plan, task: task)
+        voices[session.feature] = VoiceJob(
+            plan, session: session, attempt: attempt, model: model, feed: feed, runtime: self)
     }
 
     func cancelVoice(_ feature: AudioFeature) {
-        voices.removeValue(forKey: feature)?.task.cancel()
+        voices.removeValue(forKey: feature)?.cancel()
     }
 
     private func currentVoice(_ session: AudioSession, _ id: UUID) -> VoiceJob? {
@@ -205,14 +184,8 @@ extension GlassesRuntime {
         return job
     }
 
-    private func receiveVoice(_ event: VoiceEvent, for session: AudioSession, job id: UUID) {
-        guard let job = currentVoice(session, id) else { return }
-        if event == .ready {
-            guard !job.ready else { return }
-            voices[session.feature]?.ready = true
-        } else if !job.ready {
-            return
-        }
+    func receiveVoice(_ event: VoiceEvent, for session: AudioSession, job id: UUID) {
+        guard let job = currentVoice(session, id), job.accept(event) else { return }
         switch session.feature {
         case .assistant: assistantEvent(event, session)
         case .captions: translationEvent(event, session)
@@ -225,19 +198,13 @@ extension GlassesRuntime {
         publish()
     }
 
-    private func voiceFailed(_ error: Error, _ session: AudioSession, _ id: UUID) {
+    func voiceFailed(_ error: Error, _ session: AudioSession, _ id: UUID) {
         guard let job = currentVoice(session, id), let audio else { return }
         if session.feature == .muse {
             endMuseVoice(MuseVoiceStatus(error))
             return
         }
-        let failure = error as? VoiceFailure
-        let cloudError = error as? CloudError
-        let transient = failure == .disconnected || failure == .timedOut || cloudError == .serviceUnavailable
-        let canRetry =
-            session.feature == .captions || session.feature == .teleprompter || session.feature == .answers
-            || (session.feature == .assistant && !job.ready)
-        if transient, canRetry, job.attempt < 2 {
+        if let attempt = job.retry(after: error) {
             // Discard the previous service's queue without disturbing another subscriber.
             audio.stopListening(session)
             audio.listen(session)
@@ -250,12 +217,12 @@ extension GlassesRuntime {
             } else {
                 state.speech.assistant?.phase = .reconnecting
             }
-            startVoice(job.plan, for: session, attempt: job.attempt + 1)
+            startVoice(job.plan, for: session, attempt: attempt)
             publish()
             return
         }
         let message =
-            failure?.localizedDescription ?? cloudError?.localizedDescription
+            (error as? VoiceFailure)?.localizedDescription ?? (error as? CloudError)?.localizedDescription
             ?? (error is AudioFeed.FeedError
                 ? "The voice service couldn’t keep up with the microphone."
                 : VoiceFailure.badReply.localizedDescription)

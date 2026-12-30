@@ -3,6 +3,10 @@ import Testing
 
 @testable import ReiNeoKit
 
+private extension GlassesRuntime {
+    var hasVoiceJobs: Bool { !voices.isEmpty }
+}
+
 struct OfficeBuddyTests {
     @Test func anUnlinkedReplyNeverInventsARequestSessionOrTaskIdentifier() throws {
         let query = try Message(type: 3, object: ["listMode": 22, "requestId": -1])
@@ -45,7 +49,7 @@ struct OfficeBuddyTests {
         #expect(bodies[1]["text"] as? String == "")
         #expect(bodies[2]["turnId"] as? String == "turn")
         #expect(replies.allSatisfy { $0.data.isEmpty && !$0.text.contains("会議の準備") })
-        #expect(await g.runtime.voices.isEmpty)
+        #expect(await !g.runtime.hasVoiceJobs)
     }
 
     @Test func directRequestsDoNotAnnounceAnUnavailableTaskServiceOrReturnAnEmptySuccess() async throws {

@@ -132,7 +132,7 @@ struct VoiceSocket: Sendable {
 
     func run(
         _ wire: VoiceWire, feed: AudioFeed, handshakeTimeout: Duration = .seconds(8),
-        receiveEvent: @escaping VoiceReceiver
+        pingInterval: Duration = .seconds(15), receiveEvent: @escaping VoiceReceiver
     ) async throws {
         try await withTaskCancellationHandler {
             try Task.checkCancellation()
@@ -177,8 +177,10 @@ struct VoiceSocket: Sendable {
                 if let ping {
                     tasks.addTask {
                         while !Task.isCancelled {
-                            try await Task.sleep(for: .seconds(15))
+                            try await Task.sleep(for: pingInterval)
                             try await ping()
+                            try Task.checkCancellation()
+                            await receiveEvent(.pong)
                         }
                         throw CancellationError()
                     }

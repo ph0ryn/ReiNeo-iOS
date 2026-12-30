@@ -186,7 +186,7 @@ extension GlassesRuntime {
                 assistantTimeout(session, after: .seconds(60))
             }
         case .finished: endAssistant(reason: 1)
-        case .caption, .dictation, .hint: break
+        case .caption, .dictation, .hint, .pong: break
         }
     }
 
