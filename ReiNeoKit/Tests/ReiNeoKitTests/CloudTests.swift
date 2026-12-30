@@ -137,6 +137,36 @@ struct CloudTests {
         #expect(await cloud.email == nil)
     }
 
+    @Test func anInternationalAccountNeverSignsInThroughAMainlandEndpoint() async {
+        let cloud = RayNeoCloud(client: credentials) { request in
+            #expect(request.url?.host == "global-account.rayneo.com")
+            return Data(#"{"data":{"domain":"https://xr-api-p.rayneo.cn"}}"#.utf8)
+        }
+        do {
+            try await cloud.login(email: "a@example.net", password: "abc")
+            Issue.record("A mainland route must stop before sign-in.")
+        } catch {
+            #expect(error.localizedDescription.contains("international RayNeo account"))
+        }
+        #expect(await cloud.email == nil)
+    }
+
+    @Test func aClientHeaderErrorIsNotPresentedAsAnIncorrectPassword() async {
+        let cloud = RayNeoCloud(client: credentials) { request in
+            if request.url?.path == "/route/account" {
+                return Data(#"{"data":{"domain":"https://xr-api-eu-p.rayneo.com"}}"#.utf8)
+            }
+            return Data(#"{"errorCode":"InvalidParameter","message":"private details","data":null}"#.utf8)
+        }
+        do {
+            try await cloud.login(email: "a@example.net", password: "abc")
+            Issue.record("The regional service rejected the request.")
+        } catch {
+            #expect(!error.localizedDescription.contains("password"))
+            #expect(!error.localizedDescription.contains("private details"))
+        }
+    }
+
     @Test func aRefreshCannotBringBackASignedOutAccount() async throws {
         let server = Server()
         let cloud = RayNeoCloud(client: credentials, transport: { try await server.respond(to: $0) })

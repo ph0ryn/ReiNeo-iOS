@@ -22,7 +22,11 @@ struct CloudAccount: Codable, Sendable {
         if business {
             guard (json["code"] as? Int) == 0 else { throw failure }
         } else {
-            if json["errorCode"] as? String == "InternalError" { throw CloudError.serviceUnavailable }
+            switch json["errorCode"] as? String {
+            case "InternalError": throw CloudError.serviceUnavailable
+            case "InvalidParameter": throw CloudError.rejectedRequest
+            default: break
+            }
             for field in ["code", "errorCode"] where json[field] != nil && !(json[field] is NSNull) {
                 throw failure
             }

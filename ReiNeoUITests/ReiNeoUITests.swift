@@ -360,6 +360,8 @@ final class ReiNeoUITests: XCTestCase {
         account.tap()
         XCTAssertTrue(app.textFields["Email"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.secureTextFields["Password"].exists)
+        let international = NSPredicate(format: "label CONTAINS %@", "international RayNeo account")
+        XCTAssertTrue(app.staticTexts.matching(international).firstMatch.exists)
         XCTAssertFalse(app.buttons["sign-in"].isEnabled)
         XCTAssertFalse(app.buttons["Sign in with Apple"].exists)
     }

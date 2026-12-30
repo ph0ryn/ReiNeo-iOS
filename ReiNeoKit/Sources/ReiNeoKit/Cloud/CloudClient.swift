@@ -3,7 +3,7 @@ import Foundation
 
 enum CloudError: LocalizedError, Equatable {
     case invalidClient, untrustedOrigin, invalidCredentials, routeFailed, loginFailed, signInRequired
-    case invalidResponse, serviceUnavailable, cancelled, busy, notProvisioned
+    case invalidResponse, serviceUnavailable, cancelled, busy, notProvisioned, unsupportedRegion, rejectedRequest
 
     var errorDescription: String? {
         switch self {
@@ -12,6 +12,8 @@ enum CloudError: LocalizedError, Equatable {
         case .untrustedOrigin: "The account service returned an unrecognized server."
         case .invalidCredentials: "Enter your email address and password."
         case .routeFailed: "RayNeo couldn’t locate your account region."
+        case .unsupportedRegion: "Use an international RayNeo account to sign in."
+        case .rejectedRequest: "RayNeo couldn’t process this request. Check your client configuration."
         case .loginFailed: "RayNeo didn’t accept this sign-in. Check your email and password."
         case .signInRequired: "Sign in to your RayNeo account to continue."
         case .invalidResponse: "RayNeo returned an unexpected response."

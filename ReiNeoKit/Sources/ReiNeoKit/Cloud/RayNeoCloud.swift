@@ -87,6 +87,9 @@ actor RayNeoCloud {
             let domain = try CloudAccount.response(route, business: false, failure: .routeFailed)["domain"]
                 as? String
         else { throw CloudError.routeFailed }
+        if domain == "https://xr-api-p.rayneo.cn" || domain == "https://xr-api-p.rayneo.cn/" {
+            throw CloudError.unsupportedRegion
+        }
         let origin = try APIOrigin(domain)
         // The service requires this legacy digest over HTTPS. Neither representation is persisted.
         let digest = Insecure.MD5.hash(data: Data(password.utf8)).map { String(format: "%02x", $0) }.joined()

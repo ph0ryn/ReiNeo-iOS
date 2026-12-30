@@ -44,7 +44,7 @@ struct AccountView: View {
                     Text("Sign In")
                 } footer: {
                     Text(
-                        "Use your existing RayNeo email and password. ReiNeo saves your session in Keychain and never stores your password."
+                        "Use the email and password for your international RayNeo account. ReiNeo saves your session in Keychain and never stores your password."
                     )
                 }
                 .disabled(submitting)
