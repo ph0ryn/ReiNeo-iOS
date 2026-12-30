@@ -34,6 +34,7 @@ enum LinkEvent: Sendable {
     case ancsRequestFailed(UUID, String)
     case written(UUID, Link, Data, receipt: UInt16? = nil)
     case location(UUID, WalkLocationEvent)
+    case weatherLocation(UUID, WeatherLocationEvent)
     case completionExpired(SpeechCompletion)
     case clockChanged
     case diagnostic(String)
@@ -53,6 +54,7 @@ enum LinkCommand: Sendable {
     case monitorAccessory(UUID, Peer, String?)
     case pickAccessory(UUID)
     case startLocation(UUID), stopLocation(UUID)
+    case weatherLocation(UUID, WeatherLocation?, deadline: ContinuousClock.Instant), stopWeatherLocation(UUID)
     case beginCompletion(SpeechCompletion), endCompletion(SpeechCompletion)
 }
 

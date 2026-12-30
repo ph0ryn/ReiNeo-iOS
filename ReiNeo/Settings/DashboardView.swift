@@ -119,7 +119,7 @@ struct DashboardView: View {
 
     private func editor(_ layout: Binding<DashboardLayout>) -> some View {
         List {
-            if let issue = state.issue ?? state.clockIssue {
+            if let issue = state.issue ?? state.clockIssue ?? state.weatherIssue {
                 Label(issue, systemImage: "exclamationmark.circle").foregroundStyle(.orange)
             }
             if original != state.layout {
@@ -165,7 +165,7 @@ struct DashboardView: View {
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(
-                        "Use Edit to reorder or remove widgets. ReiNeo updates world clocks. Other widgets use data available on the glasses."
+                        "Use Edit to reorder or remove widgets. ReiNeo updates world clocks and uses your approximate location to get local weather from RayNeo when your glasses request it."
                     )
                     if !layout.wrappedValue.canEditClocks {
                         Text("These glasses use a different city list. Existing clocks will be kept.")

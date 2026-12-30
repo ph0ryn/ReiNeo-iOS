@@ -27,12 +27,14 @@ extension GlassesRuntime {
             try await cloud.restore()
             state.account.configured = await cloud.configured
             state.account.email = await cloud.email
+            resumeWeatherAfterRestore()
             if state.account.email == nil { resetCloudAudio() }
             drainWakes()
             if !speechCapabilities.isEmpty { announceCapabilities() }
             publish()
             if state.account.email != nil { await refreshVoiceLanguages() }
         } catch {
+            resumeWeatherAfterRestore()
             report("Couldn’t load the RayNeo account. " + error.localizedDescription)
         }
     }
@@ -40,6 +42,7 @@ extension GlassesRuntime {
     public func login(email: String, password: String) async throws {
         try await cloud.login(email: email, password: password)
         accountSession = UUID()
+        resetWeather()
         resetCloudAudio()
         state.account.languages = []
         state.account.languageIssue = nil
@@ -56,12 +59,14 @@ extension GlassesRuntime {
 
     public func logout() async throws {
         resetCloudAudio()
+        resetWeather()
         try await cloud.logout()
         clearAccount()
     }
 
     private func clearAccount() {
         accountSession = UUID()
+        resetWeather()
         resetCloudAudio()
         state.account.email = nil
         state.account.languages = []

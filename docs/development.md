@@ -6,7 +6,7 @@ iOS 26 以降の iPhone に対応する。動作確認には Xcode 27.3 と Swif
 
 1. `ReiNeo.xcodeproj` を Xcode で開く。スキームは `ReiNeo` を選ぶ。
 2. 実機に入れるときは、Xcode に登録した Personal Team の ID を `Config/Local.xcconfig` に設定する。必要に応じて一意の Bundle ID を同じファイルで指定する。既存の登録を使う端末では Bundle ID と署名チームを維持する。変更すると以前のアプリの Keychain 項目を読めなくなる場合がある。
-3. 海外版の音声サービスを使う場合は、ビルド前にアプリ共通の設定を `ReiNeo/cloud-client.json` に置く。`account`、`api`、`voice` の各項目に `appId` と `appKey` を指定する。Xcode がアプリに同梱するため、アプリ本体から読み取れる。ユーザーのメールアドレス、パスワード、トークンは含めない。同梱しなくてもグラスの登録とオフラインの操作はできる。
+3. 海外版の音声サービスや現在地の気温を使う場合は、ビルド前にアプリ共通の設定を `ReiNeo/cloud-client.json` に置く。`account`、`api`、`voice` の各項目に `appId` と `appKey` を指定する。Xcode がアプリに同梱するため、アプリ本体から読み取れる。ユーザーのメールアドレス、パスワード、トークンは含めない。同梱しなくてもグラスの登録とオフラインの操作はできる。
 4. iPhone でデベロッパモードを有効にして接続し、実行先に選んで Run する。通常の操作に Mac は必要ない。開発用の署名が期限を迎えたら同じ設定で再ビルドする。
 
 `Config/Local.xcconfig` の記入例は次のとおり。このファイルと `ReiNeo/cloud-client.json` は Git の管理対象に含めない。

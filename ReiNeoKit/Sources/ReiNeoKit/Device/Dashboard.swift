@@ -130,6 +130,15 @@ enum DashboardWire {
         try command("dashboard_update", data: layout.encoded(), date: date)
     }
 
+    static func currentWeather(_ forecast: WeatherForecast, date: Date = .now) throws -> Message {
+        let hour = forecast.current(at: date)
+        let data = try Message.json([
+            "location": forecast.language == "ja" ? "私の位置情報" : "My Location",
+            "temp": hour.temperature, "icon": hour.icon, "des": hour.text,
+        ])
+        return try command("current_weather_update", data: data, date: date)
+    }
+
     static func clocks(_ layout: DashboardLayout, date: Date = .now) throws -> Message {
         guard layout.canEditClocks else { throw WireError.unsupported }
         let clocks: [[String: Any]] = try layout.widgets.filter { $0.code == 6 }.map { slot in

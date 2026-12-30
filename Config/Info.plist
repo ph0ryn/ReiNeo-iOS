@@ -13,7 +13,7 @@
 		<string>Bluetooth</string>
 	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Show your position and upcoming turns on your glasses during a walk, even when your iPhone is locked.</string>
+	<string>ReiNeo sends your approximate location to RayNeo for local weather when your glasses request it. During a walk, ReiNeo shows your position and upcoming turns on your glasses, even when your iPhone is locked.</string>
 	<key>NSAccessorySetupBluetoothServices</key>
 	<array>
 		<string>B81D</string>

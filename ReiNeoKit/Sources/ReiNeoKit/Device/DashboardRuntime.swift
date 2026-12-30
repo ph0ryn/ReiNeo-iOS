@@ -6,6 +6,7 @@ public struct DashboardState: Sendable, Equatable {
     public internal(set) var layout: DashboardLayout?
     public internal(set) var issue: String?
     public internal(set) var clockIssue: String?
+    public internal(set) var weatherIssue: String?
 }
 
 final class DashboardRequest {
@@ -130,6 +131,13 @@ extension GlassesRuntime {
             } else {
                 completeDashboard("Your glasses declined this layout (code \(result)).")
             }
+        case "current_weather_request":
+            requestCurrentWeather(on: link)
+        case "current_weather_update":
+            guard let payload = try body.nested("payload") else { throw WireError.malformed }
+            let result = try payload.dashboardCode()
+            state.dashboard.weatherIssue =
+                result == 0 ? nil : "Your glasses declined the weather update (code \(result))."
         case "clock_request":
             pendingClock = link
             guard dashboardRequest == nil else { return }
@@ -168,6 +176,7 @@ extension GlassesRuntime {
     func disconnectDashboard() {
         dashboardRequest = nil
         pendingClock = nil
+        resetWeather()
         state.dashboard = DashboardState()
     }
 }

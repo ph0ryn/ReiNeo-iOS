@@ -10,6 +10,7 @@ public final class GlassesController {
     private lazy var bluetooth = BluetoothLink(events: events.continuation)
     private lazy var accessory = AccessoryLink(events: events.continuation)
     private var location: WalkLocationSource?
+    private var weatherLocation: WeatherLocationSource?
     private var completions: [SpeechCompletion: UIBackgroundTaskIdentifier] = [:]
     private var receiving: Task<Void, Never>?
     private var writing: Task<Void, Never>?
@@ -81,6 +82,15 @@ public final class GlassesController {
             guard location?.id == id else { return }
             location?.stop()
             location = nil
+        case .weatherLocation(let id, let cached, let deadline):
+            weatherLocation?.stop()
+            weatherLocation = WeatherLocationSource(
+                id: id, events: events.continuation, cached: cached, deadline: deadline)
+            weatherLocation?.start()
+        case .stopWeatherLocation(let id):
+            guard weatherLocation?.id == id else { return }
+            weatherLocation?.stop()
+            weatherLocation = nil
         }
     }
 

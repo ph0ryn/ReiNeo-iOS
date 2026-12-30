@@ -32,6 +32,8 @@ public actor GlassesRuntime {
     var initialSync: Task<Void, Never>?
     var migrationDeadline: Task<Void, Never>?
     var dashboardRequest: DashboardRequest?
+    var weatherRequest: WeatherRequest?
+    var weatherCache = WeatherCache()
     var pendingClock: Link?
     var lastClockUpdate: Message?
     var wakes: [WakeRequest] = []
@@ -365,6 +367,8 @@ public actor GlassesRuntime {
             completionExpired(job)
         case .location(let id, let update):
             receiveLocation(update, id: id)
+        case .weatherLocation(let id, let update):
+            receiveWeatherLocation(update, id: id)
         case .waiting(let id):
             guard device == nil, selected == nil, let registration, registration.id == id, registration.confirmed,
                 case .connecting = state.connection
@@ -459,6 +463,9 @@ public actor GlassesRuntime {
                 resumeLogDownloadOnBLE()
                 lostMuseAccessory()
                 if pendingClock == .mfi { pendingClock = nil }
+                if let weatherRequest, weatherRequest.links.remove(.mfi) != nil, weatherRequest.links.isEmpty {
+                    stopWeatherRequest()
+                }
             }
             state.accessory = status
             notifyMac()

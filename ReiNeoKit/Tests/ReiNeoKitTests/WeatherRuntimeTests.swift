@@ -1,0 +1,194 @@
+import Foundation
+import Testing
+
+@testable import ReiNeoKit
+
+private actor WeatherService {
+    private(set) var requests: [URLRequest] = []
+    private var online = true
+
+    func disconnect() { online = false }
+
+    func respond(_ request: URLRequest) throws -> Data {
+        switch request.url?.path {
+        case "/route/account":
+            return Data(#"{"data":{"domain":"https://xr-api-us-p.rayneo.com"}}"#.utf8)
+        case "/identify/login":
+            return Data(#"{"data":{"accountId":42,"token":"a","refreshToken":"r","expiresIn":3600}}"#.utf8)
+        case "/profileapi/v1/voice-languages/list":
+            return Data(#"{"code":0,"data":{"languages":[]}}"#.utf8)
+        case "/profileapi/weather/getWeatherInfo":
+            requests.append(request)
+            guard online else { throw CloudError.serviceUnavailable }
+            return Data("""
+                {"code":0,"data":{"hourly":[
+                    {"fxTime":"\(Date.now.ISO8601Format())","temp":"12","icon":"101","text":"曇り"}
+                ]}}
+                """.utf8)
+        default: throw URLError(.badURL)
+        }
+    }
+}
+
+@Suite(.timeLimit(.minutes(1)))
+struct WeatherRuntimeTests {
+    private let service = WeatherService()
+    let request = Message(type: 19, text: #"{"cmd":"current_weather_request","payload":{"value":0}}"#)
+
+    private func connected() async throws -> ConnectedGlasses {
+        let cloud = RayNeoCloud(client: CloudTests().credentials) { try await service.respond($0) }
+        let runtime = GlassesRuntime(voice: .live(cloud), cloud: cloud)
+        let g = ConnectedGlasses(runtime: runtime)
+        try await runtime.login(email: "test@example.net", password: "test")
+        try await g.connect()
+        let settings = Message(type: 4, text: #"{"generalSettings":{"language":"ja-JP"}}"#)
+        try await g.receive(15, settings.encoded)
+        _ = try await g.messages(on: 15)
+        return g
+    }
+
+    private func locations(_ g: ConnectedGlasses) async -> [(UUID, WeatherLocation?)] {
+        await g.runtime.request(.stopScan)
+        var requests: [(UUID, WeatherLocation?)] = []
+        for await command in g.runtime.output {
+            if case .stopScan = command { break }
+            if case .weatherLocation(let id, let cached, _) = command { requests.append((id, cached)) }
+        }
+        return requests
+    }
+
+    @Test func anEarlyRequestWaitsForAccountRestorationAndSurvivesLossOfOnlyTheOtherLink() async throws {
+        let cloud = RayNeoCloud(client: CloudTests().credentials) { try await service.respond($0) }
+        try await cloud.login(email: "test@example.net", password: "test")
+        let runtime = GlassesRuntime(voice: .live(cloud), cloud: cloud)
+        await runtime.simulateVoiceLanguageRestore(nil)
+        let g = ConnectedGlasses(runtime: runtime)
+        try await g.open()
+        try await g.receive(15, request.encoded)
+        try await g.authenticate()
+        #expect(await locations(g).isEmpty)
+        await runtime.restoreAccount()
+        let (id, _) = try #require(await locations(g).first)
+        await runtime.handle(.accessory(g.id, .connected("test")))
+        try await g.receive(15, request.encoded, on: .mfi)
+        await runtime.handle(.accessory(g.id, .disconnected))
+        let fix = WeatherLocation(point: try GeoPoint(latitude: 35, longitude: 139), time: .now)
+        await runtime.handle(.weatherLocation(id, .fix(fix)))
+        let frames = try await g.frames(on: 15) { try Message(decoding: $0.payload).type == 18 }
+        let response = try Message(decoding: #require(frames.last).payload)
+        #expect(try response.object()["cmd"] as? String == "current_weather_update")
+        #expect(await service.requests.count == 1)
+    }
+
+    @Test func respondsOnTheRequestingLinkWithoutOpeningOrChangingDashboardSettings() async throws {
+        let g = try await connected()
+        await g.runtime.handle(.accessory(g.id, .connected("test")))
+        try await g.receive(15, request.encoded, on: .mfi)
+        try await g.receive(15, request.encoded, on: .mfi)
+        let pending = await locations(g)
+        try #require(pending.count == 1)
+        #expect(pending[0].1 == nil)
+        let fix = WeatherLocation(point: try GeoPoint(latitude: -12.3, longitude: 45), time: .now)
+        await g.runtime.handle(.weatherLocation(pending[0].0, .fix(fix)))
+        let replies = try await g.frames(on: 15, link: .mfi) { try Message(decoding: $0.payload).type == 18 }
+        let message = try Message(decoding: #require(replies.last).payload)
+        let body = try message.object()
+        #expect(body["cmd"] as? String == "current_weather_update")
+        #expect(try body.nested("payload")?.nested("data")?.integer("temp") == 12)
+        #expect(await service.requests.first?.url?.query == "location=45.000000,-12.300000&lang=ja")
+        #expect(await g.runtime.state.dashboard.layout == nil)
+        try await g.receive(15, DashboardTests.response("current_weather_update", value: 3).encoded, on: .mfi)
+        #expect(await g.runtime.state.dashboard.weatherIssue?.contains("3") == true)
+        #expect(await g.runtime.state.dashboard.issue == nil)
+
+        try await g.receive(15, request.encoded)
+        let (id, cached) = try #require(await locations(g).first)
+        #expect(cached?.point == fix.point)
+        await g.runtime.handle(.weatherLocation(id, .fix(fix)))
+        #expect(try await g.messages(on: 15).filter { $0.type == 18 }.count == 1)
+        #expect(await service.requests.count == 1)
+        #expect(await g.runtime.state.dashboard.weatherIssue == nil)
+    }
+
+    @Test func layoutAndCityRequestsDoNotStartLocationAndSigningOutCancelsPendingWork() async throws {
+        let g = try await connected()
+        try await g.receive(15, DashboardTests().report(widgets: [1], zones: []).encoded)
+        try await g.receive(15, DashboardTests.response("weather_request").encoded)
+        #expect(await locations(g).isEmpty)
+        try await g.receive(15, request.encoded)
+        let (id, _) = try #require(await locations(g).first)
+        try await g.runtime.logout()
+        let fix = WeatherLocation(point: try GeoPoint(latitude: 35, longitude: 139), time: .now)
+        await g.runtime.handle(.weatherLocation(id, .fix(fix)))
+        try await g.receive(15, request.encoded)
+        #expect(await locations(g).isEmpty)
+        #expect(await service.requests.isEmpty)
+        #expect(await g.runtime.state.dashboard.weatherIssue?.contains("Sign in") == true)
+    }
+
+    @Test(arguments: [WeatherLocationEvent.denied, .needsPermission])
+    func temporaryLocationFailureCanUseFreshWeatherButLossOfPermissionClearsBothCaches(
+        change: WeatherLocationEvent
+    ) async throws {
+        let g = try await connected()
+        try await g.receive(15, request.encoded)
+        let (first, _) = try #require(await locations(g).first)
+        let fix = WeatherLocation(point: try GeoPoint(latitude: 35, longitude: 139), time: .now)
+        await g.runtime.handle(.weatherLocation(first, .fix(fix)))
+        _ = try await g.frames(on: 15) { try Message(decoding: $0.payload).type == 18 }
+        try await g.receive(15, request.encoded)
+        let (second, _) = try #require(await locations(g).first)
+        await g.runtime.handle(.weatherLocation(second, .unavailable))
+        #expect(try await g.messages(on: 15).filter { $0.type == 18 }.count == 1)
+
+        try await g.receive(15, request.encoded)
+        let (third, _) = try #require(await locations(g).first)
+        await g.runtime.handle(.weatherLocation(third, change))
+        if case .needsPermission = change { await g.runtime.handle(.weatherLocation(third, .unavailable)) }
+        #expect(try await g.messages(on: 15).filter { $0.type == 18 }.isEmpty)
+        #expect(await g.runtime.state.dashboard.weatherIssue != nil)
+        try await g.receive(15, request.encoded)
+        let (fourth, cached) = try #require(await locations(g).first)
+        #expect(cached == nil)
+        await g.runtime.handle(.weatherLocation(fourth, .unavailable))
+        #expect(try await g.messages(on: 15).filter { $0.type == 18 }.isEmpty)
+        #expect(await service.requests.count == 1)
+    }
+
+    @Test func locationResultsBelongOnlyToTheRequestAndLinkThatStartedThem() async throws {
+        let g = try await connected()
+        let fix = WeatherLocation(point: try GeoPoint(latitude: 35, longitude: 139), time: .now)
+        await g.runtime.handle(.accessory(g.id, .connected("first")))
+        try await g.receive(15, request.encoded, on: .mfi)
+        let (old, _) = try #require(await locations(g).first)
+        await g.runtime.handle(.accessory(g.id, .disconnected))
+        await g.runtime.handle(.accessory(g.id, .connected("second")))
+        try await g.receive(15, request.encoded)
+        let (current, _) = try #require(await locations(g).first)
+        #expect(old != current)
+        await g.runtime.handle(.weatherLocation(old, .fix(fix)))
+        await g.runtime.handle(.closed(g.id, "Disconnected"))
+        let next = ConnectedGlasses(runtime: g.runtime, peer: g.peer)
+        try await next.connect()
+        await g.runtime.handle(.weatherLocation(current, .fix(fix)))
+        #expect(await service.requests.isEmpty)
+        #expect(try await next.messages(on: 15).filter { $0.type == 18 }.isEmpty)
+    }
+
+    @Test func aNewLocationCannotReceiveThePreviousLocationsWeatherIfTheNetworkIsDown() async throws {
+        let g = try await connected()
+        try await g.receive(15, request.encoded)
+        let (first, _) = try #require(await locations(g).first)
+        let fix = WeatherLocation(point: try GeoPoint(latitude: 35, longitude: 139), time: .now)
+        await g.runtime.handle(.weatherLocation(first, .fix(fix)))
+        _ = try await g.frames(on: 15) { try Message(decoding: $0.payload).type == 18 }
+        await service.disconnect()
+        try await g.receive(15, request.encoded)
+        let (second, _) = try #require(await locations(g).first)
+        let moved = WeatherLocation(point: try GeoPoint(latitude: 36, longitude: 140), time: .now)
+        await g.runtime.handle(.weatherLocation(second, .fix(moved)))
+        for await state in await g.runtime.updates() where state.dashboard.weatherIssue != nil { break }
+        #expect(try await g.messages(on: 15).filter { $0.type == 18 }.isEmpty)
+        #expect(await service.requests.count == 2)
+    }
+}

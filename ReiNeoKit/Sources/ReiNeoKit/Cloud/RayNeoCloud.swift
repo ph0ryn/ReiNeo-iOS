@@ -147,7 +147,9 @@ actor RayNeoCloud {
     }
 
     // Only metadata reads and route resolution may be replayed after a 401.
-    private func metadata(_ url: URL, post: Data? = nil, user: inout CloudAccount) async throws -> Data {
+    private func metadata(
+        _ url: URL, post: Data? = nil, user: inout CloudAccount, checkJSONUnauthorized: Bool = false
+    ) async throws -> Data {
         let id = generation
         for attempt in 0...1 {
             guard id == generation else { throw CloudError.cancelled }
@@ -157,6 +159,12 @@ actor RayNeoCloud {
                 let bytes = try await transport(request)
                 guard id == generation else { throw CloudError.cancelled }
                 try Task.checkCancellation()
+                // The weather endpoint can report an expired session inside a successful HTTP response.
+                if checkJSONUnauthorized, let reply = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+                    reply.integer("code") == 401
+                {
+                    throw CloudError.signInRequired
+                }
                 return bytes
             } catch CloudError.signInRequired {
                 guard id == generation else { throw CloudError.cancelled }
@@ -165,6 +173,20 @@ actor RayNeoCloud {
             }
         }
         throw CloudError.rejectedRequest
+    }
+
+    func weather(at point: GeoPoint, language: String) async throws -> WeatherForecast {
+        let id = generation
+        var user = try await current()
+        guard id == generation else { throw CloudError.cancelled }
+        let location = String(format: "%.6f,%.6f", point.longitude, point.latitude)
+        let url = try APIOrigin(user.domain).base.appending(path: "profileapi/weather/getWeatherInfo")
+            .appending(queryItems: [
+                URLQueryItem(name: "location", value: location), URLQueryItem(name: "lang", value: language),
+            ])
+        let response = try await metadata(url, user: &user, checkJSONUnauthorized: true)
+        let data = try CloudAccount.response(response, business: true, failure: .invalidResponse)
+        return try WeatherForecast(data, language: language)
     }
 
     func voiceLanguages() async throws -> [VoiceLanguage] {
