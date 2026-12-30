@@ -6,11 +6,15 @@ import Testing
 extension GlassesRuntime {
     func allowGlassesRecordingForTest() { state.recording.allowFromGlasses = true }
     func recordingRequestForTest() -> RecordingStart? { recording?.request }
+    func delayRecordingTimer() throws {
+        let session = try #require(recording)
+        session.cancelTimeout()
+        session.lastProgress = .now.advanced(by: .seconds(-11))
+    }
     func checkRecordingIdleTime(_ duration: Duration) throws {
         let session = try #require(recording)
-        let last = try #require(session.lastAudio)
-        session.deadline?.cancel()
-        checkRecordingProgress(session.audio, .recording, at: last.advanced(by: duration))
+        session.cancelTimeout()
+        checkRecordingProgress(session.audio, .recording, at: session.lastProgress.advanced(by: duration))
     }
 }
 
@@ -229,6 +233,53 @@ struct RecordingRuntimeTests {
         let replies = try await g.messages(on: 14)
         #expect(replies.filter { $0.type == 4 }.count == 1)
         #expect(await g.runtime.state.connection.ready)
+    }
+
+    enum LateEvent: CaseIterable { case packet, stopFromGlasses, stopFromPhone, pauseFromGlasses, pauseFromPhone }
+
+    @Test(arguments: LateEvent.allCases)
+    func aDelayedTimerCannotHideAGapInTheRecording(_ event: LateEvent) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let g = try await setup()
+        try await g.receive(14, begin.encoded)
+        try await wait(g, for: .recording)
+        try await g.receive(14, sample.encoded)
+        try await g.runtime.delayRecordingTimer()
+        switch event {
+        case .packet: try await g.receive(14, sample.encoded)
+        case .stopFromGlasses: try await g.receive(14, end.encoded)
+        case .stopFromPhone: await g.runtime.stopRecording()
+        case .pauseFromGlasses: try await g.receive(14, RecordingWire.Control.pause.message("g").encoded)
+        case .pauseFromPhone: await g.runtime.pauseRecording()
+        }
+        #expect(await g.runtime.state.recording.phase == .idle)
+        if event != .stopFromGlasses { try await g.receive(14, end.encoded) }
+        try await wait(g, for: .idle)
+        let saved = try await g.runtime.recordings.list()
+        #expect(saved.first?.duration == 0.02)
+        #expect(saved.first?.complete == false)
+        #expect(await g.runtime.state.recording.issue?.contains("10 seconds") == true)
+        let replies = try await g.messages(on: 14).filter { $0.type == 4 }
+        #expect(replies.count == 1)
+        #expect(try replies.first?.object().integer("action") == (event == .stopFromGlasses ? 2 : 1))
+    }
+
+    @Test func aPauseDoesNotCountAgainstTheDeadlineForResumedAudio() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let g = try await setup()
+        try await g.receive(14, begin.encoded)
+        try await wait(g, for: .recording)
+        try await g.receive(14, sample.encoded)
+        try await g.receive(14, RecordingWire.Control.pause.message("g").encoded)
+        try await g.runtime.delayRecordingTimer()
+        try await g.receive(14, RecordingWire.Control.resume.message("g").encoded)
+        try await g.receive(14, sample.encoded)
+        try await g.receive(14, end.encoded)
+        try await wait(g, for: .idle)
+        let saved = try await g.runtime.recordings.list()
+        #expect(saved.first?.duration == 0.04)
+        #expect(saved.first?.complete == true)
+        #expect(await g.runtime.state.recording.issue == nil)
     }
 
     @Test func invalidStopOrPauseDoesNotEndCapture() async throws {

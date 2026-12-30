@@ -29,8 +29,9 @@ final class RecordingSession {
     var sink: RecordingSink?
     var display: RecordingPage?
     var meter: RecordingMeter?
-    var deadline: Task<Void, Never>?
-    var lastAudio: ContinuousClock.Instant?
+    private var timeout: Task<Void, Never>?
+    var lastProgress = ContinuousClock.now
+    var deadline: ContinuousClock.Instant { lastProgress.advanced(by: .seconds(10)) }
     var samples = 0
 
     init(request: RecordingStart, audio: AudioSession, link: Link, fromGlasses: Bool) {
@@ -39,6 +40,32 @@ final class RecordingSession {
         self.link = link
         self.fromGlasses = fromGlasses
     }
+
+    func enter(_ phase: RecordingState.Phase, in runtime: GlassesRuntime) {
+        cancelTimeout()
+        guard phase != .paused else { return }
+        lastProgress = .now
+        scheduleCheck(phase, in: runtime)
+    }
+
+    func scheduleCheck(_ phase: RecordingState.Phase, in runtime: GlassesRuntime) {
+        timeout = Task { [weak runtime, deadline, audio] in
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+            await runtime?.checkRecordingProgress(audio, phase, at: .now)
+        }
+    }
+
+    func cancelTimeout() {
+        timeout?.cancel()
+        timeout = nil
+    }
+
+    func finish(complete: Bool) {
+        cancelTimeout()
+        sink?.finish(complete: complete)
+    }
+
+    deinit { timeout?.cancel() }
 }
 
 extension GlassesRuntime {
@@ -189,30 +216,17 @@ extension GlassesRuntime {
 
     private func setRecordingPhase(_ phase: RecordingState.Phase) {
         guard let recording else { return }
-        recording.deadline?.cancel()
+        recording.enter(phase, in: self)
         state.recording.phase = phase
         if phase == .recording {
-            recording.lastAudio = nil
             audio?.resume(recording.audio)
         } else {
             if audio?.current(.assistant) != nil, audio?.owner == recording.audio { endAssistant(reason: 1) }
             audio?.pause(recording.audio)
         }
         updateRecordingDisplay()
-        if phase != .paused { checkRecordingAfterTimeout(recording, phase, since: .now) }
         log("Recording \(phase)")
         publish()
-    }
-
-    private func checkRecordingAfterTimeout(
-        _ recording: RecordingSession, _ phase: RecordingState.Phase, since: ContinuousClock.Instant
-    ) {
-        let id = recording.audio
-        let deadline = since.advanced(by: .seconds(10))
-        recording.deadline = Task { [weak self] in
-            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
-            await self?.checkRecordingProgress(id, phase, at: .now)
-        }
     }
 
     func checkRecordingProgress(_ id: AudioSession, _ phase: RecordingState.Phase, at now: ContinuousClock.Instant) {
@@ -220,13 +234,24 @@ extension GlassesRuntime {
             return
         }
         // Recheck relative to the last packet, without starting a new timer per packet.
-        if phase == .recording, let last = recording.lastAudio, now - last < .seconds(10) {
-            checkRecordingAfterTimeout(recording, phase, since: last)
+        if now < recording.deadline {
+            recording.scheduleCheck(phase, in: self)
             return
         }
+        recordingTimedOut(recording, phase)
+    }
+
+    // A packet or a stop can reach the actor before a delayed timer after suspension.
+    private func interruptIfStalled(_ session: RecordingSession, notify: Bool = true) -> Bool {
+        guard state.recording.phase == .recording, ContinuousClock.now >= session.deadline else { return false }
+        recordingTimedOut(session, .recording, notify: notify)
+        return true
+    }
+
+    private func recordingTimedOut(_ recording: RecordingSession, _ phase: RecordingState.Phase, notify: Bool = true) {
         if phase == .preparing, recording.fromGlasses {
             sendSpeech(14, on: recording.link, try recording.request.message(result: 27))
-        } else if phase != .stopping && phase != .preparing {
+        } else if notify, phase != .stopping && phase != .preparing {
             sendSpeech(14, on: recording.link, try RecordingWire.Control.stop.message(recording.request.id))
         }
         finishRecording(complete: false)
@@ -237,7 +262,7 @@ extension GlassesRuntime {
     }
 
     public func pauseRecording() {
-        guard let recording, state.recording.phase == .recording else { return }
+        guard let recording, state.recording.phase == .recording, !interruptIfStalled(recording) else { return }
         setRecordingPhase(.pausing)
         sendSpeech(14, on: recording.link, try RecordingWire.Control.pause.message(recording.request.id))
     }
@@ -249,7 +274,7 @@ extension GlassesRuntime {
     }
 
     public func markRecording() {
-        guard let recording, state.recording.phase == .recording else { return }
+        guard let recording, state.recording.phase == .recording, !interruptIfStalled(recording) else { return }
         do {
             try recording.sink?.mark()
             state.recording.markers += 1
@@ -258,7 +283,7 @@ extension GlassesRuntime {
     }
 
     public func stopRecording() {
-        guard let recording, state.recording.phase != .stopping else { return }
+        guard let recording, state.recording.phase != .stopping, !interruptIfStalled(recording) else { return }
         if state.recording.phase == .preparing {
             if recording.fromGlasses {
                 sendSpeech(14, on: recording.link, try recording.request.message(result: 20))
@@ -292,10 +317,9 @@ extension GlassesRuntime {
         guard let recording else { return }
         stopRecordingMeter()
         self.recording = nil
-        recording.deadline?.cancel()
+        recording.finish(complete: complete)
         if audio?.owner == recording.audio, audio?.current(.assistant) != nil { endAssistant(reason: 1) }
         audio?.end(recording.audio)
-        recording.sink?.finish(complete: complete)
         state.recording.phase = .idle
         if complete, recording.samples == 0 {
             recordingIssue("No audio arrived. Check for an offline copy on your glasses.")
@@ -333,7 +357,8 @@ extension GlassesRuntime {
             let data = try RecordingData(message)
             guard data.id == nil || data.id == recording.request.id,
                 data.sid == nil || data.sid == recording.request.sid,
-                data.isLive(pending: state.recording.inventory?.pending ?? true)
+                data.isLive(pending: state.recording.inventory?.pending ?? true),
+                !interruptIfStalled(recording)
             else { return }
             let batch: OpusBatch
             do { batch = try OpusBatch(message.data) } catch {
@@ -347,7 +372,7 @@ extension GlassesRuntime {
                 return
             }
             recording.samples += batch.samples
-            recording.lastAudio = .now
+            recording.lastProgress = .now
             state.recording.seconds = recording.samples / OpusBatch.rate
             if audio?.current(.assistant) != nil {
                 for packet in batch.individualPackets { forwardAudio(packet, from: recording.audio) }
@@ -387,11 +412,14 @@ extension GlassesRuntime {
         case .stop:
             guard action == 1 || phase == .stopping else { return }
             guard let code else { throw WireError.malformed }
-            let issue = RecordingWire.stopError(code)
-            finishRecording(complete: issue == nil)
-            if let issue { recordingIssue(issue) }
+            if !interruptIfStalled(recording, notify: false) {
+                let issue = RecordingWire.stopError(code)
+                finishRecording(complete: issue == nil)
+                if let issue { recordingIssue(issue) }
+            }
         case .pause:
-            guard phase == .pausing || (action == 1 && phase == .recording) else { return }
+            guard phase == .pausing || (action == 1 && phase == .recording), !interruptIfStalled(recording)
+            else { return }
             setRecordingPhase(.paused)
         case .resume:
             guard phase == .resuming || (action == 1 && phase == .paused), state.info.microphone == true else {

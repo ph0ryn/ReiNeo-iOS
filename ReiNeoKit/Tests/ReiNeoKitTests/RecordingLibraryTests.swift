@@ -7,7 +7,30 @@ import Testing
 // One 20 ms Opus silence frame with padding to match the glasses' 240-byte transport.
 let opusSilence = Data([0xfb, 0x41, 235, 0xff, 0xfe]) + Data(repeating: 0, count: 235)
 
+private extension RecordingLibrary {
+    // Stay on the library actor until the last packet and the stop have both arrived.
+    func fillQueueAndFinish(complete: Bool) throws -> RecordingSink {
+        let sink = try begin(kind: .recording)
+        let batch = try OpusBatch(opusSilence)
+        for _ in 0..<128 { try sink.append(batch) }
+        sink.finish(complete: complete)
+        return sink
+    }
+}
+
 struct RecordingLibraryTests {
+    @Test(arguments: [true, false])
+    func aFullQueuePreservesEveryAcceptedPacketAndTheFinalStatus(complete: Bool) async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = RecordingLibrary(directory: root)
+        let capture = try await library.fillQueueAndFinish(complete: complete)
+        let entry = try #require(try await capture.result.value)
+        #expect(entry.duration == 2.56)
+        #expect(entry.complete == complete)
+        #expect(try await library.list() == [entry])
+    }
+
     @Test func recoversWholePacketsFromAnInterruptedDraftOnNextLaunch() async throws {
         let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

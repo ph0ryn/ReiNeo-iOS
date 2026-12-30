@@ -28,18 +28,20 @@ enum RecordingError: LocalizedError {
 final class RecordingSink: Sendable {
     enum Event: Sendable {
         case batch(OpusBatch)
-        case marker, complete
+        case marker
     }
+    typealias Events = AsyncThrowingStream<Event, Error>
+    struct Interrupted: Error {}
 
-    private let input: AsyncStream<Event>.Continuation
+    private let input: Events.Continuation
     let result: Task<SavedRecording?, Error>
 
-    init(input: AsyncStream<Event>.Continuation, result: Task<SavedRecording?, Error>) {
+    init(input: Events.Continuation, result: Task<SavedRecording?, Error>) {
         self.input = input
         self.result = result
     }
 
-    deinit { input.finish() }
+    deinit { finish(complete: false) }
 
     func append(_ batch: OpusBatch) throws { try enqueue(.batch(batch)) }
     func mark() throws { try enqueue(.marker) }
@@ -49,8 +51,8 @@ final class RecordingSink: Sendable {
     }
 
     func finish(complete: Bool) {
-        if complete { input.yield(.complete) }
-        input.finish()
+        // Termination cannot be dropped, even when the last packet filled the buffer.
+        input.finish(throwing: complete ? nil : Interrupted())
     }
 }
 
@@ -103,7 +105,7 @@ public actor RecordingLibrary {
             throw error
         }
         active.insert(entry.id)
-        let stream = AsyncStream<RecordingSink.Event>.makeStream(bufferingPolicy: .bufferingOldest(128))
+        let stream = RecordingSink.Events.makeStream(bufferingPolicy: .bufferingOldest(128))
         let result = Task {
             defer {
                 stream.continuation.finish()
@@ -115,30 +117,34 @@ public actor RecordingLibrary {
         return RecordingSink(input: stream.continuation, result: result)
     }
 
-    private func capture(_ initial: SavedRecording, events: AsyncStream<RecordingSink.Event>) async throws {
+    private func capture(_ initial: SavedRecording, events: RecordingSink.Events) async throws {
         var entry = initial
         let file = try FileHandle(forWritingTo: spool(entry.id))
         var samples = 0
         var written: Int64 = 0
         var checkAt: Int64 = 1_048_576
-        for await event in events {
-            switch event {
-            case .batch(let batch):
-                try file.write(contentsOf: batch.bytes)
-                samples += batch.samples
-                written += Int64(batch.bytes.count)
-                if written >= checkAt {
-                    try checkSpace(required: written + written / 16)
-                    checkAt = written + 1_048_576
+        do {
+            for try await event in events {
+                switch event {
+                case .batch(let batch):
+                    try file.write(contentsOf: batch.bytes)
+                    samples += batch.samples
+                    written += Int64(batch.bytes.count)
+                    if written >= checkAt {
+                        try checkSpace(required: written + written / 16)
+                        checkAt = written + 1_048_576
+                    }
+                case .marker:
+                    entry.markers.append(Double(samples) / Double(OpusBatch.rate))
+                    try write(entry)
                 }
-            case .marker:
-                entry.markers.append(Double(samples) / Double(OpusBatch.rate))
-                try write(entry)
-            case .complete:
-                try file.synchronize()
-                entry.complete = true
-                try write(entry)
             }
+            try Task.checkCancellation()
+            try file.synchronize()
+            entry.complete = true
+            try write(entry)
+        } catch is RecordingSink.Interrupted {
+            // The spool contains all accepted packets. Keep the original incomplete status.
         }
         try file.close()
     }
