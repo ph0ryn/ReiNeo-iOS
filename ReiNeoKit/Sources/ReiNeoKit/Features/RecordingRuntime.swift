@@ -28,6 +28,7 @@ final class RecordingSession {
     let fromGlasses: Bool
     var sink: RecordingSink?
     var deadline: Task<Void, Never>?
+    var lastAudio: ContinuousClock.Instant?
     var samples = 0
 
     init(request: RecordingStart, audio: AudioSession, link: Link, fromGlasses: Bool) {
@@ -189,28 +190,37 @@ extension GlassesRuntime {
         recording.deadline?.cancel()
         state.recording.phase = phase
         if phase == .recording {
+            recording.lastAudio = nil
             audio?.resume(recording.audio)
         } else {
             if audio?.current(.assistant) != nil, audio?.owner == recording.audio { endAssistant(reason: 1) }
             audio?.pause(recording.audio)
         }
-        if phase != .paused {
-            let key = recording.audio
-            let samples = recording.samples
-            recording.deadline = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(10)) } catch { return }
-                await self?.expireRecording(key, phase, samples: samples)
-            }
-        }
+        if phase != .paused { checkRecordingAfterTimeout(recording, phase, since: .now) }
         log("Recording \(phase)")
         publish()
     }
 
-    private func expireRecording(_ id: AudioSession, _ phase: RecordingState.Phase, samples: Int) {
+    private func checkRecordingAfterTimeout(
+        _ recording: RecordingSession, _ phase: RecordingState.Phase, since: ContinuousClock.Instant
+    ) {
+        let id = recording.audio
+        let deadline = since.advanced(by: .seconds(10))
+        recording.deadline = Task { [weak self] in
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+            await self?.checkRecordingProgress(id, phase, at: .now)
+        }
+    }
+
+    func checkRecordingProgress(_ id: AudioSession, _ phase: RecordingState.Phase, at now: ContinuousClock.Instant) {
         guard !Task.isCancelled, let recording, recording.audio == id, state.recording.phase == phase else {
             return
         }
-        if phase == .recording, samples != recording.samples { return }
+        // Recheck relative to the last packet, without starting a new timer per packet.
+        if phase == .recording, let last = recording.lastAudio, now - last < .seconds(10) {
+            checkRecordingAfterTimeout(recording, phase, since: last)
+            return
+        }
         if phase == .preparing, recording.fromGlasses {
             sendSpeech(14, on: recording.link, try recording.request.message(result: 27))
         } else if phase != .stopping && phase != .preparing {
@@ -219,7 +229,7 @@ extension GlassesRuntime {
         finishRecording(complete: false)
         recordingIssue(
             phase == .recording
-                ? "No audio arrived. Check the recorder on your glasses."
+                ? "No audio arrived for 10 seconds. Check the recorder on your glasses."
                 : "No recording confirmation. Check the recorder on your glasses.")
     }
 
@@ -333,6 +343,7 @@ extension GlassesRuntime {
                 return
             }
             recording.samples += batch.samples
+            recording.lastAudio = .now
             state.recording.seconds = recording.samples / OpusBatch.rate
             if audio?.current(.assistant) != nil {
                 for packet in batch.individualPackets { forwardAudio(packet, from: recording.audio) }
@@ -362,11 +373,11 @@ extension GlassesRuntime {
         else { return }
         let body = try message.object()
         let id = recording.request.id
-        guard body["uuid"] as? String == id, let action = body["action"] as? Int, action == 1 || action == 2 else {
+        guard body["uuid"] as? String == id, let action = body.integer("action"), action == 1 || action == 2 else {
             return
         }
         let phase = state.recording.phase
-        let code = body["code"] as? Int
+        let code = body.integer("code")
         switch command {
         case .stop:
             guard action == 1 || phase == .stopping else { return }

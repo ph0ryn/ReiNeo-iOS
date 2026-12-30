@@ -44,14 +44,16 @@ struct RecordingStart: Sendable {
         let body = try message.object()
         guard message.type == 1,
             let id = body["uuid"] as? String, !id.isEmpty, id.utf8.count <= 128,
-            let action = body["action"] as? Int, action == 1 || action == 2,
-            body["type"] == nil || body["type"] as? Int == 1
+            let action = body.integer("action"), action == 1 || action == 2,
+            body["type"] == nil || body.integer("type") == 1
         else { throw WireError.malformed }
         self.id = id
         sid = body["sid"] as? String
-        mode = body["mode"] as? Int
-        result = action == 2 ? body["code"] as? Int : nil
-        guard action == 1 || result != nil else { throw WireError.malformed }
+        mode = body.integer("mode")
+        result = action == 2 ? body.integer("code") : nil
+        guard body["sid"] == nil || body["sid"] is NSNull || sid != nil,
+            body["mode"] == nil || body["mode"] is NSNull || mode != nil,
+            action == 1 || result != nil else { throw WireError.malformed }
     }
 
     func message(result: Int? = nil) throws -> Message {

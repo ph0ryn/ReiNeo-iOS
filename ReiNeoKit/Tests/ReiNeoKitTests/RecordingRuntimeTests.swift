@@ -6,6 +6,12 @@ import Testing
 extension GlassesRuntime {
     func allowGlassesRecordingForTest() { state.recording.allowFromGlasses = true }
     func recordingRequestForTest() -> RecordingStart? { recording?.request }
+    func checkRecordingIdleTime(_ duration: Duration) throws {
+        let session = try #require(recording)
+        let last = try #require(session.lastAudio)
+        session.deadline?.cancel()
+        checkRecordingProgress(session.audio, .recording, at: last.advanced(by: duration))
+    }
 }
 
 struct RecordingRuntimeTests {
@@ -101,6 +107,38 @@ struct RecordingRuntimeTests {
         await g.runtime.inventoryExpired()
         #expect(await g.runtime.state.recording.inventoryRead == .idle)
         #expect(try await g.runtime.recordings.list().first?.duration == 0.02)
+    }
+
+    @Test func aStalledRecordingReleasesTheMicrophoneAndKeepsTheCompletedPackets() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let g = try await setup()
+        try await g.receive(14, begin.encoded)
+        try await wait(g, for: .recording)
+        try await g.receive(14, sample.encoded)
+        try await g.runtime.checkRecordingIdleTime(.seconds(9))
+        #expect(await g.runtime.state.recording.phase == .recording)
+        try await g.runtime.checkRecordingIdleTime(.seconds(10))
+        try await wait(g, for: .idle)
+        #expect(await g.runtime.state.recording.issue != nil)
+        let saved = try await g.runtime.recordings.list()
+        #expect(saved.first?.complete == false)
+        #expect(saved.first?.duration == 0.02)
+        let replies = try await g.messages(on: 14)
+        #expect(replies.filter { $0.type == 4 }.count == 1)
+        #expect(await g.runtime.state.connection.ready)
+    }
+
+    @Test func invalidStopOrPauseDoesNotEndCapture() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let g = try await setup()
+        try await g.receive(14, begin.encoded)
+        try await wait(g, for: .recording)
+        try await g.receive(14, sample.encoded)
+        try await g.receive(14, Message(type: 8, text: #"{"uuid":"g","action":true}"#).encoded)
+        try await g.receive(14, Message(type: 4, text: #"{"uuid":"g","action":1,"code":true}"#).encoded)
+        #expect(await g.runtime.state.recording.phase == .recording)
+        try await g.receive(14, end.encoded)
+        try await wait(g, for: .idle)
     }
 
     @Test func staleDamagedPacketsDontInterruptANewRecordingOrHideMissingAudio() async throws {

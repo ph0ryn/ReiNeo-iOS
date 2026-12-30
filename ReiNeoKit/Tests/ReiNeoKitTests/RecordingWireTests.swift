@@ -54,6 +54,16 @@ struct RecordingWireTests {
         #expect(throws: WireError.self) { try RecordingStart(Message(type: 1, text: #"{"action":1}"#)) }
     }
 
+    @Test func malformedControlFieldsCannotStartOrConfirmCapture() throws {
+        for text in [
+            #"{"action":true,"uuid":"g"}"#, #"{"action":1,"uuid":"g","type":true}"#,
+            #"{"action":1,"uuid":"g","sid":12}"#, #"{"action":1,"uuid":"g","mode":false}"#,
+            #"{"action":2,"uuid":"g","code":true}"#,
+        ] {
+            #expect(throws: WireError.self) { try RecordingStart(Message(type: 1, text: text)) }
+        }
+    }
+
     @Test func onlyKnownLiveTypesAreEligibleForSharingWhenThereIsABacklog() throws {
         func parse(_ json: String, pending: Bool) throws -> Bool {
             try RecordingData(Message(type: 3, text: json, data: opusSilence)).isLive(pending: pending)
