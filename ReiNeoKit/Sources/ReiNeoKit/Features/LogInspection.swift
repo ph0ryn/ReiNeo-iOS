@@ -130,7 +130,7 @@ private struct LogInspection {
 
 /// State is confined to one archive member. Count omitted bytes before decoding the next line.
 private enum DiagnosticPrivacy {
-    case clear, awaitingValue, quoted(Character), privateKey
+    case clear, awaitingValue, delimited(depth: Int, quote: Character?), privateKey
 
     mutating func excludes(_ line: Data) -> Bool {
         guard line.count <= 32 * 1024, !line.contains(0), let text = String(data: line, encoding: .utf8)
@@ -139,8 +139,8 @@ private enum DiagnosticPrivacy {
         case .clear:
             guard TraceCapture.sensitive(text) else { return false }
         case .awaitingValue: break
-        case .quoted(let quote):
-            readQuoted(text[...], until: quote)
+        case .delimited(let depth, let quote):
+            readDelimited(text[...], depth: depth, quote: quote)
             return true
         case .privateKey:
             if text.contains("-----END "), text.contains("PRIVATE KEY-----") { self = .clear }
@@ -148,32 +148,53 @@ private enum DiagnosticPrivacy {
         }
 
         let field = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let value = field.split(maxSplits: 1, omittingEmptySubsequences: false) { $0 == ":" || $0 == "=" }
-            .last?.drop(while: \.isWhitespace) ?? ""
+        let value = Self.value(in: field)
         let scheme = field.split(whereSeparator: { $0 == ":" || $0.isWhitespace }).last?.lowercased()
         if field.contains("-----BEGIN "), field.contains("PRIVATE KEY-----") {
             self = .privateKey
-        } else if value.isEmpty || field.hasSuffix(":") || scheme == "bearer" || scheme == "basic"
-            || ((value == field || field.hasSuffix("=")) && TraceCapture.endsWithCredentialName(field))
-        {
+        } else if value.isEmpty || field.hasSuffix(":") || scheme == "bearer" || scheme == "basic" {
             self = .awaitingValue
-        } else if let quote = value.first, quote == "\"" || quote == "'" {
-            readQuoted(value.dropFirst(), until: quote)
         } else {
-            self = .clear
+            readDelimited(value)
         }
         return true
     }
 
-    private mutating func readQuoted(_ value: Substring, until quote: Character) {
+    // A timestamp or a log prefix may itself contain ':' or '='.
+    private static func value(in field: String) -> Substring {
+        var start = field.startIndex
+        for i in field.indices where field[i] == ":" || field[i] == "=" {
+            let name = field[start..<i]
+            start = field.index(after: i)
+            if i == field.startIndex || TraceCapture.sensitive(String(name)) {
+                return field[start...].drop(while: \.isWhitespace)
+            }
+        }
+        if TraceCapture.endsWithCredentialName(field[start...]) { return "" }
+        return field[...]
+    }
+
+    private mutating func readDelimited(_ value: Substring, depth: Int = 0, quote: Character? = nil) {
+        var depth = depth
+        var quote = quote
         var escaped = false
         for character in value {
-            if !escaped, character == quote {
+            if let closing = quote {
+                if !escaped, character == closing { quote = nil }
+                escaped = !escaped && character == "\\"
+            } else {
+                switch character {
+                case "\"", "'": quote = character
+                case "{", "[": depth += 1
+                case "}", "]": depth -= 1
+                default: break
+                }
+            }
+            if depth <= 0, quote == nil {
                 self = .clear
                 return
             }
-            escaped = !escaped && character == "\\"
         }
-        self = .quoted(quote)
+        self = .delimited(depth: depth, quote: quote)
     }
 }

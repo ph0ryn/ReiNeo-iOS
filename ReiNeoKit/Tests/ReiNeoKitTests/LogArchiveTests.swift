@@ -60,6 +60,13 @@ struct LogArchiveTests {
         "\"accessTo\\u006ben\":\n\"not-for-export\"\n",
         "sessionKey=\"start\\\"=line\nnot-for-export\"\n",
         "clientSecret=\"part-one\nnot-for-export\"\n",
+        "12:34:56 clientSecret=\"part-one\nnot-for-export\"\n",
+        "12:34:56 accessToken\nnot-for-export\n",
+        "level=info sessionKey='a=b\nnot-for-export'\n",
+        "client_secret_v2=\nnot-for-export\n",
+        "12:34:56 accessTokenV2=\"part-one\nnot-for-export\"\n",
+        "\"credentials\": {\n  \"value\": \"not-for-export\"\n},\n",
+        "\"Authorization\":\n[\n  {\"value\": \"not-for-export]\"}\n]\n",
         "-----BEGIN PRIVATE KEY-----\nnot-for-export\nmore-data\n-----END PRIVATE KEY-----\n",
         "link=mgst_not-for-export\n",
     ])

@@ -161,9 +161,9 @@ struct TraceCapture {
         "accesskey", "sessionkey", "clientkey", "presharedkey", "authkey", "sessioncookie",
     ]
 
-    static func endsWithCredentialName(_ line: String) -> Bool {
+    static func endsWithCredentialName(_ line: Substring) -> Bool {
         let name = line.lowercased().filter { $0.isLetter || $0.isNumber }
-        return credentialNames.contains(where: name.hasSuffix)
+        return name.hasSuffix("credentials") || credentialNames.contains(where: name.hasSuffix)
     }
 
     private static func containsCredential(_ text: String) -> Bool {
