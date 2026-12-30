@@ -151,7 +151,8 @@ private struct ScriptEditor: View {
                 }
             }
             .interactiveDismissDisabled(draft != script)
-            .confirmationDialog("Discard Changes?", isPresented: $discard, titleVisibility: .visible) {
+            .alert("Discard Changes?", isPresented: $discard) {
+                Button("Cancel", role: .cancel) {}
                 Button("Discard Changes", role: .destructive) { dismiss() }
             }
         }
@@ -214,9 +215,8 @@ struct ScriptView: View {
         .sheet(isPresented: $editing) {
             ScriptEditor(script: script) { script = $0 }
         }
-        .confirmationDialog(
-            "Delete “\(script.title)” from this iPhone?", isPresented: $deleting, titleVisibility: .visible
-        ) {
+        .alert("Delete “\(script.title)” from this iPhone?", isPresented: $deleting) {
+            Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) {
                 Task {
                     do {
@@ -261,7 +261,8 @@ private struct SendScript: View {
                 Text("End the current script first.")
             }
         }
-        .confirmationDialog("Follow Your Speech?", isPresented: $authorize, titleVisibility: .visible) {
+        .alert("Follow Your Speech?", isPresented: $authorize) {
+            Button("Cancel", role: .cancel) {}
             Button("Start with RayNeo") { send() }
         } message: {
             Text(

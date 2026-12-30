@@ -79,7 +79,8 @@ struct AccountView: View {
         .navigationTitle("RayNeo Account")
         .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.interactively)
-        .confirmationDialog("Sign Out of RayNeo?", isPresented: $confirmLogout, titleVisibility: .visible) {
+        .alert("Sign Out of RayNeo?", isPresented: $confirmLogout) {
+            Button("Cancel", role: .cancel) {}
             Button("Sign Out", role: .destructive) {
                 Task {
                     do {
@@ -216,12 +217,12 @@ struct GlassesLanguageView: View {
                 Text("Changes menus on your glasses. ReiNeo stays in English.")
             }
         }
-        .confirmationDialog(
+        .alert(
             "Change Glasses Language?",
-            isPresented: Binding(
-                get: { requested != nil },
-                set: { if !$0 { requested = nil } }), titleVisibility: .visible, presenting: requested
+            isPresented: Binding(get: { requested != nil }, set: { if !$0 { requested = nil } }),
+            presenting: requested
         ) { code in
+            Button("Cancel", role: .cancel) {}
             Button("Use \(languageName(code))") { model.apply(.language(code)) }
         }
     }

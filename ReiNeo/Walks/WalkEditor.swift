@@ -77,7 +77,8 @@ struct WalkEditor: View {
                     MKCoordinateRegion(center: location, latitudinalMeters: 800, longitudinalMeters: 800))
             }.presentationDetents([.medium, .large])
         }
-        .confirmationDialog("Discard your changes?", isPresented: $discard, titleVisibility: .visible) {
+        .alert("Discard your changes?", isPresented: $discard) {
+            Button("Cancel", role: .cancel) {}
             Button("Discard Changes", role: .destructive) { dismiss() }
         }
         .sheet(isPresented: $enteringPoint) {

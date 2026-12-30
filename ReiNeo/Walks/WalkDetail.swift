@@ -79,7 +79,8 @@ struct WalkDetail: View {
                     }
                 }
             }
-            .confirmationDialog("Delete “\(route.name)”?", isPresented: $deleting, titleVisibility: .visible) {
+            .alert("Delete “\(route.name)”?", isPresented: $deleting) {
+                Button("Cancel", role: .cancel) {}
                 Button("Delete", role: .destructive) { Task { await remove() } }
             }
             .alert(

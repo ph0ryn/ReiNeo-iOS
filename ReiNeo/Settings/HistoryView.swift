@@ -133,9 +133,8 @@ struct ConversationView: View {
                 }
             }
         }
-        .confirmationDialog(
-            "Delete this conversation from your iPhone?", isPresented: $confirming, titleVisibility: .visible
-        ) {
+        .alert("Delete this conversation from your iPhone?", isPresented: $confirming) {
+            Button("Cancel", role: .cancel) {}
             Button("Delete Conversation", role: .destructive) {
                 Task {
                     do {

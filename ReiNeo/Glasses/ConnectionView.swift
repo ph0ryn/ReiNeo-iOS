@@ -198,12 +198,12 @@ private struct GlassesNetworkControls: View {
                     "You can allow new requests to one RayNeo site until the glasses disconnect. Blocked requests won’t be repeated."
                 )
             }
-            .confirmationDialog(
+            .alert(
                 "Allow \(proposed ?? "")?",
-                isPresented: Binding(
-                    get: { proposed != nil }, set: { if !$0 { proposed = nil } }), titleVisibility: .visible,
+                isPresented: Binding(get: { proposed != nil }, set: { if !$0 { proposed = nil } }),
                 presenting: proposed
             ) { site in
+                Button("Cancel", role: .cancel) {}
                 Button("Allow Until Disconnect") { Task { await model.runtime.allowSite(site) } }
             } message: { _ in
                 Text(

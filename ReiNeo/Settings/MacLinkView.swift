@@ -119,10 +119,12 @@ struct MacLinkView: View {
                 } catch { errorText = "Couldn’t load Mac Link. Check the pairing file and try again." }
             }
         }
-        .confirmationDialog(
-            dialogTitle, isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }),
-            titleVisibility: .visible, presenting: confirmation
+        .alert(
+            dialogTitle,
+            isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }),
+            presenting: confirmation
         ) { action in
+            Button("Cancel", role: .cancel) {}
             switch action {
             case .control:
                 Button("Allow Mac Control") { permissions(control: true, logs: mac.logs) }

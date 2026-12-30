@@ -33,8 +33,14 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertTrue(next.waitForExistence(timeout: 4))
         XCTAssertFalse(app.buttons["save-walk"].isEnabled)
         XCTAssertFalse(app.alerts.firstMatch.exists)
-        app.navigationBars["Draw a Route"].buttons["Cancel"].tap()
-        app.buttons["Discard Changes"].tap()
+        let close = app.navigationBars["Draw a Route"].buttons["Cancel"]
+        close.tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 3))
+        alert.buttons["Cancel"].tap()
+        XCTAssertTrue(next.waitForExistence(timeout: 3))
+        close.tap()
+        alert.buttons["Discard Changes"].tap()
         XCTAssertTrue(add.waitForExistence(timeout: 3))
     }
 
@@ -92,7 +98,7 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars[name + suffix].waitForExistence(timeout: 5))
         app.buttons["walk-actions"].tap()
         app.buttons["Delete Route"].tap()
-        app.buttons["Delete"].tap()
+        app.alerts.firstMatch.buttons["Delete"].tap()
         XCTAssertTrue(add.waitForExistence(timeout: 4))
         XCTAssertFalse(row.exists)
     }
@@ -209,7 +215,7 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertFalse(app.buttons["send-script"].isEnabled)
         app.buttons["script-actions"].tap()
         app.buttons["Delete Script"].tap()
-        app.buttons["Delete"].tap()
+        app.alerts.firstMatch.buttons["Delete"].tap()
         XCTAssertTrue(add.waitForExistence(timeout: 3))
         XCTAssertFalse(row.exists)
     }

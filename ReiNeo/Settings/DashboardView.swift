@@ -99,9 +99,9 @@ struct DashboardView: View {
                 draft = updated.layout
             }
         }
-        .confirmationDialog("Discard unsaved changes?", isPresented: $discard, titleVisibility: .visible) {
-            Button("Discard Changes", role: .destructive, action: reload)
+        .alert("Discard unsaved changes?", isPresented: $discard) {
             Button("Cancel", role: .cancel) {}
+            Button("Discard Changes", role: .destructive, action: reload)
         }
         .sheet(isPresented: $selectingCity) {
             ClockCities(current: Set(draft?.widgets.compactMap(\.zone) ?? [])) { identifier in

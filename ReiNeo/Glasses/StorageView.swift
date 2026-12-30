@@ -28,10 +28,11 @@ struct StorageView: View {
             logs
         }
         .navigationTitle("Storage & Logs")
-        .confirmationDialog(
+        .alert(
             "Delete \(mac.stats.sent.formatted()) sent records (\(size(mac.stats.sentBytes))) from this iPhone?",
-            isPresented: $deleting, titleVisibility: .visible
+            isPresented: $deleting
         ) {
+            Button("Cancel", role: .cancel) {}
             Button("Delete Sent Logs", role: .destructive) { Task { await model.runtime.clearSentLogs() } }
         }
         .toolbar {

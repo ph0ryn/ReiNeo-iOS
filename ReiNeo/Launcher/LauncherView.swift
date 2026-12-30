@@ -275,10 +275,11 @@ private struct CustomizeLauncher: View {
                         .disabled(selection.isEmpty || !model.connected || packages != model.info.apps)
                 }
             }
-            .confirmationDialog(
+            .alert(
                 "Show \(selection.count) of \(packages.count) apps on your glasses?",
-                isPresented: $confirm, titleVisibility: .visible
+                isPresented: $confirm
             ) {
+                Button("Cancel", role: .cancel) {}
                 Button("Apply Selection") {
                     let chosen = selection
                     Task { await model.runtime.showApps(chosen) }

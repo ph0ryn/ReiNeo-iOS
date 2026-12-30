@@ -52,9 +52,8 @@ struct NotificationsView: View {
         }
         .navigationTitle("Notifications")
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog(
-            "Display Notifications on Glasses?", isPresented: $confirming, titleVisibility: .visible
-        ) {
+        .alert("Display Notifications on Glasses?", isPresented: $confirming) {
+            Button("Cancel", role: .cancel) {}
             Button("Enable on Glasses") { Task { await model.runtime.requestNotificationDisplay(true) } }
         } message: {
             Text("If iPhone sharing is allowed, alerts may appear on your glasses while the phone is locked.")
