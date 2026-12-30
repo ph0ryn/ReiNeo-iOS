@@ -34,8 +34,7 @@ final class AccessoryLink: NSObject {
     private var watched: Peer?
     private var target: (id: UUID, peer: Peer, serial: String?)?
     private var session: EASession?
-    private var queue = WriteQueue()
-    private var opened: Set<ObjectIdentifier> = []
+    private var streams: AccessoryStreams?
     private var retry: Task<Void, Never>?
     private var attempts = 0
     private var picking = false
@@ -163,28 +162,35 @@ final class AccessoryLink: NSObject {
         }
         session = streamSession
         events.yield(.accessory(id, .opening(proto)))
-        for stream: Stream in [input, output] {
-            stream.delegate = self
-            stream.schedule(in: .main, forMode: .common)
-            stream.open()
+        let pair = AccessoryStreams(input: input, output: output) { [weak self] event in
+            guard let self, self.target?.id == id else { return }
+            switch event {
+            case .ready:
+                attempts = 0
+                retry?.cancel()
+                events.yield(.accessory(id, .connected(proto)))
+            case .received(let bytes):
+                events.yield(.input(id, .bytes(.mfi, bytes)))
+            case .written(let bytes, let receipt):
+                events.yield(.written(id, .mfi, bytes, receipt: receipt))
+            case .failed(let reason):
+                failed(reason)
+            }
         }
-        retry = Task { [weak self] in
+        streams = pair
+        retry = Task { [weak self, weak pair] in
             do { try await Task.sleep(for: .seconds(8)) } catch { return }
-            if let self, self.opened.count < 2 { self.failed("MFi session timed out.") }
+            guard let pair, !pair.isOpen, self?.streams === pair else { return }
+            self?.failed("MFi session timed out.")
         }
+        pair.open()
     }
 
     private func close() {
         retry?.cancel()
-        let streams: [Stream?] = [session?.inputStream, session?.outputStream]
+        streams?.close()
+        streams = nil
         session = nil
-        for case let stream? in streams {
-            stream.delegate = nil
-            stream.remove(from: .main, forMode: .common)
-            stream.close()
-        }
-        queue = WriteQueue()
-        opened.removeAll()
     }
 
     private func failed(_ reason: String) {
@@ -205,72 +211,11 @@ final class AccessoryLink: NSObject {
 
     func write(_ data: Data, id: UUID, receipt: UInt16?) {
         guard let target, target.id == id else { return }
-        guard session != nil else {
+        guard let streams else {
             events.yield(.diagnostic("MFi disconnected before the write. Data was not queued."))
             return
         }
-        do { try queue.append(data, receipt: receipt) } catch {
-            failed("MFi send queue is full.")
-            return
-        }
-        flush()
-    }
-
-    private func flush() {
-        guard opened.count == 2 else { return }
-        guard let output = session?.outputStream, let target else { return }
-        while output.hasSpaceAvailable, let bytes = queue.prefix(16_384) {
-            let size = bytes.withUnsafeBytes { buffer -> Int in
-                guard let base = buffer.bindMemory(to: UInt8.self).baseAddress else { return 0 }
-                return output.write(base, maxLength: buffer.count)
-            }
-            if size < 0 {
-                failed("The MFi write failed.")
-                break
-            }
-            if size == 0 { break }
-            let receipt = queue.consume(size)
-            events.yield(.written(target.id, .mfi, Data(bytes.prefix(size)), receipt: receipt))
-        }
-    }
-
-    private func readAvailable() {
-        // The input may become readable before the output has completed opening.
-        guard opened.count == 2, let input = session?.inputStream, let target else { return }
-        var buffer = [UInt8](repeating: 0, count: 16_384)
-        while input.hasBytesAvailable {
-            let count = input.read(&buffer, maxLength: buffer.count)
-            if count < 0 {
-                failed("The MFi read failed.")
-                return
-            }
-            if count == 0 { return }
-            events.yield(.input(target.id, .bytes(.mfi, Data(buffer.prefix(count)))))
-        }
-    }
-}
-
-extension AccessoryLink: @preconcurrency StreamDelegate {
-    func stream(_ stream: Stream, handle event: Stream.Event) {
-        guard let session, let target, stream === session.inputStream || stream === session.outputStream else {
-            return
-        }
-        switch event {
-        case .openCompleted:
-            guard opened.insert(ObjectIdentifier(stream)).inserted else { return }
-            if opened.count == 2, let proto = session.protocolString {
-                attempts = 0
-                retry?.cancel()
-                events.yield(.accessory(target.id, .connected(proto)))
-                flush()
-                readAvailable()
-            }
-        case .hasBytesAvailable:
-            readAvailable()
-        case .hasSpaceAvailable: flush()
-        case .errorOccurred, .endEncountered: failed("The MFi stream closed.")
-        default: break
-        }
+        streams.write(data, receipt: receipt)
     }
 }
 #endif
