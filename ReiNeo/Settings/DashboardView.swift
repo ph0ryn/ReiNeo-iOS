@@ -1,17 +1,6 @@
 import ReiNeoKit
 import SwiftUI
 
-struct DashboardLink: View {
-    var body: some View {
-        NavigationLink {
-            DashboardView()
-        } label: {
-            RowLabel("Dashboard", "rectangle.grid.2x2.fill", .indigo)
-        }
-        .accessibilityIdentifier("dashboard")
-    }
-}
-
 extension DashboardWidget {
     fileprivate var appearance: (String, String, Color) {
         switch code {

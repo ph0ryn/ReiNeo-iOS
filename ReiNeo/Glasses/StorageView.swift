@@ -63,22 +63,9 @@ struct StorageView: View {
                 }
                 .padding(.vertical, 6)
                 ForEach(LocalStorage.Category.allCases, id: \.self) { area in
-                    if area == .logs {
-                        usage(area, in: local)
-                    } else {
-                        NavigationLink {
-                            switch area {
-                            case .recordings: RecordingsView()
-                            case .history: HistoryView()
-                            case .scripts: ScriptsView()
-                            case .walks: WalksView()
-                            case .logs: EmptyView()
-                            }
-                        } label: {
-                            usage(area, in: local)
-                        }
+                    usage(area, in: local)
+                        .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("size-" + area.rawValue.lowercased())
-                    }
                 }
             } else if unavailable {
                 Text("Couldn’t read local storage. Refresh to try again.").foregroundStyle(.secondary)
@@ -116,11 +103,7 @@ struct StorageView: View {
                 if mac.stats.omitted > 0 { LabeledContent("Excluded Ranges", value: mac.stats.omitted.formatted()) }
             }
             if mac.missed > 0 { LabeledContent("Missed Events", value: mac.missed.formatted()) }
-            NavigationLink {
-                ActivityView()
-            } label: {
-                LabeledContent("Recent Activity", value: model.state.diagnostics.count.formatted())
-            }
+            LabeledContent("Recent Activity", value: model.state.diagnostics.count.formatted())
             Button("Delete Sent Logs", role: .destructive) { deleting = true }
                 .disabled(mac.stats.sent == 0 || mac.error != nil)
         } header: {

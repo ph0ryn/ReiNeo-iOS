@@ -35,7 +35,7 @@ xcodebuild -project ReiNeo.xcodeproj -scheme ReiNeo \
 
 1. 「Glasses」→「Find Nearby Glasses」でグラスを選ぶ。iOS のペアリングが求められたら表示された機器を確認する。登録済みの場合はグラスを開いて「Connection Details」で接続を確認する。
 2. 「Settings」→「RayNeo Account」を開く。クライアント設定が同梱されていない旨の表示がある場合は、[ビルドと署名](#ビルドと署名)の手順で設定を追加してビルドし直す。
-3. メールアドレスとパスワードでログインし、「Voice Language」で認識言語を選ぶ。グラスのマイクをオンにして、使いたい機能を開始する。Life Log を使う場合は「Settings」→「Life Log」で「Life Log on Glasses」をオンにする。iPhone に保存する録音はログインせずに使える。
+3. メールアドレスとパスワードでログインし、「Voice Language」で認識言語を選ぶ。グラスのマイクをオンにして、使いたい機能を開始する。Life Log を使う場合は「Apps」→「Life Log」で「Life Log on Glasses」をオンにする。iPhone に保存する録音はログインせずに使える。
 4. 設定変更後はグラスからの読み戻しを待つ。確認できない場合は「Refresh」で状態を取得し直し、意図した値か確認する。
 
 ### ロック中の BLE 自動復元を確認する
@@ -49,18 +49,18 @@ xcodebuild -project ReiNeo.xcodeproj -scheme ReiNeo \
 
 ## 予定を共有する
 
-「Schedule」→「Choose Events」を開く。iOS ではイベントの読み取りに[カレンダーのフルアクセス](https://developer.apple.com/documentation/eventkit/accessing-the-event-store)が必要。送信対象を選び、「Include Titles」と「Include Locations」で内容を選ぶ。「Review」で置き換える予定の件数を確認する。「Share」または「Replace」を押すと、グラスの予定一覧を再照会して送る。ダッシュボードへ表示するには「Dashboard」で「Schedule」を追加する。
+「Apps」→「Schedule」→「Choose Events」を開く。iOS ではイベントの読み取りに[カレンダーのフルアクセス](https://developer.apple.com/documentation/eventkit/accessing-the-event-store)が必要。送信対象を選び、「Include Titles」と「Include Locations」で内容を選ぶ。「Review」で置き換える予定の件数を確認する。「Share」または「Replace」を押すと、グラスの予定一覧を再照会して送る。ダッシュボードへ表示するには「Glasses」→「Dashboard」で「Schedule」を追加する。
 
 ## Muse の接続
 
-1. 登録済みの対応機を接続し、「Settings」→「Muse」で「iPhone Relay」と、グラスが報告する「SDK Token」「Muse App」の状態を確認する。
+1. 登録済みの対応機を接続し、「Apps」→「Muse」で「iPhone Relay」と、グラスが報告する「SDK Token」「Muse App」の状態を確認する。
 2. トークンが未設定なら「Enter SDK Token」から本人の [Muse SDK トークン](https://gadgets.muse.ai/settings/sdk-tokens)を入力して保存する。既存のトークンはそのまま使える。入力内容は ReiNeo に保存しない。
 3. 未ペアリングなら「Start Pairing」を押す。Muse アプリの「Settings」→「Devices」で該当する「MuseGadget」を追加する。ネットワーク選択では「RayNeo Phone Network」を選ぶ。ReiNeo に戻り「Paired」を確認する。解除は Muse アプリで行う。
 4. 音声入力も使う場合は、RayNeo へのサインインと「Voice Language」を確認し、グラスから入力を開始する。
 
 ## 徒歩経路の準備
 
-1. 「Settings」→「Walking Routes」を開く。地図で作る場合は「Draw a Route」で地図を拡大し、始点、曲がり角、終点の順にタップする。虫眼鏡で地図を移動したり、ピンから緯度・経度を直接入力したりできる。
+1. 「Apps」→「Navigation」で「Walking Routes」を開く。地図で作る場合は「Draw a Route」で地図を拡大し、始点、曲がり角、終点の順にタップする。虫眼鏡で地図を移動したり、ピンから緯度・経度を直接入力したりできる。
 2. GPX から作る場合は「Import GPX File」で UTF-8 のファイルを選ぶ。GPX 1.0 と [1.1](https://www.topografix.com/gpx/1/1/) の経路またはトラックを使う。4 MB、256 区間、1 区間 4,096 地点まで。単独のウェイポイントは経路に含めない。
 3. 経路に名前を付けて「Save」を押す。グラスに接続して経路を選び、「Start Walk」で使用中の正確な位置情報を許可する。歩き終えたら「End Walk」で終了できる。
 
@@ -99,7 +99,7 @@ Mac は設定した Tailscale アドレスで待ち受ける。iPhone で送信�
 
 ### ログの確認
 
-「Storage & Logs」で iPhone の未送信件数と送信済み件数を確認する。グラス本体の診断データは「Collect Glasses Logs」で取得する。ログ転送がオフの間は診断ファイルの検査だけを行う。Mac の受信記録は `received.sqlite` に保存される。
+「Glasses」→「Storage & Logs」で iPhone の未送信件数と送信済み件数を確認する。グラス本体の診断データは「Collect Glasses Logs」で取得する。ログ転送がオフの間は診断ファイルの検査だけを行う。Mac の受信記録は `received.sqlite` に保存される。
 
 フレームの件数や受領確認を調べるには `frames` を使う。通信本文、音声、診断メッセージは出力しない。引数に 0〜255 のバス番号を指定すると、そのバスだけを表示する。
 

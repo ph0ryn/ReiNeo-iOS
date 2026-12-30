@@ -76,7 +76,6 @@ struct MacLinkView: View {
                             })
                     )
                     .accessibilityIdentifier("log-forwarding")
-                    NavigationLink("Storage & Logs") { StorageView() }
                 } footer: {
                     Text(
                         "Includes audio, conversations, device data and your position during walks. Credentials and unrecognized private data are omitted. Unsent records stay on this iPhone."

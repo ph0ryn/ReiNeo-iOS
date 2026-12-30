@@ -1,21 +1,21 @@
 import ReiNeoKit
 import SwiftUI
 
-private extension GlassesApp {
+private extension AppItem {
     func issue(in state: GlassesState) -> String? {
-        switch key {
-        case "recorder": state.recording.issue
-        case "conversationAssist": state.answers.issue
-        case "prompter": state.prompt.issue
-        case "calendar": state.schedule.issue
-        case "musechat": state.muse.voiceIssue ?? state.muse.issue
+        switch id {
+        case .recordings: state.recording.issue
+        case .answers: state.answers.issue
+        case .teleprompter: state.prompt.issue
+        case .schedule: state.schedule.issue
+        case .muse: state.muse.voiceIssue ?? state.muse.issue
         default: nil
         }
     }
 }
 
 private struct LauncherIcon: View {
-    let app: GlassesApp
+    let app: AppItem
 
     var body: some View {
         Image(systemName: app.icon)
@@ -30,7 +30,7 @@ private struct LauncherIcon: View {
 
 struct RunningAppCard: View {
     @Environment(GlassesModel.self) private var model
-    let app: GlassesApp
+    let app: AppItem
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -44,20 +44,20 @@ struct RunningAppCard: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityIdentifier("launcher-open-\(app.key)")
+            .accessibilityIdentifier("app-open-\(app.name)")
             Divider()
-            switch app.key {
-            case "translation", "aiSubtitle":
+            switch app.id {
+            case .translation, .captions:
                 if let session = model.state.speech.translation {
                     LiveTranslationPanel(session: session, compact: true)
                 }
-            case "conversationAssist": ConversationPanel(compact: true)
-            case "recorder":
+            case .answers: ConversationPanel(compact: true)
+            case .recordings:
                 RecorderControls()
                 if model.state.mac.logs {
                     Text("Mac Link is also forwarding audio to your Mac.").font(.footnote).foregroundStyle(.orange)
                 }
-            case "prompter":
+            case .teleprompter:
                 if let script = model.state.prompt.script {
                     Text(script.title).font(.headline).lineLimit(2)
                     ScriptControls(script: script)
@@ -75,7 +75,7 @@ struct RunningAppCard: View {
 
 struct LauncherCard: View {
     @Environment(GlassesModel.self) private var model
-    let app: GlassesApp
+    let app: AppItem
     let present: (LauncherSheet) -> Void
 
     private var state: GlassesState { model.state }
@@ -104,8 +104,9 @@ struct LauncherCard: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityIdentifier("launcher-open-\(app.key)")
+            .accessibilityIdentifier("app-open-\(app.name)")
             actions
+                .disabled(!model.connected)
                 .font(.subheadline.weight(.semibold))
                 .frame(maxWidth: .infinity, minHeight: 44)
         }
@@ -118,34 +119,36 @@ struct LauncherCard: View {
         func language(_ code: String) -> String {
             languageName(String(code.prefix { $0 != "-" }))
         }
-        switch app.key {
-        case "translation":
+        if let activity = app.activity(in: state) { return activity }
+        switch app.id {
+        case .translation:
             let pair = state.speech.preferences.translation
             return "\(language(pair.source)) → \(language(pair.target))"
-        case "aiSubtitle": return state.account.voice.map(language) ?? "Voice Language"
-        case "conversationAssist": return language(state.answers.settings.language)
-        case "recorder": return state.mac.logs ? "iPhone & Mac Link" : "Saved on iPhone"
-        case "prompter": return "From your scripts"
-        case "todo":
+        case .captions: return state.account.voice.map(language) ?? "Voice Language"
+        case .answers: return language(state.answers.settings.language)
+        case .recordings: return state.mac.logs ? "iPhone & Mac Link" : "Saved on iPhone"
+        case .teleprompter: return "Scripts"
+        case .navigation: return "Walking Routes"
+        case .toDos:
             if state.toDos.busy { return "Checking…" }
             guard state.toDos.loaded else { return "On your glasses" }
             return "\(state.toDos.items.count { !$0.completed }) open"
-        case "calendar":
+        case .schedule:
             if state.schedule.busy { return "Checking…" }
             guard state.schedule.loaded else { return "On your glasses" }
             let count = state.schedule.items.count
             return count == 1 ? "1 event" : "\(count) events"
-        case "focusmode": return "On your glasses"
-        case "musechat": return state.muse.summary
+        case .focus: return "On your glasses"
+        case .muse: return state.muse.summary
         default: return nil
         }
     }
 
     @ViewBuilder private var actions: some View {
-        switch app.controls(in: state) {
+        switch app.id.controls(in: state) {
         case .busy(let reason):
             Text(reason).font(.footnote).foregroundStyle(.secondary)
-        case .blocked(let reason):
+        case .blocked(let reason) where model.connected:
             NavigationLink(value: app.id) {
                 Label("Set Up", systemImage: "gearshape").frame(maxWidth: .infinity, minHeight: 28)
             }
@@ -153,23 +156,23 @@ struct LauncherCard: View {
             .accessibilityLabel("Set Up \(app.name)")
             .accessibilityHint(reason)
         default:
-            switch app.key {
-            case "translation", "aiSubtitle":
+            switch app.id {
+            case .translation, .captions:
                 action("Start", "play.fill") {
-                    Task { await model.runtime.startTranslation(captionsOnly: app.key == "aiSubtitle") }
+                    Task { await model.runtime.startTranslation(captionsOnly: app.id == .captions) }
                 }
-            case "conversationAssist":
+            case .answers:
                 action("Start", "play.fill") { Task { await model.runtime.startAnswers() } }
-            case "recorder":
+            case .recordings:
                 action("Record", "record.circle", label: "Start Recording") {
                     Task { await model.runtime.startRecording() }
                 }
-            case "prompter":
+            case .teleprompter:
                 action("Choose", "doc.text", label: "Choose Script") { present(.script) }
-            case "todo":
+            case .toDos:
                 action("Add", "plus", label: "Add To-Do") { present(.toDo) }
                     .disabled(state.toDos.busy || state.schedule.busy)
-            case "calendar":
+            case .schedule:
                 if state.schedule.loaded {
                     action("Choose", "calendar.badge.plus", label: "Choose Events") { present(.events) }
                         .disabled(!model.canChooseEvents)
@@ -177,14 +180,14 @@ struct LauncherCard: View {
                     action("Check", "arrow.clockwise") { Task { await model.runtime.loadSchedule() } }
                         .disabled(state.schedule.busy)
                 }
-            case "focusmode":
+            case .focus:
                 if model.info.canSetFocus {
                     FocusControl(compact: true)
                 } else {
                     action("Refresh", "arrow.clockwise") { Task { await model.runtime.refresh() } }
                         .disabled(!model.canEdit)
                 }
-            case "musechat":
+            case .muse:
                 if state.muse.voice != .idle {
                     action("Cancel", "mic.slash", label: "Cancel Muse Voice Input") {
                         Task { await model.runtime.stopMuseVoice() }
@@ -207,8 +210,8 @@ struct LauncherCard: View {
             Label(title, systemImage: icon).frame(maxWidth: .infinity, minHeight: 28)
         }
         .buttonStyle(.glass)
-        .foregroundStyle(app.color)
+        .foregroundStyle(model.connected ? app.color : .secondary)
         .accessibilityLabel(label ?? "\(title) \(app.name)")
-        .accessibilityIdentifier("launcher-start-\(app.key)")
+        .accessibilityIdentifier("app-action-\(app.name)")
     }
 }

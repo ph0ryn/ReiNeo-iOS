@@ -56,8 +56,8 @@ struct RootView: View {
             Tab("Glasses", systemImage: "eyeglasses") {
                 NavigationStack { GlassesView() }
             }
-            Tab("Launcher", systemImage: "square.grid.2x2.fill") {
-                NavigationStack { LauncherView() }
+            Tab("Apps", systemImage: "square.grid.2x2.fill") {
+                NavigationStack { AppsView() }
             }
             Tab("Settings", systemImage: "gearshape.fill") {
                 NavigationStack { SettingsView() }

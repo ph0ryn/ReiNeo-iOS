@@ -60,7 +60,7 @@ struct ConnectionView: View {
                     Button("Reconnect", systemImage: "arrow.clockwise") {
                         Task { await model.runtime.reconnect() }
                     }
-                    .disabled(model.state.pendingChange != nil)
+                    .disabled(model.state.connection == .unpaired || model.state.pendingChange != nil)
                 }
                 if model.needsSelection || (!model.connected && !model.state.systemSetup.requiresSelection) {
                     SelectGlassesButton()

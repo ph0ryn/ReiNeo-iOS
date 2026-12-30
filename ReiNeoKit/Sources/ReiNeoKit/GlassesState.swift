@@ -59,6 +59,8 @@ public struct GlassesState: Sendable, Equatable {
     public internal(set) var historyRevision = 0
     public internal(set) var toDos = ToDoList()
     public internal(set) var schedule = GlassesSchedule()
+    /// Keep the last app list visible across disconnects. Only info.apps authorizes layout changes.
+    public internal(set) var companionApps = CompanionApp.catalog(including: [])
     public internal(set) var lastLauncherRequest: [String]?
     public internal(set) var launcherShortcuts: LauncherShortcuts = .idle
     public internal(set) var pendingChange: DeviceChange?

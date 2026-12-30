@@ -3,9 +3,6 @@ import SwiftUI
 
 private enum SettingsGroup: String, CaseIterable {
     case profile
-    case speech = "Speech"
-    case library = "Library"
-    case connections = "Connections"
     case glasses = "Glasses"
     case tools
 
@@ -18,12 +15,9 @@ private enum SettingsGroup: String, CaseIterable {
 
     var items: [Setting] {
         switch self {
-        case .profile: [.account]
-        case .speech: [.voice, .translation, .captions, .assistant, .answers, .rewind]
-        case .library: [.recordings, .lifeLog, .history, .scripts, .walks]
-        case .connections: [.connection, .schedule, .muse]
-        case .glasses: [.display, .dashboard, .motion, .language, .privacy, .notifications, .focus]
-        case .tools: [.mac, .storage, .activity]
+        case .profile: [.account, .voice]
+        case .glasses: [.display, .motion, .language, .privacy, .notifications]
+        case .tools: [.mac]
         }
     }
 }
@@ -31,58 +25,23 @@ private enum SettingsGroup: String, CaseIterable {
 private enum Setting: String {
     case account = "RayNeo Account"
     case voice = "Voice Language"
-    case translation = "Live Translation"
-    case captions = "Live Captions"
-    case assistant = "AI Assistant"
-    case answers = "Conversation Assist"
-    case rewind = "Live Rewind"
-    case recordings = "Recordings"
-    case lifeLog = "Life Log"
-    case history = "History"
-    case scripts = "Scripts"
-    case walks = "Walking Routes"
-    case connection = "Connection Details"
-    case schedule = "Schedule"
-    case muse = "Muse"
     case display = "Display & Brightness"
-    case dashboard = "Dashboard"
     case motion = "Crown & Gestures"
     case language = "Glasses Language"
     case privacy = "Microphone & Voice Wake"
     case notifications = "Notifications"
-    case focus = "Focus"
     case mac = "Mac Link"
-    case storage = "Storage & Logs"
-    case activity = "Connection Activity"
 
     var keywords: String {
         switch self {
         case .account: "sign in out email password login logout"
-        case .voice: "recognition assistant account language"
-        case .translation: "translate source target language subtitles"
-        case .captions: "language subtitles transcript"
-        case .assistant: "ask question"
-        case .answers: "answers prompts"
-        case .rewind: "replay recall"
-        case .recordings: "record microphone playback audio files"
-        case .lifeLog: "timeline memories"
-        case .history: "conversations translations transcript search"
-        case .scripts: "teleprompter prompting"
-        case .walks: "map directions navigation location GPS GPX"
-        case .connection:
-            "find nearby glasses pairing bluetooth reconnect MFi BLE accessory setup firmware battery charging case temperature capabilities network hardware resolution system status"
-        case .schedule: "calendar events"
-        case .muse: "relay messages"
+        case .voice: "speech recognition assistant account language"
         case .display: "auto brightness position distance height auto lock timeout"
-        case .dashboard: "widgets world clock time zone"
         case .motion: "double tap long press scroll head angle raise to wake"
         case .language: "display menu"
         case .privacy: "privacy assistant LED indicator light brightness wake word wakeword"
         case .notifications: "alerts apps sharing ANCS"
-        case .focus: "do not disturb automatic schedule quiet hours"
         case .mac: "tailscale logs remote control"
-        case .storage: "space files recordings diagnostics logs"
-        case .activity: "events bluetooth MFi BLE"
         }
     }
 }
@@ -123,7 +82,6 @@ struct SettingsView: View {
         let terms = query.split { !$0.isLetter && !$0.isNumber }
         return SettingsGroup.allCases.compactMap { group in
             let items = group.items.filter { item in
-                if item == .focus && model.connected && model.info.focus == nil { return false }
                 guard !terms.isEmpty else { return true }
                 var index = [group.title ?? "", item.rawValue, item.keywords]
                 switch item {
@@ -172,47 +130,9 @@ struct SettingsView: View {
                 item, "waveform", .purple, "voice-language",
                 value: model.state.account.voice.map(languageName) ?? "Account"
             ) { VoiceLanguageView() }
-        case .translation:
-            link(item, "translate", .blue, "translation") { TranslationView() }
-        case .captions:
-            link(item, "captions.bubble.fill", .teal, "captions") { TranslationView(captionsOnly: true) }
-        case .assistant:
-            link(item, "sparkles", .purple, "assistant") { AssistantView() }
-        case .answers:
-            link(item, "bubble.left.and.bubble.right.fill", .indigo, "conversation-assist") { AnswersView() }
-        case .rewind:
-            link(item, "gobackward", .teal, "live-rewind") { RewindView() }
-        case .recordings:
-            link(item, "waveform", .red, "recordings") { RecordingsView() }
-        case .lifeLog:
-            link(item, "clock.arrow.circlepath", .mint, "life-log") { LifeLogView() }
-        case .history:
-            link(item, "clock.arrow.circlepath", .indigo, "history") { HistoryView() }
-        case .scripts:
-            link(item, "text.alignleft", .orange, "scripts") { ScriptsView() }
-        case .walks:
-            link(item, "figure.walk", .green, "walks") { WalksView() }
-        case .connection:
-            if model.state.connection == .unpaired {
-                Button(action: model.findGlasses) {
-                    RowLabel("Find Nearby Glasses", "eyeglasses", .blue)
-                }
-                .disabled(model.setup.showing || model.state.systemSetup.waitingForPicker)
-                .accessibilityIdentifier("connection")
-            } else {
-                link(item, "antenna.radiowaves.left.and.right", .blue, "connection") { ConnectionView() }
-            }
-        case .schedule:
-            ScheduleLink()
-        case .muse:
-            link(
-                item, "bubble.left.fill", .purple, "muse",
-                value: model.info.supportsMuse ? model.state.muse.summary : nil
-            ) { MuseView() }
         case .display:
-            link(item, "sun.max.fill", .blue, "display") { DisplayView() }
-        case .dashboard:
-            DashboardLink()
+            let brightness = model.info.brightness.map { model.info.automatic == true ? "Auto · \($0)" : "\($0)" }
+            link(item, "sun.max.fill", .blue, "display", value: brightness) { DisplayView() }
         case .motion:
             link(item, "digitalcrown.horizontal.press.fill", .orange, "motion") { MotionView() }
         case .language:
@@ -223,16 +143,8 @@ struct SettingsView: View {
             link(item, "mic.fill", .red, "privacy") { PrivacyView() }
         case .notifications:
             link(item, "bell.badge.fill", .red, "notifications") { NotificationsView() }
-        case .focus:
-            link(item, "moon.fill", .indigo, "focus", value: model.info.focus.map { $0 ? "On" : "Off" }) {
-                FocusView()
-            }
         case .mac:
             link(item, "laptopcomputer", .gray, "mac-link", value: model.state.mac.status.label) { MacLinkView() }
-        case .storage:
-            link(item, "internaldrive.fill", .indigo, "storage") { StorageView() }
-        case .activity:
-            link(item, "waveform.path.ecg", .green, "activity") { ActivityView() }
         }
     }
 

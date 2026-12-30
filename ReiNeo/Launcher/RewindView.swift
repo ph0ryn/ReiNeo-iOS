@@ -57,7 +57,6 @@ struct RewindView: View {
                         }.disabled(!model.canEdit)
                     }
                     NavigationLink("Crown & Gestures") { MotionView() }
-                    if model.info.lifeLog == false { NavigationLink("Life Log") { LifeLogView() } }
                 } else {
                     Label(
                         model.connected

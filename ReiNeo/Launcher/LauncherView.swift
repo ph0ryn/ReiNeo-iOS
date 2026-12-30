@@ -1,74 +1,85 @@
 import ReiNeoKit
 import SwiftUI
 
-struct GlassesApp: Identifiable {
-    let id: String
-    let key: String
+struct AppItem: Identifiable {
+    let id: CompanionApp
     let name: String
     let icon: String
     let color: Color
 
-    init(_ package: String) {
-        id = package
-        key = package.split(separator: ".").last.map(String.init) ?? package
+    init(_ app: CompanionApp) {
+        id = app
         (name, icon, color) =
-            switch key {
-            case "recorder": ("Recording", "waveform", .red)
-            case "translation": ("Translation", "translate", .blue)
-            case "aiSubtitle": ("Live Captions", "captions.bubble.fill", .teal)
-            case "conversationAssist": ("Conversation Assist", "bubble.left.and.bubble.right.fill", .indigo)
-            case "todo": ("To-Dos", "checklist", .blue)
-            case "calendar": ("Schedule", "calendar", .red)
-            case "navigation": ("Navigation", "location.fill", .green)
-            case "prompter": ("Teleprompter", "text.alignleft", .orange)
-            case "ai_memory": ("Life Log", "clock.arrow.circlepath", .mint)
-            case "focusmode": ("Focus", "moon.fill", .indigo)
-            case "musechat": ("Muse", "bubble.left.fill", .purple)
-            default: (key, "app.fill", .secondary)
+            switch app {
+            case .recordings: ("Recordings", "waveform", .red)
+            case .translation: ("Live Translation", "translate", .blue)
+            case .captions: ("Live Captions", "captions.bubble.fill", .teal)
+            case .answers: ("Conversation Assist", "bubble.left.and.bubble.right.fill", .indigo)
+            case .assistant: ("AI Assistant", "sparkles", .purple)
+            case .rewind: ("Live Rewind", "gobackward", .teal)
+            case .history: ("History", "clock.arrow.circlepath", .indigo)
+            case .toDos: ("To-Dos", "checklist", .blue)
+            case .schedule: ("Schedule", "calendar", .red)
+            case .navigation: ("Navigation", "location.fill", .green)
+            case .teleprompter: ("Teleprompter", "text.alignleft", .orange)
+            case .lifeLog: ("Life Log", "clock.arrow.circlepath", .mint)
+            case .focus: ("Focus", "moon.fill", .indigo)
+            case .muse: ("Muse", "bubble.left.fill", .purple)
+            case .other(let package):
+                (package.split(separator: ".").last.map(String.init) ?? package, "app.fill", .secondary)
             }
     }
 
-    func controls(in state: GlassesState) -> SessionControls? {
-        switch key {
-        case "recorder": state.recordingControls
-        case "translation", "aiSubtitle": state.translationControls(captionsOnly: key == "aiSubtitle")
-        case "conversationAssist": state.answerControls
-        case "prompter": state.scriptControls()
-        default: nil
-        }
-    }
-
-    func isRunning(in state: GlassesState) -> Bool {
-        switch controls(in: state) {
-        case .pauseAndEnd, .resumeAndEnd, .endOnly, .ending: true
-        case .start, .blocked, .busy, nil: false
+    func activity(in state: GlassesState) -> String? {
+        switch id {
+        case .translation, .captions:
+            guard let live = state.speech.translation, live.settings.captionsOnly == (id == .captions) else {
+                return nil
+            }
+            return live.label
+        case .assistant: return state.speech.assistant?.phase.label
+        case .answers: return state.answers.phase == .idle ? nil : state.answers.phase.title
+        case .recordings: return state.recording.phase == .idle ? nil : state.recording.phase.title
+        case .rewind: return state.rewind.phase == .idle ? nil : state.rewind.phase.title
+        case .lifeLog: return state.lifeLog.phase == .idle ? nil : state.lifeLog.phase.title
+        case .teleprompter: return state.prompt.script?.title
+        case .navigation: return state.navigation.route.map { "\($0.name) · \(state.navigation.summary)" }
+        case .muse: return state.muse.openStreams > 0 || state.muse.voice != .idle ? state.muse.summary : nil
+        default: return nil
         }
     }
 
     @ViewBuilder var destination: some View {
-        switch key {
-        case "recorder": RecordingsView()
-        case "ai_memory": LifeLogView()
-        case "conversationAssist": AnswersView()
-        case "todo": ToDoView()
-        case "calendar": ScheduleView()
-        case "translation": TranslationView()
-        case "aiSubtitle": TranslationView(captionsOnly: true)
-        case "prompter": ScriptsView()
-        case "navigation": WalksView()
-        case "musechat": MuseView()
-        case "focusmode": FocusView()
-        default:
+        switch id {
+        case .recordings: RecordingsView()
+        case .lifeLog: LifeLogView()
+        case .answers: AnswersView()
+        case .assistant: AssistantView()
+        case .rewind: RewindView()
+        case .history: HistoryView()
+        case .toDos: ToDoView()
+        case .schedule: ScheduleView()
+        case .translation: TranslationView()
+        case .captions: TranslationView(captionsOnly: true)
+        case .teleprompter: ScriptsView()
+        case .navigation: WalksView()
+        case .muse: MuseView()
+        case .focus: FocusView()
+        case .other:
             List {
                 Section {
                     Label(name, systemImage: icon).foregroundStyle(color)
                 } footer: {
-                    Text("Open \(name) from the launcher on your glasses.")
+                    Text("Open \(name) on your glasses.")
                 }
-                NavigationLink("Crown Shortcuts") { MotionView() }
             }.navigationTitle(name)
         }
     }
+}
+
+extension GlassesModel {
+    var apps: [AppItem] { state.companionApps.map(AppItem.init) }
+    var runningApps: [AppItem] { apps.filter { $0.activity(in: state) != nil } }
 }
 
 enum LauncherSheet: Identifiable {
@@ -76,59 +87,44 @@ enum LauncherSheet: Identifiable {
     var id: Self { self }
 }
 
-struct LauncherView: View {
+struct AppsView: View {
     @Environment(GlassesModel.self) private var model
     @Environment(\.dynamicTypeSize) private var textSize
+    @ScaledMetric(relativeTo: .headline) private var twoColumnWidth: CGFloat = 350
     @State private var sheet: LauncherSheet?
 
     var body: some View {
-        let apps = model.info.apps.map(GlassesApp.init)
-        Group {
-            if !model.connected {
-                ContentUnavailableView(
-                    "Connect Your Glasses", systemImage: "square.grid.2x2",
-                    description: Text("Open the Glasses tab to connect and see your installed apps."))
-            } else if apps.isEmpty {
-                ContentUnavailableView {
-                    Label("Waiting for Apps", systemImage: "square.grid.2x2")
-                } description: {
-                    Text("The glasses haven’t shared their app list yet.")
-                } actions: {
-                    Button("Refresh") { Task { await model.runtime.refresh() } }.buttonStyle(.glass)
-                }
-            } else {
-                grid(apps)
-            }
+        GeometryReader { bounds in
+            grid(columns: textSize < .xxLarge && bounds.size.width >= twoColumnWidth ? 2 : 1)
         }
         .background(Color(uiColor: .systemGroupedBackground))
-        .navigationTitle("Launcher")
-        .navigationDestination(for: String.self) { package in GlassesApp(package).destination }
+        .navigationTitle("Apps")
+        .navigationDestination(for: CompanionApp.self) { AppItem($0).destination }
         .toolbar {
-            if model.connected {
-                ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink {
-                        LauncherShortcutsView()
-                    } label: {
-                        Label("App Shortcuts", systemImage: "square.stack.3d.up")
-                    }
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink {
+                    LauncherShortcutsView()
+                } label: {
+                    Label("App Shortcuts", systemImage: "square.stack.3d.up")
                 }
+                .disabled(!model.connected)
             }
-            if model.connected && !apps.isEmpty {
-                ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink {
-                        MotionView()
-                    } label: {
-                        Label("Crown Shortcuts", systemImage: "digitalcrown.horizontal.press.fill")
-                    }
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink {
+                    MotionView()
+                } label: {
+                    Label("Crown Shortcuts", systemImage: "digitalcrown.horizontal.press.fill")
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Customize", systemImage: "slider.horizontal.3") { sheet = .customize }
-                }
+                .disabled(!model.connected)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Customize", systemImage: "slider.horizontal.3") { sheet = .customize }
+                    .disabled(!model.connected || model.info.apps.isEmpty)
             }
         }
         .sheet(item: $sheet) { destination in
             switch destination {
-            case .customize: CustomizeLauncher(apps: apps, last: model.state.lastLauncherRequest)
+            case .customize: CustomizeLauncher(packages: model.info.apps, last: model.state.lastLauncherRequest)
             case .script:
                 NavigationStack { ScriptsView(choosing: true) }
                     .presentationDetents([.medium, .large])
@@ -138,19 +134,34 @@ struct LauncherView: View {
         }
     }
 
-    private func grid(_ apps: [GlassesApp]) -> some View {
-        let running = apps.filter { $0.isRunning(in: model.state) }
+    private func grid(columns: Int) -> some View {
+        let running = model.runningApps
         let runningIDs = running.map(\.id)
-        let remaining = apps.filter { !runningIDs.contains($0.id) }
-        let columns = textSize >= .xxLarge ? 1 : 2
+        let remaining = model.apps.filter { !runningIDs.contains($0.id) }
         return ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 14) {
+                    if !model.connected {
+                        Label("Connect your glasses to use live features.", systemImage: "eyeglasses")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else if model.info.apps.isEmpty {
+                        HStack {
+                            Text("Waiting for apps from your glasses.").foregroundStyle(.secondary)
+                            Spacer()
+                            RefreshButton()
+                        }
+                        .font(.subheadline)
+                    }
                     if model.state.speech.issue != nil {
                         SpeechIssue()
                     }
                     ForEach(running) { app in
-                        RunningAppCard(app: app).id(app.id)
+                        if app.id.controls(in: model.state) != nil {
+                            RunningAppCard(app: app).id(app.id)
+                        } else {
+                            LauncherCard(app: app) { sheet = $0 }.id(app.id)
+                        }
                     }
                     Grid(horizontalSpacing: 14, verticalSpacing: 14) {
                         ForEach(Array(stride(from: 0, to: remaining.count, by: columns)), id: \.self) { index in
@@ -165,7 +176,7 @@ struct LauncherView: View {
                 .padding(.horizontal, 18)
                 .padding(.vertical, 10)
             }
-            .refreshable { await model.runtime.refresh() }
+            .refreshable { if model.connected { await model.runtime.refresh() } }
             .onChange(of: runningIDs) { previous, current in
                 if let active = current.first(where: { !previous.contains($0) }) ?? current.first {
                     proxy.scrollTo(active, anchor: .top)
@@ -235,25 +246,26 @@ private struct LauncherShortcutsView: View {
 private struct CustomizeLauncher: View {
     @Environment(GlassesModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    let apps: [GlassesApp]
+    let packages: [String]
     @State private var selection: Set<String>
     @State private var confirm = false
 
-    init(apps: [GlassesApp], last: [String]?) {
-        self.apps = apps
-        _selection = State(initialValue: Set(last ?? apps.map(\.id)))
+    init(packages: [String], last: [String]?) {
+        self.packages = packages
+        _selection = State(initialValue: Set(last ?? packages))
     }
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    ForEach(apps) { app in
+                    ForEach(packages, id: \.self) { package in
+                        let app = AppItem(CompanionApp(package: package))
                         Toggle(
                             isOn: Binding(
-                                get: { selection.contains(app.id) },
+                                get: { selection.contains(package) },
                                 set: { visible in
-                                    if visible { selection.insert(app.id) } else { selection.remove(app.id) }
+                                    if visible { selection.insert(package) } else { selection.remove(package) }
                                 })
                         ) { RowLabel(app.name, app.icon, app.color) }
                     }
@@ -265,17 +277,17 @@ private struct CustomizeLauncher: View {
                     )
                 }
             }
-            .navigationTitle("Customize Launcher")
+            .navigationTitle("Customize Apps")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Apply", systemImage: "checkmark") { confirm = true }
-                        .disabled(selection.isEmpty || !model.connected || apps.map(\.id) != model.info.apps)
+                        .disabled(selection.isEmpty || !model.connected || packages != model.info.apps)
                 }
             }
             .confirmationDialog(
-                "Show \(selection.count) of \(apps.count) apps on your glasses?",
+                "Show \(selection.count) of \(packages.count) apps on your glasses?",
                 isPresented: $confirm, titleVisibility: .visible
             ) {
                 Button("Apply Selection") {

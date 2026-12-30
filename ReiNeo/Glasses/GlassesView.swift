@@ -5,12 +5,48 @@ struct GlassesView: View {
     @Environment(GlassesModel.self) private var model
 
     var body: some View {
-        Group {
+        List {
             if let name = model.state.connection.name {
-                dashboard(name)
+                Section { deviceCard(name) }
             } else {
                 PairingIntro(find: model.findGlasses)
                     .disabled(model.setup.showing)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+            }
+            let running = model.runningApps
+            if !running.isEmpty {
+                Section("In Progress") {
+                    ForEach(running) { app in
+                        LabeledContent {
+                            if let activity = app.activity(in: model.state) { Text(activity) }
+                        } label: {
+                            RowLabel(app.name, app.icon, app.color)
+                        }
+                    }
+                }
+            }
+            if model.connected { SpeechIssue() }
+            Section {
+                NavigationLink {
+                    ConnectionView()
+                } label: {
+                    RowLabel("Connection Details", "antenna.radiowaves.left.and.right", .blue)
+                }
+                .accessibilityIdentifier("connection")
+                NavigationLink {
+                    DashboardView()
+                } label: {
+                    RowLabel("Dashboard", "rectangle.grid.2x2.fill", .indigo)
+                }
+                .accessibilityIdentifier("dashboard")
+                .disabled(!model.connected)
+                NavigationLink {
+                    StorageView()
+                } label: {
+                    RowLabel("Storage & Logs", "internaldrive.fill", .indigo)
+                }
+                .accessibilityIdentifier("storage")
             }
         }
         .disabled(model.state.systemSetup.waitingForPicker)
@@ -20,159 +56,48 @@ struct GlassesView: View {
                 ToolbarItem(placement: .topBarTrailing) { RefreshButton() }
             }
         }
+        .refreshable { if model.connected { await model.runtime.refresh() } }
     }
 
-    private func dashboard(_ name: String) -> some View {
-        List {
-            Section {
-                VStack(alignment: .leading, spacing: 18) {
-                    HStack(alignment: .center) {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(name).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
-                            status
-                        }
-                        Spacer()
-                        if !model.connected {
-                            switch model.state.connection {
-                            case .connecting, .authenticating: ProgressView()
-                            default: EmptyView()
-                            }
-                        }
-                    }
-                    if model.connected {
-                        BatteryView()
-                    } else if model.needsSelection {
-                        SelectGlassesButton()
-                            .buttonStyle(.glassProminent)
-                            .disabled(model.setup.showing)
-                    } else {
-                        switch model.state.connection {
-                        case .waiting, .disconnected:
-                            if case .waiting = model.state.connection {
-                                Text(
-                                    "Open the temples and bring your glasses near this iPhone. ReiNeo will keep trying in the background."
-                                )
-                                .font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            Button("Reconnect", systemImage: "arrow.clockwise") {
-                                Task { await model.runtime.reconnect() }
-                            }
-                            .buttonStyle(.glassProminent)
-                        default: EmptyView()
-                        }
-                    }
+    private func deviceCard(_ name: String) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(name).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+                    status
                 }
-                .padding(.vertical, 10)
-                NavigationLink {
-                    ConnectionView()
-                } label: {
-                    Label("Connection Details", systemImage: "antenna.radiowaves.left.and.right")
-                }
-            }
-            if let route = model.state.navigation.route {
-                NavigationLink {
-                    WalkDetail(route: route)
-                } label: {
-                    WalkLabel(route: route)
-                }
-            }
-            if model.state.answers.phase != .idle {
-                NavigationLink {
-                    AnswersView()
-                } label: {
-                    LabeledContent {
-                        Text(model.state.answers.phase.title)
-                    } label: {
-                        RowLabel("Conversation Assist", "bubble.left.and.bubble.right.fill", .indigo)
+                Spacer()
+                if !model.connected {
+                    switch model.state.connection {
+                    case .connecting, .authenticating: ProgressView()
+                    default: EmptyView()
                     }
                 }
             }
             if model.connected {
-                SpeechActivity()
-                if model.state.muse.openStreams > 0 || model.state.muse.voice != .idle {
-                    NavigationLink {
-                        MuseView()
-                    } label: {
-                        LabeledContent {
-                            Text(model.state.muse.summary)
-                        } label: {
-                            RowLabel("Muse", "bubble.left.fill", .purple)
-                        }
+                BatteryView()
+            } else if model.needsSelection {
+                SelectGlassesButton()
+                    .buttonStyle(.glassProminent)
+                    .disabled(model.setup.showing)
+            } else {
+                switch model.state.connection {
+                case .waiting, .disconnected:
+                    if case .waiting = model.state.connection {
+                        Text(
+                            "Open the temples and bring your glasses near this iPhone. ReiNeo will keep trying in the background."
+                        )
+                        .font(.subheadline).foregroundStyle(.secondary)
                     }
-                }
-                if model.state.rewind.phase != .idle {
-                    NavigationLink {
-                        RewindView()
-                    } label: {
-                        LabeledContent {
-                            Text(model.state.rewind.phase.title)
-                        } label: {
-                            RowLabel("Live Rewind", "gobackward", .teal)
-                        }
+                    Button("Reconnect", systemImage: "arrow.clockwise") {
+                        Task { await model.runtime.reconnect() }
                     }
-                }
-                if model.state.lifeLog.phase != .idle {
-                    NavigationLink {
-                        LifeLogView()
-                    } label: {
-                        LabeledContent {
-                            Text(model.state.lifeLog.phase.title)
-                        } label: {
-                            RowLabel("Life Log", "clock.arrow.circlepath", .mint)
-                        }
-                    }
-                }
-                if model.state.recording.phase != .idle {
-                    NavigationLink {
-                        RecordingsView()
-                    } label: {
-                        LabeledContent {
-                            Text(model.state.recording.phase.title)
-                        } label: {
-                            RowLabel("Recorder", "waveform", .red)
-                        }
-                    }
-                }
-                if let script = model.state.prompt.script {
-                    NavigationLink {
-                        ScriptView(script: script)
-                    } label: {
-                        RowLabel(script.title, "text.alignleft", .orange)
-                    }
-                }
-                Section {
-                    NavigationLink {
-                        DisplayView()
-                    } label: {
-                        LabeledContent {
-                            if let level = model.info.brightness {
-                                Text(model.info.automatic == true ? "Auto · \(level)" : "\(level)")
-                            }
-                        } label: {
-                            RowLabel("Brightness", "sun.max.fill", .orange)
-                        }
-                    }
-                    FocusControl()
-                    DashboardLink()
-                }
-            }
-            Section {
-                NavigationLink {
-                    ToDoView()
-                } label: {
-                    RowLabel("To-Dos", "checklist", .blue)
-                }
-                .disabled(!model.connected)
-                ScheduleLink()
-                    .disabled(!model.connected)
-                NavigationLink {
-                    StorageView()
-                } label: {
-                    RowLabel("Storage & Logs", "internaldrive.fill", .indigo)
+                    .buttonStyle(.glassProminent)
+                default: EmptyView()
                 }
             }
         }
-        .refreshable { await model.runtime.refresh() }
+        .padding(.vertical, 10)
     }
 
     private var status: some View {
@@ -269,53 +194,50 @@ private struct BatteryView: View {
 }
 
 private struct PairingIntro: View {
-    @Environment(\.dynamicTypeSize) private var typeSize
     let find: () -> Void
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 18) {
-                ZStack {
-                    Circle().fill(.blue.opacity(0.12)).blur(radius: 24)
-                    Image(systemName: "eyeglasses")
-                        .font(.system(size: typeSize.isAccessibilitySize ? 54 : 84, weight: .medium))
-                        .foregroundStyle(
-                            .linearGradient(
-                                colors: [.cyan, .blue, .indigo], startPoint: .topLeading, endPoint: .bottomTrailing)
-                        )
-                }
-                .accessibilityHidden(true)
-                .frame(height: typeSize.isAccessibilitySize ? 74 : 154)
-                VStack(spacing: 12) {
-                    Text("Connect Your RayNeo iO")
-                        .font(.title2.bold())
-                    Text(
-                        "Keep your glasses near this iPhone with Bluetooth on. A pulsing blue light means they’re ready to pair."
+        VStack(spacing: 14) {
+            ZStack {
+                Circle().fill(.blue.opacity(0.12)).blur(radius: 24)
+                Image(systemName: "eyeglasses")
+                    .font(.system(size: 54, weight: .medium))
+                    .foregroundStyle(
+                        .linearGradient(
+                            colors: [.cyan, .blue, .indigo], startPoint: .topLeading, endPoint: .bottomTrailing)
                     )
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-                .multilineTextAlignment(.center)
-                Button(action: find) {
-                    Label("Find Nearby Glasses", systemImage: "magnifyingglass")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 5)
-                }
-                .buttonStyle(.glassProminent)
-                .controlSize(.large)
-                .padding(.top, 4)
-                PairingHelpButton()
-                Text("No sign-in required for pairing.")
-                    .font(.footnote).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
             }
-            .padding(.horizontal, 30)
-            .padding(.vertical, typeSize.isAccessibilitySize ? 16 : 36)
-            .frame(maxWidth: 480)
-            .frame(maxWidth: .infinity)
+            .accessibilityHidden(true)
+            .frame(height: 74)
+            VStack(spacing: 12) {
+                Text("Connect Your RayNeo iO")
+                    .font(.title2.bold())
+                Text(
+                    "Keep your glasses near this iPhone with Bluetooth on. A pulsing blue light means they’re ready to pair."
+                )
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .multilineTextAlignment(.center)
+            Button(action: find) {
+                Label("Find Nearby Glasses", systemImage: "magnifyingglass")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 5)
+            }
+            .buttonStyle(.glassProminent)
+            .controlSize(.large)
+            .padding(.top, 4)
+            PairingHelpButton()
+                .buttonStyle(.borderless)
+            Text("No sign-in required for pairing.")
+                .font(.footnote).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
         }
-        .background(Color(uiColor: .systemGroupedBackground))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 16)
+        .frame(maxWidth: 480)
+        .frame(maxWidth: .infinity)
     }
 }
 

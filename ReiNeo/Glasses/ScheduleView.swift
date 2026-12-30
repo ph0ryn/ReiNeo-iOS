@@ -1,17 +1,6 @@
 import ReiNeoKit
 import SwiftUI
 
-struct ScheduleLink: View {
-    var body: some View {
-        NavigationLink {
-            ScheduleView()
-        } label: {
-            RowLabel("Schedule", "calendar", .red)
-        }
-        .accessibilityIdentifier("schedule")
-    }
-}
-
 extension GlassesModel {
     var canChooseEvents: Bool {
         connected && state.schedule.loaded && !state.schedule.busy && !state.toDos.busy
@@ -64,13 +53,6 @@ struct ScheduleView: View {
                             }
                         }
                     }
-                }
-            }
-            if model.connected {
-                Section {
-                    DashboardLink()
-                } footer: {
-                    Text("Add the Schedule widget to show events on the dashboard.")
                 }
             }
         }

@@ -16,7 +16,7 @@ extension GlassesRuntime {
             state.lastLauncherRequest = selection
             log("Requested \(selection.count) visible apps")
             publish()
-        } catch { report("Couldn’t send the launcher layout.") }
+        } catch { report("Couldn’t update the apps shown on your glasses.") }
     }
 
     var appCapabilities: [String: String] {
@@ -116,7 +116,9 @@ extension GlassesRuntime {
         switch message.type {
         case 1: log("Received glasses status")
         case 4: log("Received glasses settings")
-        case 100: log("Received \(updated.apps.count) installed apps")
+        case 100:
+            state.companionApps = CompanionApp.catalog(including: updated.apps)
+            log("Received \(updated.apps.count) installed apps")
         default: break
         }
     }

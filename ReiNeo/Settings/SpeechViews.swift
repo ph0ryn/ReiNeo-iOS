@@ -15,7 +15,7 @@ extension LiveTranslation.Phase {
 }
 
 extension LiveTranslation {
-    fileprivate var label: String {
+    var label: String {
         if settings.captionsOnly {
             if phase == .live { return "Captioning" }
             if phase == .unavailable { return "Captions Unavailable" }
@@ -25,7 +25,7 @@ extension LiveTranslation {
 }
 
 extension LiveAssistant.Phase {
-    fileprivate var label: String {
+    var label: String {
         switch self {
         case .connecting: "Connecting"
         case .reconnecting: "Reconnecting"
@@ -46,44 +46,6 @@ extension GlassesModel {
                 updated[keyPath: key] = choice
                 Task { await self.runtime.updateSpeech(updated) }
             })
-    }
-}
-
-struct SpeechActivity: View {
-    @Environment(GlassesModel.self) private var model
-    var body: some View {
-        let speech = model.state.speech
-        if speech.translation != nil || speech.assistant != nil {
-            Section("In Progress") {
-                if let live = speech.translation {
-                    NavigationLink {
-                        TranslationView(captionsOnly: live.settings.captionsOnly)
-                    } label: {
-                        LabeledContent {
-                            Text(live.label)
-                        } label: {
-                            if live.settings.captionsOnly {
-                                RowLabel("Live Captions", "captions.bubble.fill", .teal)
-                            } else {
-                                RowLabel("Translation", "translate", .blue)
-                            }
-                        }
-                    }
-                }
-                if let active = speech.assistant {
-                    NavigationLink {
-                        AssistantView()
-                    } label: {
-                        LabeledContent {
-                            Text(active.phase.label)
-                        } label: {
-                            RowLabel("Assistant", "sparkles", .purple)
-                        }
-                    }
-                }
-            }
-        }
-        SpeechIssue()
     }
 }
 
@@ -112,10 +74,8 @@ private struct SpeechLinks: View {
             if model.state.account.email == nil {
                 NavigationLink("Sign In to RayNeo") { AccountView() }
             }
-            if model.connected {
-                NavigationLink("Microphone & Voice Wake") { PrivacyView() }
-            }
-            NavigationLink("History") { HistoryView() }
+            NavigationLink("Microphone & Voice Wake") { PrivacyView() }
+                .disabled(!model.connected)
         } footer: {
             Text(details)
         }
