@@ -5,7 +5,7 @@ import Testing
 
 struct RewindServiceTests {
     @Test func usesSeparateRequestAndBodyWithAnIndexedFinalPacket() throws {
-        let stream = VoiceWire(service: .rewind, language: "ja-JP", account: "test")
+        let stream = VoiceWire(service: .rewind("recent-42"), language: "ja-JP", account: "test")
         let setup = try Protobuf(stream.config())
         #expect(try setup.unsigned(1, as: UInt32.self) == 12)
         let request = try Protobuf(setup.bytes(7))
@@ -14,7 +14,12 @@ struct RewindServiceTests {
         #expect(try header.text(3) == "test")
         let body = try Protobuf(request.bytes(2))
         #expect(try body.unsigned(1, as: UInt32.self) == 1)
-        #expect(try !body.bytes(2).isEmpty)
+        let config = try Protobuf(body.bytes(2))
+        #expect(try config.text(1) == "ja-JP")
+        #expect(try config.unsigned(3, as: UInt32.self) == 1)
+        #expect(try config.unsigned(4, as: UInt32.self) == 16000)
+        #expect(try Protobuf(config.bytes(6)).text(1) == "guest")
+        #expect(try config.text(7) == "recent-42")
 
         let audio = try Protobuf(Protobuf(stream.audio(Data([3, 4]), index: 5, last: true)).bytes(7))
         let chunk = try Protobuf(audio.bytes(2))
@@ -27,7 +32,7 @@ struct RewindServiceTests {
     }
 
     @Test func unwrapsNestedTranscriptionAndServiceCompletionSeparately() throws {
-        let stream = VoiceWire(service: .rewind, language: "en-US", account: "test")
+        let stream = VoiceWire(service: .rewind("test"), language: "en-US", account: "test")
         func reply(_ type: UInt8, lines: [String] = []) throws -> [VoiceEvent] {
             var body = Data([16, type])
             for line in lines {

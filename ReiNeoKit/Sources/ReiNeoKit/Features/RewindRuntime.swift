@@ -108,12 +108,13 @@ extension GlassesRuntime {
     private func transcribeRewind(_ session: RewindSession, language: String, model: String) {
         let token = session.token
         let feed = session.feed
+        let plan = VoicePlan.rewind(language: language, task: session.id)
         state.rewind.phase = .connecting
         log("Live Rewind started")
         session.task = Task { [weak self, voice] in
             do {
                 try Task.checkCancellation()
-                try await voice.run(.rewind(language), model, feed) { [weak self] event in
+                try await voice.run(plan, model, feed) { [weak self] event in
                     await self?.rewindEvent(event, token)
                 }
                 await self?.rewindFailed(token, .network)

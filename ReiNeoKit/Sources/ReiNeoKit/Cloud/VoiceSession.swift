@@ -7,12 +7,12 @@ enum VoicePlan: Equatable, Sendable {
     case recognition(String)
     case answers(language: String, streaming: Bool)
     case lifeLog(language: String, task: String)
-    case rewind(String)
+    case rewind(language: String, task: String)
 
     var language: String {
         switch self {
         case .translation(let settings): settings.source
-        case .rewind(let language): language
+        case .rewind(let language, _): language
         case .assistant(let value), .recognition(let value), .lifeLog(let value, _), .answers(let value, _): value
         }
     }
@@ -196,6 +196,8 @@ struct VoiceSocket: Sendable {
         try await withThrowingTaskGroup(of: Void.self) { tasks in
             tasks.addTask {
                 try await send(wire.config())
+                // Live Rewind starts replying only after it receives the buffered audio.
+                if case .rewind = wire.service { return }
                 while !Task.isCancelled {
                     let events = try wire.events(await receive())
                     if events.contains(.ready) { return }

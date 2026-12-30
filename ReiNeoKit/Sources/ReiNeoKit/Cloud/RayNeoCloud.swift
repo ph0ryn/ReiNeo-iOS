@@ -212,7 +212,7 @@ actor RayNeoCloud {
         case .assistant: service = .rayClaw
         case .answers(_, let streaming): service = .answers(streaming: streaming)
         case .lifeLog(_, let task): service = .lifeLog(task)
-        case .rewind: service = .rewind
+        case .rewind(_, let task): service = .rewind(task)
         case .recognition: service = .recognition
         }
         let request = try signer().voice(

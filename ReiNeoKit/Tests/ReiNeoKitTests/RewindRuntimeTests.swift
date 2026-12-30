@@ -30,7 +30,7 @@ struct RewindRuntimeTests {
         #expect(await speech.service.calls.count == 1)
         try await g.receive(29, wire.packet(0, [1]).encoded)
         let recognition = try await speech.service.call(1)
-        #expect(recognition.plan == .rewind("ja-JP"))
+        #expect(recognition.plan == .rewind(language: "ja-JP", task: "r"))
         await recognition.emit(.ready)
         var samples = recognition.feed.makeAsyncIterator()
         #expect(try await samples.next() == Data([1]))

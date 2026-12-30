@@ -77,6 +77,10 @@ struct VoiceSessionTests {
         let parameters = try Protobuf(Protobuf(config.bytes(7)).bytes(2))
         #expect(try parameters.text(14) == assistant.wire.dialog)
         #expect(try parameters.text(6) == "ja-JP")
+        let rewind = try await cloud.prepareVoice(
+            .rewind(language: "en-US", task: "from-glasses"), model: "RayNeo iO", network: nil)
+        #expect(rewind.wire.service == .rewind("from-glasses"))
+        #expect(rewind.wire.language == "en-US")
         try await cloud.logout()
         await #expect(throws: CloudError.signInRequired) {
             try await cloud.prepareVoice(plan, model: "RayNeo iO", network: "WIFI")
@@ -124,6 +128,30 @@ struct VoiceSessionTests {
         input.continuation.yield(reply)
         try await session.value
         #expect(await output.sent.count == 2)
+        #expect(await output.events == [.ready, .finished])
+    }
+
+    @Test func rewindGetsItsFirstResponseAfterTheAudio() async throws {
+        let wire = VoiceWire(service: .rewind("recent"), language: "en-US", account: "demo")
+        let feed = AudioFeed(capacity: 2)
+        let clip = Data([3, 4])
+        #expect(feed.send(clip, at: .now, last: true))
+        let input = AsyncStream<Data>.makeStream()
+        let output = VoiceInbox()
+        let socket = VoiceSocket(
+            send: { bytes in
+                await output.write(bytes)
+                if bytes == wire.audio(clip, index: 1, last: true) {
+                    // Rewind sends STREAM_END even for silence, without a preceding CONFIG_RESP.
+                    input.continuation.yield(Data([8, 12, 50, 4, 18, 2, 16, 5]))
+                }
+            },
+            receive: {
+                for await bytes in input.stream { return bytes }
+                throw VoiceFailure.disconnected
+            }, close: { input.continuation.finish() })
+        try await socket.run(wire, feed: feed, handshakeTimeout: .seconds(1)) { await output.record($0) }
+        #expect(await output.sent == [wire.config(), wire.audio(clip, index: 1, last: true)])
         #expect(await output.events == [.ready, .finished])
     }
 

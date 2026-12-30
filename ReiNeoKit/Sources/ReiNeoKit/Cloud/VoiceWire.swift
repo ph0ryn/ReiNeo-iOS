@@ -26,7 +26,7 @@ enum VoiceService: Equatable, Sendable {
     case assistant, rayClaw, recognition
     case answers(streaming: Bool)
     case lifeLog(String)
-    case rewind
+    case rewind(String)
     var number: UInt32 {
         switch self {
         case .translation: 6
@@ -105,7 +105,8 @@ struct VoiceWire: Sendable {
         var header = Data()
         header.string(1, dialog)
         header.string(3, account)
-        if service != .rewind { header.string(4, language) }
+        if case .rewind = service { return header }
+        header.string(4, language)
         return header
     }
 
@@ -113,13 +114,12 @@ struct VoiceWire: Sendable {
         var body = Data()
         var config = Data()
         switch service {
-        case .rewind:
-            // Rewind nests a request body under field 2. The config and result layouts
-            // follow the translation field mapping pending a live service check.
+        case .rewind(let task):
             config.string(1, language)
             config.integer(3, UInt32(1))
             config.integer(4, UInt32(16000))
             config.channels(6, stereo: false)
+            config.string(7, task)
             var request = Data()
             request.integer(1, UInt32(1))
             request.blob(2, config)
