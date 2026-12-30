@@ -42,7 +42,7 @@ struct GlassesView: View {
                     if model.connected {
                         BatteryView()
                     } else if model.needsSelection {
-                        Button("Find Nearby Glasses", systemImage: "magnifyingglass", action: model.findGlasses)
+                        SelectGlassesButton()
                             .buttonStyle(.glassProminent)
                             .disabled(model.setup.showing)
                     } else {
@@ -187,7 +187,9 @@ struct GlassesView: View {
             case .waiting: Text("Waiting for glasses")
             case .authenticating: Text("Verifying registration…")
             default:
-                if model.state.systemSetup == .authorizationRequired {
+                if case .verificationRequired = model.state.systemSetup {
+                    Text("Ready to verify registration")
+                } else if model.state.systemSetup == .authorizationRequired {
                     Text("Bluetooth approval needed")
                 } else if model.needsSelection {
                     Text("Pairing incomplete")
@@ -200,6 +202,19 @@ struct GlassesView: View {
         }
         .foregroundStyle(.secondary)
         .font(.subheadline)
+    }
+}
+
+struct SelectGlassesButton: View {
+    @Environment(GlassesModel.self) private var model
+
+    var body: some View {
+        if case .verificationRequired(let peer) = model.state.systemSetup {
+            Button("Finish Setup", systemImage: "checkmark.shield") { model.setup.resume(peer) }
+                .accessibilityHint("Verify the registration of \(peer.name) with this iPhone.")
+        } else {
+            Button("Find Nearby Glasses", systemImage: "magnifyingglass", action: model.findGlasses)
+        }
     }
 }
 

@@ -40,7 +40,10 @@ struct ConnectionView: View {
         case .presenting:
             ProgressView("Waiting for iOS setup…")
         case .authorizationRequired:
-            Text("iOS removed access. Choose the same glasses in Find Nearby Glasses to allow access again.")
+            Text("Choose the same glasses in Find Nearby Glasses to confirm iOS access.")
+                .foregroundStyle(.secondary)
+        case .verificationRequired(let peer):
+            Text("iOS already allows access to \(peer.name). Finish setup to verify your registration.")
                 .foregroundStyle(.secondary)
         default: EmptyView()
         }
@@ -53,14 +56,14 @@ struct ConnectionView: View {
                 if let allowed = model.state.ancs {
                     LabeledContent("Share Notifications", value: allowed ? "Allowed" : "Not allowed")
                 }
-                if !model.needsSelection {
+                if !model.state.systemSetup.requiresSelection && !model.needsSelection {
                     Button("Reconnect", systemImage: "arrow.clockwise") {
                         Task { await model.runtime.reconnect() }
                     }
                     .disabled(model.state.pendingChange != nil)
                 }
-                if !model.connected {
-                    Button("Find Nearby Glasses", systemImage: "magnifyingglass", action: model.findGlasses)
+                if model.needsSelection || (!model.connected && !model.state.systemSetup.requiresSelection) {
+                    SelectGlassesButton()
                         .disabled(model.setup.showing || model.state.systemSetup.waitingForPicker)
                 }
             }

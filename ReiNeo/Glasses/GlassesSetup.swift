@@ -39,7 +39,7 @@ final class GlassesSetup {
 
     func activateIfNeeded(_ state: SystemSetup) {
         switch state {
-        case .managed:
+        case .managed, .authorizationRequired, .verificationRequired:
             observeAccess()
         case .presenting(let peer):
             guard migration == nil, !showing else { return }
@@ -70,6 +70,57 @@ final class GlassesSetup {
         issue = nil
         showing = true
         activate()
+    }
+
+    func resume(_ peer: Peer) {
+        guard !showing, setup == nil else { return }
+        guard let session, activated, let item = Self.authorizedAccessory(peer.id, in: session) else {
+            observeAccess()
+            issue = SetupError.accessChanged.localizedDescription
+            return
+        }
+        issue = nil
+        verify(item, in: session)
+    }
+
+    private func verify(_ item: ASAccessory, in session: ASAccessorySession) {
+        guard setup == nil, let id = item.bluetoothIdentifier else { return }
+        pendingID = id
+        let name = item.displayName
+        setup = Task { [weak self, runtime] in
+            defer {
+                self?.setup = nil
+                self?.pendingID = nil
+                if let self, self.session === session { self.reconcileAccess(in: session) }
+            }
+            do {
+                _ = try await runtime.setUpAccessory(id: id, name: name) { address in
+                    try Task.checkCancellation()
+                    if item.state == .awaitingAuthorization {
+                        let settings = ASAccessorySettings()
+                        settings.bluetoothTransportBridgingIdentifier = address
+                        try await session.finishAuthorization(for: item, settings: settings)
+                    } else if Self.authorizedAccessory(id, in: session) == nil {
+                        throw SetupError.accessChanged
+                    }
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                self?.issue = await runtime.state.issue ?? error.localizedDescription
+                if item.state == .awaitingAuthorization {
+                    do { try await session.failAuthorization(for: item) } catch {
+                        self?.issue = "iOS couldn’t finish setup. " + error.localizedDescription
+                    }
+                }
+            }
+        }
+    }
+
+    private enum SetupError: LocalizedError {
+        case accessChanged
+
+        var errorDescription: String? { "iOS access changed. Check your glasses and try again." }
     }
 
     private func activate() {
@@ -127,7 +178,11 @@ final class GlassesSetup {
     }
 
     private func isAuthorized(_ peer: Peer, in session: ASAccessorySession) -> Bool {
-        session.accessories.contains { $0.bluetoothIdentifier == peer.id && $0.state == .authorized }
+        Self.authorizedAccessory(peer.id, in: session) != nil
+    }
+
+    private static func authorizedAccessory(_ id: UUID, in session: ASAccessorySession) -> ASAccessory? {
+        session.accessories.first { $0.bluetoothIdentifier == id && $0.state == .authorized }
     }
 
     private func finishMigration(authorized: Bool) {
@@ -155,42 +210,11 @@ final class GlassesSetup {
             if let migration, isAuthorized(migration, in: session) { finishMigration(authorized: true) }
         case .accessoryAdded, .accessoryChanged:
             if !showing, event.accessory?.state == .authorized { reconcileAccess(in: session) }
-            guard migration == nil, showing, setup == nil, let item = event.accessory,
+            guard migration == nil, showing, let item = event.accessory,
                 item.state == .awaitingAuthorization
-                    || (item.state == .authorized && event.eventType == .accessoryAdded),
-                let id = item.bluetoothIdentifier
+                    || (item.state == .authorized && event.eventType == .accessoryAdded)
             else { return }
-            pendingID = id
-            let name = item.displayName
-            setup = Task { [weak self, runtime] in
-                defer {
-                    self?.setup = nil
-                    self?.pendingID = nil
-                }
-                do {
-                    if item.state == .awaitingAuthorization {
-                        _ = try await runtime.setUpAccessory(id: id, name: name) { address in
-                            try Task.checkCancellation()
-                            let settings = ASAccessorySettings()
-                            settings.bluetoothTransportBridgingIdentifier = address
-                            try await session.finishAuthorization(for: item, settings: settings)
-                        }
-                    } else {
-                        _ = try await runtime.setUpAccessory(id: id, name: name)
-                        try Task.checkCancellation()
-                        await runtime.confirmSystemAccessory(id)
-                    }
-                } catch is CancellationError {
-                    return
-                } catch {
-                    self?.issue = await runtime.state.issue ?? error.localizedDescription
-                    if item.state == .awaitingAuthorization {
-                        do { try await session.failAuthorization(for: item) } catch {
-                            self?.issue = "iOS couldn’t finish setup. " + error.localizedDescription
-                        }
-                    }
-                }
-            }
+            verify(item, in: session)
         case .accessoryRemoved:
             if let id = event.accessory?.bluetoothIdentifier {
                 if id == pendingID { setup?.cancel() }

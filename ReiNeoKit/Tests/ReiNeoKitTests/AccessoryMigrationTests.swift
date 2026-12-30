@@ -202,6 +202,63 @@ struct AccessoryMigrationTests {
         #expect(await connections(next) == [peer])
     }
 
+    @Test func interruptedAuthorizationOffersTheSavedPairWithoutConnectingUntilSelected() async throws {
+        defer { clean() }
+        let first = try runtime()
+        await first.restore(record)
+        await first.confirmSystemAccessory(peer.id)
+        await first.systemAccessoryRemoved(peer.id)
+
+        let current = try runtime()
+        let g = ConnectedGlasses(runtime: current, peer: peer)
+        try await g.open()
+        await current.reconcileSystemAccessories([UUID()])
+        #expect(await current.state.systemSetup == .authorizationRequired)
+        await current.reconcileSystemAccessories([UUID(), peer.id], withClassicIdentifier: [peer.id])
+        #expect(await current.state.systemSetup == .verificationRequired(peer))
+        #expect(await current.state.hasClassicIdentifier == nil)
+        #expect(await !current.state.canFindAccessory)
+        await current.reconnect()
+        await current.findGlasses()
+        await current.handle(.opened(UUID(), peer))
+        #expect(await current.state.connection == .disconnected(peer.name))
+        #expect(await connections(current).isEmpty)
+        let setup = Task {
+            try await current.setUpAccessory(id: peer.id, name: peer.name) { _ in }
+        }
+        defer { setup.cancel() }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+        while await current.state.connection != .connecting(peer.name), ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        await current.handle(.opened(g.id, peer))
+        try await g.proveRegistration()
+        _ = try await setup.value
+        #expect(await current.state.systemSetup == .managed)
+        #expect(await current.state.connection.ready)
+    }
+
+    @Test func renewedPermissionCannotSurviveAnotherRemovalOrARelaunchWithoutVerification() async throws {
+        defer { clean() }
+        let current = try runtime()
+        await current.restore(record)
+        await current.confirmSystemAccessory(peer.id)
+        await current.systemAccessoryRemoved(peer.id)
+        await current.reconcileSystemAccessories([peer.id])
+        #expect(await current.state.systemSetup == .verificationRequired(peer))
+        #expect(await current.state.issue == nil)
+        let next = try runtime()
+        await next.restore(record)
+        #expect(await next.state.systemSetup == .authorizationRequired)
+        #expect(await connections(next).isEmpty)
+        await current.reconcileSystemAccessories([])
+        #expect(await current.state.systemSetup == .authorizationRequired)
+        await current.reconcileSystemAccessories([peer.id])
+        await current.systemAccessoryRemoved(peer.id)
+        #expect(await current.state.systemSetup == .authorizationRequired)
+        #expect(await current.registeredPeer == peer.id)
+    }
+
     @Test func aSecondRemovalDuringSystemSetupCancelsThePendingConnection() async throws {
         defer { clean() }
         let current = try runtime()

@@ -24,7 +24,7 @@ final class GlassesModel {
     var canEdit: Bool { connected && state.pendingChange == nil }
     var needsSelection: Bool {
         guard case .disconnected = state.connection else { return false }
-        return state.systemSetup == .authorizationRequired || state.systemSetup == .unavailable
+        return state.systemSetup.requiresSelection || state.systemSetup == .unavailable
     }
 
     var showingNearby = false

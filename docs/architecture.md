@@ -191,7 +191,7 @@ Life Log ではグラスとサービスに同じタスク ID と無音の制限�
 
 既に登録済みの機器は、利用者が移行を選んだときに限って [ASMigrationDisplayItem](https://developer.apple.com/documentation/accessorysetupkit/asmigrationdisplayitem) を単独で提示する。iOS は移行前に `CBCentralManager` を初期化すると選択画面を表示できない。[シーンを使うアプリの初期状態](https://developer.apple.com/documentation/uikit/uiapplication/applicationstate)は前面起動でもバックグラウンドになる。アプリの起動処理を抜けた後、受信タスクの開始時に前面かどうかを判定する。前面なら選択の完了、取消、提示失敗まで接続開始を保留する。前面に出る前に中断された場合は予約を残す。バックグラウンド起動では予約を維持して接続を先に復元する。
 
-iOS の管理対象になった機器は、起動時に許可済みの一覧と照合し、実行中も削除を監視する。許可を取り消した機器の登録は Keychain に残し、通信を止める。再認可には同じ機器の選択と登録先の照合が必要になる。
+iOS の管理対象になった機器は、起動時に許可済みの一覧と照合し、実行中も削除を監視する。許可を取り消した機器の登録は Keychain に残し、通信を止める。再認可には同じ機器の選択と登録先の照合が必要になる。 iOS が許可を確定してからアプリが記録するまでの間に中断されると、既に許可されたグラスが新規候補に出ないことがある。利用者が `Finish Setup` を選び、許可済みの識別子、本体の登録先、iOS の最新の許可を照合するまで通常の通信を保留する。
 
 未登録のグラスでは、新しく発行したクライアント識別子をボンディング前に Keychain に仮保存する。グラスが提示した機器情報、認証応答、登録先の再読み出しを確認してから登録を確定する。システムが追加の認可を求める場合は [finishAuthorization](https://developer.apple.com/documentation/accessorysetupkit/asaccessorysession/finishauthorization(for:settings:completionhandler:)) の成功も待つ。待機中の接続は機能、MFi、Mac に渡さない。拒否や途中終了後は、保存済みの登録を残して再選択を求める。接続の復元直後で認証が済んでいない間は、受信した機能メッセージを最大 128 件まで保留する。認証失敗時には保留分を破棄する。
 

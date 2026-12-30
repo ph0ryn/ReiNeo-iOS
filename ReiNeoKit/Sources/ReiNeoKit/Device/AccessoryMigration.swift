@@ -4,19 +4,29 @@ public enum SystemSetup: Sendable, Equatable {
     case unavailable, available, scheduled
     case presenting(Peer)
     case managed, authorizationRequired
+    case verificationRequired(Peer)
 
     public var waitingForPicker: Bool {
         if case .presenting = self { return true }
         return false
     }
 
-    var allowsAutomaticConnection: Bool { !waitingForPicker && self != .authorizationRequired }
+    public var requiresSelection: Bool {
+        switch self {
+        case .authorizationRequired, .verificationRequired: true
+        default: false
+        }
+    }
+
+    var allowsAutomaticConnection: Bool { !waitingForPicker && !requiresSelection }
 }
 
 extension GlassesRuntime {
     private static let pendingMigration = "accessory.setupRequested"
     private static let systemAccessory = "accessory.managed"
     private static let revokedAccessory = "accessory.revoked"
+    private static let accessRemovedMessage =
+        "iOS removed access to these glasses. Use Find Nearby Glasses to authorize them again."
 
     /// Migration has to be presented before this process creates a CBCentralManager.
     /// A Bluetooth restoration launch must never wait for a scene or an onscreen picker.
@@ -101,7 +111,23 @@ extension GlassesRuntime {
     public func reconcileSystemAccessories(
         _ authorized: Set<UUID>, withClassicIdentifier classic: Set<UUID> = []
     ) {
-        guard let registeredPeer, state.systemSetup == .managed else { return }
+        guard let registeredPeer else { return }
+        if state.systemSetup.requiresSelection {
+            // iOS can finish its part before the app persists the authorization.
+            // Only offer a fresh selection. Never reconnect just because the list changed.
+            if authorized.contains(registeredPeer), let name = state.connection.name {
+                let next = SystemSetup.verificationRequired(Peer(id: registeredPeer, name: name))
+                if state.systemSetup != next {
+                    if state.issue == Self.accessRemovedMessage { state.issue = nil }
+                    state.systemSetup = next
+                    publish()
+                }
+            } else if case .verificationRequired = state.systemSetup {
+                systemAccessoryRemoved(registeredPeer)
+            }
+            return
+        }
+        guard state.systemSetup == .managed else { return }
         guard authorized.contains(registeredPeer) else {
             systemAccessoryRemoved(registeredPeer)
             return
@@ -122,11 +148,11 @@ extension GlassesRuntime {
 
     public func systemAccessoryRemoved(_ id: UUID) {
         guard registeredPeer == id,
-            state.systemSetup == .managed || state.systemSetup == .authorizationRequired
+            state.systemSetup == .managed || state.systemSetup.requiresSelection
         else { return }
         requireSystemAuthorization(id)
         cancelSelection(id)
         if walk != nil { stopWalk() }
-        report("iOS removed access to these glasses. Use Find Nearby Glasses to authorize them again.")
+        report(Self.accessRemovedMessage)
     }
 }
