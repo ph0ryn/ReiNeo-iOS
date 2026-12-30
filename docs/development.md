@@ -38,6 +38,15 @@ xcodebuild -project ReiNeo.xcodeproj -scheme ReiNeo \
 3. メールアドレスとパスワードでログインし、「Voice Language」で認識言語を選ぶ。グラスからの起動は「Live Translation」「Live Captions」「AI Assistant」「Conversation Assist」「Live Rewind」で個別に許可する。録音と Life Log の許可は各機能の画面で確認する。
 4. 設定変更後はグラスからの読み戻しを待つ。確認できない場合は「Refresh」で状態を取得し直し、意図した値か確認する。
 
+### ロック中の BLE 自動復元を確認する
+
+1. 「Connection Details」で BLE が「Verified」、iOS のアクセサリ管理に追加済みであることを確かめる。録音、案内、通信や保存の処理が終わってから iPhone をロックする。再起動直後なら先に一度ロックを解除する。
+2. `xcrun devicectl device info processes --device DEVICE` で `ReiNeo.app/ReiNeo` のプロセス番号を記録する。`DEVICE` は `xcrun devicectl list devices` の対象機器で置き換える。
+3. 試験中の ReiNeo だけを `xcrun devicectl device process terminate --device DEVICE --pid PID --kill --wait` で終了し、前の番号のプロセスが消えたことを確認する。`PID` には直前に確認した番号を使う。
+4. ReiNeo を起動する操作はせずに Bluetooth の通知を待つ。手順 2 で新しい番号を確認してから ReiNeo を開き、「Connection Details」→「Connection Activity」で `Bluetooth restored` と `Glasses authenticated` を確認する。画面を開く前にプロセスを確認できなければ自動起動の成否は判定できない。
+
+[iOS の再起動条件](https://developer.apple.com/documentation/technotes/tn3115-bluetooth-state-restoration-app-relaunch-rules)には待機中の Bluetooth 操作と対応するイベントが含まれる。強制終了の方法、Bluetooth 設定の変更、再起動後のロック解除の有無で条件が変わる。
+
 ## 予定を共有する
 
 「Schedule」→「Choose Events」を開く。iOS ではイベントの読み取りに[カレンダーのフルアクセス](https://developer.apple.com/documentation/eventkit/accessing-the-event-store)が必要。送信対象を選び、「Include Titles」と「Include Locations」で内容を選ぶ。「Review」で置き換える予定の件数を確認する。「Share」または「Replace」を押すと、グラスの予定一覧を再照会して送る。ダッシュボードへ表示するには「Dashboard」で「Schedule」を追加する。
