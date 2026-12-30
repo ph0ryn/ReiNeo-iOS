@@ -45,6 +45,8 @@ struct LifeLogAudio {
 }
 
 enum LifeLogWire {
+    static let idleTimeoutSeconds: UInt32 = 300
+
     static func guide() throws -> Message {
         try .command(20, "life_log_guide", value: 1)
     }
@@ -57,7 +59,7 @@ enum LifeLogWire {
     }
 
     static func start(_ task: String) throws -> Message {
-        try Message(type: 162, object: ["taskId": task, "idleTimeoutSec": 300])
+        try Message(type: 162, object: ["taskId": task, "idleTimeoutSec": idleTimeoutSeconds])
     }
 
     static func stop(started: Bool) throws -> Message {

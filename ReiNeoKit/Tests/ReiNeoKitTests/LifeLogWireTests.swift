@@ -18,27 +18,42 @@ struct LifeLogWireTests {
         #expect(try await reader.nextSample() == nil)
     }
 
+    private func reply(_ body: Data, task: String = "session") -> Data {
+        var data = Data()
+        data.integer(1, UInt32(9))
+        data.blob(2, Data(task.utf8))
+        data.blob(6, body)
+        return data
+    }
+
     @Test func respectsTaskIdentityAndFinalUtterances() throws {
         let wire = VoiceWire(service: .lifeLog("session"), language: "en-US", account: "a")
         var line = Data()
+        line.blob(1, Data("guest".utf8))
         line.blob(2, Data("A note".utf8))
         line.integer(3, UInt32(1))
         line.blob(4, Data("round-1".utf8))
         var content = Data()
+        content.integer(1, UInt32(1))
         content.blob(2, line)
-        content.integer(3, UInt32(1))
-        func response(_ task: String) -> Data {
-            var data = Data()
-            data.integer(1, UInt32(9))
-            data.blob(2, Data(task.utf8))
-            data.blob(6, content)
-            return data
-        }
-        #expect(try wire.events(response("old")).isEmpty)
+        #expect(try wire.events(reply(content, task: "old")).isEmpty)
         #expect(
-            try wire.events(response("session")) == [
-                .dictation(round: "round-1", text: "A note", final: true), .finished,
+            try wire.events(reply(content)) == [
+                .dictation(round: "round-1", text: "A note", final: true)
             ])
+        let end = Data([8, 2, 26, 2, 8, 1])
+        #expect(try wire.events(reply(end, task: "old")).isEmpty)
+        #expect(try wire.events(reply(end)) == [.finished])
+    }
+
+    @Test func distinguishesReadinessAndVoiceActivityFromMissingEvents() throws {
+        let wire = VoiceWire(service: .lifeLog("session"), language: "en-US", account: "a")
+        #expect(try wire.events(reply(Data([8, 3]))) == [.ready])
+        // Response 2 wraps an event in field 3. An omitted subject means voice activity.
+        #expect(try wire.events(reply(Data([8, 2, 26, 2, 32, 1]))).isEmpty)
+        #expect(try wire.events(reply(Data([8, 2, 26, 0]))).isEmpty)
+        #expect(throws: VoiceFailure.badReply) { try wire.events(reply(Data([8, 2]))) }
+        #expect(throws: VoiceFailure.badReply) { try wire.events(reply(Data([24, 1]))) }
     }
 
     @Test func usesCompletePacketsAndLeastSignificantMaskBits() throws {
@@ -87,9 +102,20 @@ struct LifeLogWireTests {
         let wire = VoiceWire(service: .lifeLog("task"), language: "ja-JP", account: "a")
         let start = try Protobuf(wire.config())
         #expect(try start.unsigned(1, as: UInt32.self) == 9)
-        #expect(try start.text(3) == "task" && start.text(4).hasPrefix("AW_"))
-        let settings = try Protobuf(Protobuf(start.bytes(7)).bytes(2))
-        #expect(try settings.text(1) == "task")
+        #expect(try start.text(3) == "task" && start.text(4) == "AW_C00000")
+        let body = try Protobuf(start.bytes(7))
+        #expect(try body.unsigned(1, as: UInt32.self) == 1)
+        let settings = try Protobuf(body.bytes(2))
+        #expect(try settings.text(1) == "ja-JP")
+        #expect(try settings.unsigned(2, as: UInt32.self) == 1)
+        #expect(try settings.unsigned(3, as: UInt32.self) == 16_000)
+        #expect(try settings.text(5) == start.text(3))
+        #expect(try settings.unsigned(6, as: UInt32.self) == 300)
+        let channels = try settings.messages(4)
+        #expect(channels.count == 1)
+        let channel = try #require(channels.first)
+        #expect(try channel.text(1) == "guest")
+        #expect(try channel.fieldCount == 2 && channel.unsigned(2, as: UInt32.self) == 0)
         for selected in [true, false] {
             let bytes = wire.audio(opusSilence, index: 1, activity: .init(vpu: selected, vad: selected))
             let packet = try Protobuf(Protobuf(bytes).bytes(7))

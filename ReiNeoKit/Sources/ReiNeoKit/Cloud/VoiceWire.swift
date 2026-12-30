@@ -175,11 +175,12 @@ struct VoiceWire: Sendable {
             }
             body.blob(2, config)
         case .lifeLog(let task):
-            config.string(1, task)
+            config.string(1, language)
             config.integer(2, UInt32(1))
             config.integer(3, UInt32(16000))
-            config.integer(4, UInt32(1))
-            config.string(5, language)
+            config.channels(4, stereo: false)
+            config.string(5, task)
+            config.integer(6, LifeLogWire.idleTimeoutSeconds)
             body.integer(1, UInt32(1))
             body.blob(2, config)
         }
@@ -263,16 +264,21 @@ struct VoiceWire: Sendable {
             default: return []
             }
         case .lifeLog:
-            let responses = try body.messages(2)
-            var events = try responses.map { item -> VoiceEvent in
-                let round = try item.stringOrNumber(4)
-                guard !round.isEmpty else { throw VoiceFailure.badReply }
-                return try .dictation(
-                    round: round, text: item.text(2), final: item.unsigned(3, as: UInt32.self) == 1)
+            switch try body.unsigned(1, as: UInt32.self) {
+            case 0: throw VoiceFailure.badReply
+            case 1:
+                return try body.messages(2).map { item in
+                    let round = try item.stringOrNumber(4)
+                    guard !round.isEmpty else { throw VoiceFailure.badReply }
+                    return try .dictation(
+                        round: round, text: item.text(2), final: item.unsigned(3, as: UInt32.self) == 1)
+                }
+            case 2:
+                guard let event = try body.messages(3).last else { throw VoiceFailure.badReply }
+                return try event.unsigned(1, as: UInt32.self) == 1 ? [.finished] : []
+            case 3: return [.ready]
+            default: return []
             }
-            if try body.unsigned(3, as: UInt32.self) == 1 { events.append(.finished) }
-            if events.isEmpty, try body.unsigned(1, as: UInt32.self) == 3 { events.append(.ready) }
-            return events
         case .translation:
             switch try body.unsigned(2, as: UInt32.self) {
             case 1:
