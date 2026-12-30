@@ -37,6 +37,34 @@ struct LiveCaptionsTests {
     private let start = Message(
         type: 1, text: #"{"sid":"subtitles","trigger":2,"settings":{"mode":"transcription"}}"#)
 
+    @Test func glassesTitleModeStartsCaptionsInTheSelectedVoiceLanguage() async throws {
+        let fixture = SpeechRuntimeTests()
+        let g = try await fixture.setup()
+        _ = try await g.messages(on: 19)
+        let request = try Message(
+            type: 1,
+            object: [
+                "sid": "captions", "trigger": 2, "code": 1, "force": false,
+                "settings": [
+                    "mode": "title", "direction": "ahead", "source_language": "en-US",
+                    "target_language": "zh-CN", "save_audio": false,
+                ],
+                "runtime": [:],
+            ])
+        try await g.receive(19, request.encoded)
+        let reply = try #require(try await g.messages(on: 19).first)
+        #expect(reply.type == 2)
+        let body = try reply.object()
+        #expect(body["sid"] as? String == "captions")
+        #expect(body.integer("code") == 1)
+        let effective = try #require(try body.nested("final_settings"))
+        #expect(effective["mode"] as? String == "title")
+        #expect(effective["source_language"] as? String == "ja-JP")
+        #expect(effective["target_language"] as? String == "")
+        #expect(try await fixture.service.call(0).plan == .translation(settings))
+        await g.runtime.stopTranslation()
+    }
+
     @Test func malformedOrAmbiguousStartsCannotChooseTheMorePermissiveSetting() throws {
         for fields in [
             #""settings":[] "#,
@@ -44,6 +72,7 @@ struct LiveCaptionsTests {
             #""business":"other","settings":{"mode":"transcription"}"#,
             #""business":"transcription","settings":{"mode":"classic"}"#,
             #""business":"translation","settings":{"mode":"transcription"}"#,
+            #""business":"translation","settings":{"mode":"title"}"#,
             #""audio_source":"unsupported""#,
         ] {
             let request = Message(type: 1, text: #"{"sid":"s","trigger":2,\#(fields)}"#)
@@ -70,7 +99,7 @@ struct LiveCaptionsTests {
         let reply = try CaptionWire.startResponse("s", code: 1, settings: settings).object()
         #expect(reply["stepSet"] as? [Int] == [4, 5])
         let body = try #require(try reply.nested("final_settings"))
-        #expect(body["mode"] as? String == "transcription")
+        #expect(body["mode"] as? String == "title")
         #expect(body["language_pair_arrow"] == nil)
         #expect(body["source_language"] as? String == "ja-JP")
     }

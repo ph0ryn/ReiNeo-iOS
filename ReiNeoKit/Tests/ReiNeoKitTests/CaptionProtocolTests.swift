@@ -32,7 +32,10 @@ struct CaptionProtocolTests {
         let transcription = try CaptionWire.start(sid, settings: .init(transcribing: "en-US")).object()
         #expect(transcription["stepSet"] as? [Int] == [4, 5])
         #expect(transcription.integer("currentStep") == 1000 && transcription.integer("code") == 1)
-        #expect(try transcription.nested("settings")?["mode"] as? String == "transcription")
+        let captionSettings = try #require(try transcription.nested("settings"))
+        #expect(captionSettings["mode"] as? String == "title")
+        #expect(captionSettings["source_language"] as? String == "en-US")
+        #expect(captionSettings["target_language"] as? String == "")
         #expect(throws: (any Error).self) { try CaptionEvent(Message(type: 1, object: ["sid": "", "trigger": 2])) }
     }
 

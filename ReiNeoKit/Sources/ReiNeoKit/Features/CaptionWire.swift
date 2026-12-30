@@ -47,9 +47,10 @@ public struct CaptionSettings: Codable, Sendable, Equatable {
     }
 
     var json: [String: Any] {
+        // The glasses require an empty target for captions. The voice service uses the source for both.
         var settings: [String: Any] = [
-            "mode": captionsOnly ? "transcription" : (bilingual ? "bilingual" : "classic"),
-            "source_language": source, "target_language": target,
+            "mode": captionsOnly ? "title" : (bilingual ? "bilingual" : "classic"),
+            "source_language": source, "target_language": captionsOnly ? "" : target,
             "direction": direction == .around ? "omni_single" : "ahead", "save_audio": false,
         ]
         if !captionsOnly { settings["language_pair_arrow"] = "one-way" }
@@ -69,7 +70,7 @@ enum CaptionBusiness: String, Sendable {
         let inferred: Self
         switch mode as? String {
         case "classic", "bilingual", "multi_classic", "multi_bilingual": inferred = .translation
-        case "transcription": inferred = .transcription
+        case "title", "transcription": inferred = .transcription
         default: throw WireError.unsupported
         }
         guard business == nil || business == inferred else { throw WireError.unsupported }
