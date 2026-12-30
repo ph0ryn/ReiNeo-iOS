@@ -115,7 +115,7 @@ final class ReiNeoUITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
-        app.openApp("Schedule")
+        app.openSetting("schedule")
         XCTAssertTrue(app.navigationBars["Schedule"].waitForExistence(timeout: 4))
         let choose = app.buttons["choose-events"]
         XCTAssertTrue(choose.exists)
@@ -142,7 +142,7 @@ final class ReiNeoUITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
-        app.openApp("Live Rewind")
+        app.openSetting("live-rewind")
         XCTAssertTrue(app.navigationBars["Live Rewind"].waitForExistence(timeout: 3))
         XCTAssertFalse(app.switches.firstMatch.exists)
         XCTAssertTrue(app.buttons["Sign In to RayNeo"].exists)
@@ -235,7 +235,7 @@ final class ReiNeoUITests: XCTestCase {
         app.reveal(app.buttons["Sign In to RayNeo"])
         XCTAssertFalse(app.buttons["History"].exists)
         app.navigationBars.buttons.firstMatch.tap()
-        app.openApp("AI Assistant")
+        app.openSetting("assistant")
         XCTAssertTrue(app.navigationBars["AI Assistant"].waitForExistence(timeout: 4))
         XCTAssertFalse(app.switches.firstMatch.exists)
         XCTAssertTrue(app.buttons["Sign In to RayNeo"].exists)
@@ -245,7 +245,7 @@ final class ReiNeoUITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
-        app.openApp("History")
+        app.openSetting("history")
         XCTAssertTrue(app.staticTexts["No Conversations"].waitForExistence(timeout: 4))
     }
 
@@ -381,19 +381,23 @@ final class ReiNeoUITests: XCTestCase {
         app.tabBars.buttons["Apps"].tap()
         XCTAssertTrue(app.navigationBars["Apps"].waitForExistence(timeout: 3))
         for title in [
-            "Live Translation", "Live Captions", "Conversation Assist", "Recordings", "AI Assistant",
-            "Live Rewind", "Life Log", "History", "Teleprompter", "Navigation", "To-Dos", "Schedule", "Focus", "Muse",
+            "Live Translation", "Live Captions", "Conversation Assist", "Recordings", "Life Log",
+            "Teleprompter", "Navigation", "To-Dos", "Focus", "Muse",
         ] {
             let card = app.buttons["app-open-" + title]
             app.reveal(card)
             XCTAssertTrue(card.isEnabled, title)
             switch title {
-            case "AI Assistant", "Live Rewind", "Life Log", "History", "Navigation": continue
+            case "Life Log", "Navigation": continue
             default:
                 let action = app.buttons["app-action-" + title]
                 XCTAssertTrue(action.exists, title)
                 XCTAssertFalse(action.isEnabled, title)
             }
+        }
+        for title in ["AI Assistant", "Live Rewind", "History", "Schedule"] {
+            XCTAssertFalse(app.buttons["app-open-" + title].exists, title)
+            XCTAssertFalse(app.buttons["app-action-" + title].exists, title)
         }
         XCTAssertFalse(app.alerts.firstMatch.exists)
     }
@@ -463,6 +467,13 @@ final class ReiNeoUITests: XCTestCase {
 
 @MainActor
 private extension XCUIApplication {
+    func openSetting(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
+        tabBars.buttons["Settings"].tap()
+        let row = buttons[id]
+        reveal(row, file: file, line: line)
+        row.tap()
+    }
+
     func openApp(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
         tabBars.buttons["Apps"].tap()
         let card = buttons["app-open-" + title]

@@ -15,13 +15,29 @@ struct GlassesView: View {
                     .listRowBackground(Color.clear)
             }
             let running = model.runningApps
-            if !running.isEmpty {
+            let assistant = model.state.speech.assistant
+            let rewind = model.state.rewind.phase
+            if !running.isEmpty || assistant != nil || rewind != .idle {
                 Section("In Progress") {
                     ForEach(running) { app in
                         LabeledContent {
                             if let activity = app.activity(in: model.state) { Text(activity) }
                         } label: {
                             RowLabel(app.name, app.icon, app.color)
+                        }
+                    }
+                    if let assistant {
+                        LabeledContent {
+                            Text(assistant.phase.label)
+                        } label: {
+                            RowLabel("AI Assistant", "sparkles", .purple)
+                        }
+                    }
+                    if rewind != .idle {
+                        LabeledContent {
+                            Text(rewind.title)
+                        } label: {
+                            RowLabel("Live Rewind", "gobackward", .teal)
                         }
                     }
                 }

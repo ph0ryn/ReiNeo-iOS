@@ -1,24 +1,20 @@
-/// A feature on iPhone can be available without a corresponding package on the glasses.
+/// An app on the glasses, identified by its package name.
 public enum CompanionApp: Hashable, Sendable {
-    case translation, captions, answers, recordings, assistant, rewind, lifeLog, history
-    case teleprompter, navigation, toDos, schedule, focus, muse
+    case translation, captions, answers, recordings, lifeLog
+    case teleprompter, navigation, toDos, focus, muse
     case other(String)
 
+    private static let standard: [(key: String, app: CompanionApp)] = [
+        ("translation", .translation), ("aiSubtitle", .captions),
+        ("conversationAssist", .answers), ("recorder", .recordings),
+        ("ai_memory", .lifeLog), ("prompter", .teleprompter),
+        ("navigation", .navigation), ("todo", .toDos),
+        ("focusmode", .focus), ("musechat", .muse),
+    ]
+
     public init(package: String) {
-        switch package.split(separator: ".").last {
-        case "translation": self = .translation
-        case "aiSubtitle": self = .captions
-        case "conversationAssist": self = .answers
-        case "recorder": self = .recordings
-        case "ai_memory": self = .lifeLog
-        case "prompter": self = .teleprompter
-        case "navigation": self = .navigation
-        case "todo": self = .toDos
-        case "calendar": self = .schedule
-        case "focusmode": self = .focus
-        case "musechat": self = .muse
-        default: self = .other(package)
-        }
+        let key = package.split(separator: ".").last.map(String.init)
+        self = Self.standard.first { $0.key == key }?.app ?? .other(package)
     }
 
     public func controls(in state: GlassesState) -> SessionControls? {
@@ -32,11 +28,9 @@ public enum CompanionApp: Hashable, Sendable {
     }
 
     static func catalog(including packages: [String]) -> [CompanionApp] {
-        let standard: [CompanionApp] = [
-            .translation, .captions, .answers, .recordings, .assistant, .rewind, .lifeLog, .history,
-            .teleprompter, .navigation, .toDos, .schedule, .focus, .muse,
-        ]
-        return standard + packages.compactMap { package in
+        standard.map(\.app) + packages.compactMap { package in
+            // Calendar sync belongs to Settings even when the inventory includes it.
+            guard package.split(separator: ".").last != "calendar" else { return nil }
             let app = CompanionApp(package: package)
             if case .other = app { return app }
             return nil

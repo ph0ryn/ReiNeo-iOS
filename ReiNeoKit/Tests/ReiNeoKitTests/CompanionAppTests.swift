@@ -4,12 +4,12 @@ import Testing
 @testable import ReiNeoKit
 
 struct CompanionAppTests {
-    @Test func allAppsRemainAvailableWithoutGlasses() {
+    @Test func onlyStandardGlassesAppsAppearBeforeConnecting() {
         let state = GlassesState()
         let apps = state.companionApps
         let expected: Set<CompanionApp> = [
-            .translation, .captions, .assistant, .answers, .rewind, .recordings, .lifeLog,
-            .history, .teleprompter, .navigation, .toDos, .schedule, .focus, .muse,
+            .translation, .captions, .answers, .recordings, .lifeLog,
+            .teleprompter, .navigation, .toDos, .focus, .muse,
         ]
         #expect(Set(apps) == expected)
         #expect(apps.count == expected.count)
@@ -19,15 +19,16 @@ struct CompanionAppTests {
         #expect(state.info.apps.isEmpty)
     }
 
-    @Test func standardPackagesDoNotAddAnotherEntryForTheSameFeature() async throws {
+    @Test func standardCatalogMatchesTheInstalledGlassesPackages() async throws {
         let glasses = ConnectedGlasses()
         try await glasses.connect()
         let packages = [
-            "recorder", "translation", "aiSubtitle", "conversationAssist", "todo", "calendar",
+            "recorder", "translation", "aiSubtitle", "conversationAssist", "todo",
             "navigation", "prompter", "ai_memory", "focusmode", "musechat",
         ].map { "com.rayneo.liteos." + $0 }
         try await glasses.receive(15, inventory(packages))
         let state = await glasses.runtime.state
+        #expect(Set(state.companionApps) == Set(packages.map(CompanionApp.init(package:))))
         #expect(state.companionApps == GlassesState().companionApps)
         #expect(state.info.apps == packages)
     }

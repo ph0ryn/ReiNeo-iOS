@@ -15,11 +15,7 @@ struct AppItem: Identifiable {
             case .translation: ("Live Translation", "translate", .blue)
             case .captions: ("Live Captions", "captions.bubble.fill", .teal)
             case .answers: ("Conversation Assist", "bubble.left.and.bubble.right.fill", .indigo)
-            case .assistant: ("AI Assistant", "sparkles", .purple)
-            case .rewind: ("Live Rewind", "gobackward", .teal)
-            case .history: ("History", "clock.arrow.circlepath", .indigo)
             case .toDos: ("To-Dos", "checklist", .blue)
-            case .schedule: ("Schedule", "calendar", .red)
             case .navigation: ("Navigation", "location.fill", .green)
             case .teleprompter: ("Teleprompter", "text.alignleft", .orange)
             case .lifeLog: ("Life Log", "clock.arrow.circlepath", .mint)
@@ -37,10 +33,8 @@ struct AppItem: Identifiable {
                 return nil
             }
             return live.label
-        case .assistant: return state.speech.assistant?.phase.label
         case .answers: return state.answers.phase == .idle ? nil : state.answers.phase.title
         case .recordings: return state.recording.phase == .idle ? nil : state.recording.phase.title
-        case .rewind: return state.rewind.phase == .idle ? nil : state.rewind.phase.title
         case .lifeLog: return state.lifeLog.phase == .idle ? nil : state.lifeLog.phase.title
         case .teleprompter: return state.prompt.script?.title
         case .navigation: return state.navigation.route.map { "\($0.name) · \(state.navigation.summary)" }
@@ -54,11 +48,7 @@ struct AppItem: Identifiable {
         case .recordings: RecordingsView()
         case .lifeLog: LifeLogView()
         case .answers: AnswersView()
-        case .assistant: AssistantView()
-        case .rewind: RewindView()
-        case .history: HistoryView()
         case .toDos: ToDoView()
-        case .schedule: ScheduleView()
         case .translation: TranslationView()
         case .captions: TranslationView(captionsOnly: true)
         case .teleprompter: ScriptsView()
@@ -83,7 +73,7 @@ extension GlassesModel {
 }
 
 enum LauncherSheet: Identifiable {
-    case customize, script, toDo, events
+    case customize, script, toDo
     var id: Self { self }
 }
 
@@ -129,7 +119,6 @@ struct AppsView: View {
                 NavigationStack { ScriptsView(choosing: true) }
                     .presentationDetents([.medium, .large])
             case .toDo: ToDoView.Editor(draft: ToDoDraft())
-            case .events: SelectEvents(current: model.state.schedule.items)
             }
         }
     }

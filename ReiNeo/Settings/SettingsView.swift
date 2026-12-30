@@ -3,12 +3,13 @@ import SwiftUI
 
 private enum SettingsGroup: String, CaseIterable {
     case profile
+    case features
     case glasses = "Glasses"
     case tools
 
     var title: String? {
         switch self {
-        case .profile, .tools: nil
+        case .profile, .features, .tools: nil
         default: rawValue
         }
     }
@@ -16,6 +17,7 @@ private enum SettingsGroup: String, CaseIterable {
     var items: [Setting] {
         switch self {
         case .profile: [.account, .voice]
+        case .features: [.assistant, .rewind, .history, .schedule]
         case .glasses: [.display, .motion, .language, .privacy, .notifications]
         case .tools: [.mac]
         }
@@ -25,6 +27,10 @@ private enum SettingsGroup: String, CaseIterable {
 private enum Setting: String {
     case account = "RayNeo Account"
     case voice = "Voice Language"
+    case assistant = "AI Assistant"
+    case rewind = "Live Rewind"
+    case history = "History"
+    case schedule = "Schedule"
     case display = "Display & Brightness"
     case motion = "Crown & Gestures"
     case language = "Glasses Language"
@@ -36,6 +42,10 @@ private enum Setting: String {
         switch self {
         case .account: "sign in out email password login logout"
         case .voice: "speech recognition assistant account language"
+        case .assistant: "ask question"
+        case .rewind: "replay recall"
+        case .history: "conversations translations transcript search"
+        case .schedule: "calendar events"
         case .display: "auto brightness position distance height auto lock timeout"
         case .motion: "double tap long press scroll head angle raise to wake"
         case .language: "display menu"
@@ -130,6 +140,19 @@ struct SettingsView: View {
                 item, "waveform", .purple, "voice-language",
                 value: model.state.account.voice.map(languageName) ?? "Account"
             ) { VoiceLanguageView() }
+        case .assistant:
+            link(item, "sparkles", .purple, "assistant", value: model.state.speech.assistant?.phase.label) {
+                AssistantView()
+            }
+        case .rewind:
+            let phase = model.state.rewind.phase
+            link(item, "gobackward", .teal, "live-rewind", value: phase == .idle ? nil : phase.title) {
+                RewindView()
+            }
+        case .history:
+            link(item, "clock.arrow.circlepath", .indigo, "history") { HistoryView() }
+        case .schedule:
+            link(item, "calendar", .red, "schedule") { ScheduleView() }
         case .display:
             let brightness = model.info.brightness.map { model.info.automatic == true ? "Auto · \($0)" : "\($0)" }
             link(item, "sun.max.fill", .blue, "display", value: brightness) { DisplayView() }

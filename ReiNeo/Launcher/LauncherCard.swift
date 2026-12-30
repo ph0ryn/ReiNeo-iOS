@@ -7,7 +7,6 @@ private extension AppItem {
         case .recordings: state.recording.issue
         case .answers: state.answers.issue
         case .teleprompter: state.prompt.issue
-        case .schedule: state.schedule.issue
         case .muse: state.muse.voiceIssue ?? state.muse.issue
         default: nil
         }
@@ -134,11 +133,6 @@ struct LauncherCard: View {
             if state.toDos.busy { return "Checking…" }
             guard state.toDos.loaded else { return "On your glasses" }
             return "\(state.toDos.items.count { !$0.completed }) open"
-        case .schedule:
-            if state.schedule.busy { return "Checking…" }
-            guard state.schedule.loaded else { return "On your glasses" }
-            let count = state.schedule.items.count
-            return count == 1 ? "1 event" : "\(count) events"
         case .focus: return "On your glasses"
         case .muse: return state.muse.summary
         default: return nil
@@ -173,14 +167,6 @@ struct LauncherCard: View {
             case .toDos:
                 action("Add", "plus", label: "Add To-Do") { present(.toDo) }
                     .disabled(state.toDos.busy || state.schedule.busy)
-            case .schedule:
-                if state.schedule.loaded {
-                    action("Choose", "calendar.badge.plus", label: "Choose Events") { present(.events) }
-                        .disabled(!model.canChooseEvents)
-                } else {
-                    action("Check", "arrow.clockwise") { Task { await model.runtime.loadSchedule() } }
-                        .disabled(state.schedule.busy)
-                }
             case .focus:
                 if model.info.canSetFocus {
                     FocusControl(compact: true)

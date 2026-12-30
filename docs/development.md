@@ -49,7 +49,7 @@ xcodebuild -project ReiNeo.xcodeproj -scheme ReiNeo \
 
 ## 予定を共有する
 
-「Apps」→「Schedule」→「Choose Events」を開く。iOS ではイベントの読み取りに[カレンダーのフルアクセス](https://developer.apple.com/documentation/eventkit/accessing-the-event-store)が必要。送信対象を選び、「Include Titles」と「Include Locations」で内容を選ぶ。「Review」で置き換える予定の件数を確認する。「Share」または「Replace」を押すと、グラスの予定一覧を再照会して送る。ダッシュボードへ表示するには「Glasses」→「Dashboard」で「Schedule」を追加する。
+「Settings」→「Schedule」→「Choose Events」を開く。iOS ではイベントの読み取りに[カレンダーのフルアクセス](https://developer.apple.com/documentation/eventkit/accessing-the-event-store)が必要。送信対象を選び、「Include Titles」と「Include Locations」で内容を選ぶ。「Review」で置き換える予定の件数を確認する。「Share」または「Replace」を押すと、グラスの予定一覧を再照会して送る。ダッシュボードへ表示するには「Glasses」→「Dashboard」で「Schedule」を追加する。
 
 ## Muse の接続
 
