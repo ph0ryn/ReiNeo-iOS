@@ -9,6 +9,13 @@ struct OpusBatch: Sendable {
     let samples: Int
     var packets: Int { bytes.count / Self.size }
 
+    static func format(header: UInt8) -> AudioStreamBasicDescription {
+        AudioStreamBasicDescription(
+            mSampleRate: Double(rate), mFormatID: kAudioFormatOpus, mFormatFlags: 0,
+            mBytesPerPacket: 0, mFramesPerPacket: 0, mBytesPerFrame: 0,
+            mChannelsPerFrame: header & 4 == 0 ? 1 : 2, mBitsPerChannel: 0, mReserved: 0)
+    }
+
     init(_ data: Data) throws {
         guard !data.isEmpty, data.count.isMultiple(of: Self.size) else { throw WireError.truncated }
         var total = 0
@@ -61,10 +68,7 @@ enum OpusArchive {
         let first = try input.read(upToCount: 1)
         guard let header = first?.first else { throw WireError.truncated }
         try input.seek(toOffset: 0)
-        var format = AudioStreamBasicDescription(
-            mSampleRate: Double(OpusBatch.rate), mFormatID: kAudioFormatOpus, mFormatFlags: 0,
-            mBytesPerPacket: 0, mFramesPerPacket: 0, mBytesPerFrame: 0,
-            mChannelsPerFrame: header & 4 == 0 ? 1 : 2, mBitsPerChannel: 0, mReserved: 0)
+        var format = OpusBatch.format(header: header)
         var file: AudioFileID?
         try check(AudioFileCreateWithURL(output as CFURL, kAudioFileCAFType, &format, .eraseFile, &file))
         guard let file else { throw RecordingError.unavailable }

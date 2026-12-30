@@ -44,6 +44,109 @@ struct RecordingRuntimeTests {
         Issue.record("Expected recording to reach \(phase)")
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func waveformFollowsTheVisiblePageWhileTheArchiveContinuesInBackground() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let g = try await setup()
+        await g.runtime.setForeground(true)
+        var meter = await g.runtime.recordingLevels().makeAsyncIterator()
+        await g.runtime.startRecording()
+        try await wait(g, for: .starting)
+        #expect(try await g.messages(on: 14).filter { $0.type == 14 }.isEmpty)
+        let request = try #require(await g.runtime.recordingRequestForTest())
+        try await g.receive(14, request.message(result: 1).encoded)
+        let packet = try Message(type: 3, object: ["uuid": request.id, "dataType": 1], data: opusSilence)
+        try await g.receive(14, packet.encoded)
+        #expect(await meter.next() == .samples([0]))
+        await g.runtime.setForeground(false)
+        #expect(await meter.next() == .samples([]))
+        try await g.receive(14, packet.encoded)
+        await g.runtime.setForeground(true)
+        try await g.receive(14, packet.encoded)
+        #expect(await meter.next() == .samples([0]))
+        let updates = try await g.messages(on: 14).filter { $0.type == 14 }
+        let visible = try RecordingWire.foreground(true, viewing: true)
+        #expect(try updates == [visible, RecordingWire.foreground(false, viewing: false), visible])
+        try await g.receive(14, RecordingWire.Control.stop.message(request.id).encoded)
+        try await wait(g, for: .idle)
+        #expect(await meter.next() == .samples([]))
+        #expect(try await g.runtime.recordings.list().first?.duration == 0.06)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func waveformIgnoresOfflineDataAndStartsFreshAfterAPause() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let g = try await setup()
+        await g.runtime.setForeground(true)
+        var meter = await g.runtime.recordingLevels().makeAsyncIterator()
+        try await g.receive(14, begin.encoded)
+        try await wait(g, for: .recording)
+        var full = sample
+        full.data = Data()
+        for _ in 0...RecordingLevel.capacity { full.data += opusSilence }
+        try await g.receive(14, full.encoded)
+        #expect(await meter.next() == .samples(Array(repeating: 0, count: RecordingLevel.capacity)))
+        try await g.receive(14, RecordingWire.Control.pause.message("g").encoded)
+        #expect(await meter.next() == .samples([]))
+        try await g.receive(14, sample.encoded)
+        try await g.receive(14, RecordingWire.Control.resume.message("g").encoded)
+        try await g.receive(14, Message(type: 3, text: #"{"uuid":"g","dataType":2}"#, data: full.data).encoded)
+        try await g.receive(14, sample.encoded)
+        #expect(await meter.next() == .samples([0]))
+        try await g.receive(14, end.encoded)
+        try await wait(g, for: .idle)
+        #expect(try await g.messages(on: 14).filter { $0.type == 14 }.count == 1)
+        #expect(try await g.runtime.recordings.list().first?.duration == Double(RecordingLevel.capacity + 2) / 50)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aMeterDecodeFailureDoesNotInterruptTheRecording() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let g = try await setup()
+        await g.runtime.setForeground(true)
+        var meter = await g.runtime.recordingLevels().makeAsyncIterator()
+        try await g.receive(14, begin.encoded)
+        try await wait(g, for: .recording)
+        // The duration is valid, but the padding exceeds the remaining packet length.
+        var bad = sample
+        bad.data[2] = 239
+        try await g.receive(14, bad.encoded)
+        #expect(await meter.next() == .unavailable)
+        #expect(await g.runtime.state.recording.phase == .recording)
+        try await g.receive(14, sample.encoded)
+        #expect(await meter.next() == .samples([0]))
+        try await g.receive(14, end.encoded)
+        try await wait(g, for: .idle)
+        #expect(try await g.runtime.recordings.list().first?.duration == 0.04)
+    }
+
+    @Test func leavingTheLastWaveformDoesNotStopTheRecording() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let g = try await setup()
+        await g.runtime.setForeground(true)
+        try await g.receive(14, begin.encoded)
+        try await wait(g, for: .recording)
+        let views = [await g.runtime.recordingLevels(), await g.runtime.recordingLevels()]
+        for view in views {
+            let observing = Task { for await _ in view {} }
+            observing.cancel()
+            await observing.value
+        }
+        let hidden = try RecordingWire.foreground(true, viewing: false)
+        let visible = try RecordingWire.foreground(true, viewing: true)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        var updates: [Message] = []
+        while updates.count < 3 && ContinuousClock.now < deadline {
+            updates += try await g.messages(on: 14).filter { $0.type == 14 }
+            await Task.yield()
+        }
+        #expect(updates == [hidden, visible, hidden])
+        try await g.receive(14, sample.encoded)
+        try await g.receive(14, end.encoded)
+        try await wait(g, for: .idle)
+        #expect(try await g.runtime.recordings.list().first?.duration == 0.02)
+    }
+
     @Test func noUnsolicitedAudioOrAutomaticResume() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let g = try await setup(allowed: false)

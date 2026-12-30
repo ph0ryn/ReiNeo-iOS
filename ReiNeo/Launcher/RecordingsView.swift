@@ -69,22 +69,24 @@ struct RecordingsView: View {
             if let issue = state.issue {
                 Label(issue, systemImage: "exclamationmark.circle").foregroundStyle(.orange)
             }
-            Section("On This iPhone") {
-                if state.pendingSaves > 0 && state.phase == .idle { ProgressView("Saving…") }
-                if let error {
-                    Text(error).foregroundStyle(.secondary)
-                    Button("Try Again") { Task { await load() } }
-                } else if let entries {
-                    if entries.isEmpty && state.phase == .idle && state.pendingSaves == 0 {
-                        ContentUnavailableView(
-                            "No Recordings", systemImage: "waveform",
-                            description: Text("Recordings from your glasses will appear here."))
+            if state.phase == .idle || entries?.isEmpty != true || error != nil {
+                Section("On This iPhone") {
+                    if state.pendingSaves > 0 && state.phase == .idle { ProgressView("Saving…") }
+                    if let error {
+                        Text(error).foregroundStyle(.secondary)
+                        Button("Try Again") { Task { await load() } }
+                    } else if let entries {
+                        if entries.isEmpty && state.phase == .idle && state.pendingSaves == 0 {
+                            ContentUnavailableView(
+                                "No Recordings", systemImage: "waveform",
+                                description: Text("Recordings from your glasses will appear here."))
+                        }
+                        ForEach(entries) { entry in
+                            RecordingLink(entry: entry)
+                        }
+                    } else {
+                        ProgressView()
                     }
-                    ForEach(entries) { entry in
-                        RecordingLink(entry: entry)
-                    }
-                } else {
-                    ProgressView()
                 }
             }
             if model.connected {
@@ -148,6 +150,7 @@ private struct RecorderControls: View {
             Text(recordingTime(Double(state.seconds)))
                 .font(.largeTitle.bold().monospacedDigit())
                 .contentTransition(.numericText())
+            RecordingWaveform()
             HStack(spacing: 18) {
                 Button("Add Marker", systemImage: "flag.fill") {
                     Task { await model.runtime.markRecording() }
@@ -179,6 +182,51 @@ private struct RecorderControls: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical)
+    }
+}
+
+private struct RecordingWaveform: View {
+    @Environment(GlassesModel.self) private var model
+    @State private var level: RecordingLevel = .samples([])
+
+    var body: some View {
+        Group {
+            switch level {
+            case .unavailable:
+                Label("Audio level unavailable", systemImage: "waveform.slash")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            case .samples(let samples):
+                Canvas { context, size in
+                    let step = size.width / CGFloat(RecordingLevel.capacity)
+                    let width = step * 0.6
+                    let offset = RecordingLevel.capacity - samples.count
+                    for i in 0..<RecordingLevel.capacity {
+                        let value = i < offset ? 0 : CGFloat(samples[i - offset])
+                        let height = max(width, size.height * value)
+                        let rect = CGRect(
+                            x: (CGFloat(i) + 0.2) * step, y: (size.height - height) / 2,
+                            width: width, height: height)
+                        context.fill(
+                            Path(roundedRect: rect, cornerRadius: width / 2),
+                            with: .color(i < offset ? .secondary.opacity(0.35) : .red))
+                    }
+                }
+                .accessibilityElement()
+                .accessibilityLabel("Recording waveform")
+                .accessibilityValue(description(samples))
+                .accessibilityIdentifier("recording-waveform")
+            }
+        }
+        .frame(minHeight: 56)
+        .task {
+            level = .samples([])
+            for await update in await model.runtime.recordingLevels() { level = update }
+        }
+    }
+
+    private func description(_ samples: [Float]) -> String {
+        guard !samples.isEmpty else { return "No recent audio" }
+        return samples.suffix(8).contains { $0 > 0.05 } ? "Audio detected" : "Quiet"
     }
 }
 

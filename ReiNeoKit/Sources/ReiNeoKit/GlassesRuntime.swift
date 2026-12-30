@@ -55,6 +55,7 @@ public actor GlassesRuntime {
     var prompter: PromptSession?
     public nonisolated let recordings: RecordingLibrary
     var recording: RecordingSession?
+    var recordingDisplays: [UUID: AsyncStream<RecordingLevel>.Continuation] = [:]
     var inventoryCheck: Task<Void, Never>?
     var lifeLog: LifeLogSession?
     var answers: AnswerSession?
@@ -343,9 +344,7 @@ public actor GlassesRuntime {
 
     private func sendForeground() {
         send(16, TLV(0x1f, [active ? 2 : 1]).encoded, needsAck: false)
-        if let recording {
-            sendSpeech(14, on: recording.link, try RecordingWire.foreground(active, viewing: false))
-        }
+        updateRecordingDisplay()
     }
 
     public func pairAccessory() {

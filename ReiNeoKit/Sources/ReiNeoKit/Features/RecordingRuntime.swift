@@ -27,6 +27,8 @@ final class RecordingSession {
     let link: Link
     let fromGlasses: Bool
     var sink: RecordingSink?
+    var display: RecordingPage?
+    var meter: RecordingMeter?
     var deadline: Task<Void, Never>?
     var lastAudio: ContinuousClock.Instant?
     var samples = 0
@@ -196,6 +198,7 @@ extension GlassesRuntime {
             if audio?.current(.assistant) != nil, audio?.owner == recording.audio { endAssistant(reason: 1) }
             audio?.pause(recording.audio)
         }
+        updateRecordingDisplay()
         if phase != .paused { checkRecordingAfterTimeout(recording, phase, since: .now) }
         log("Recording \(phase)")
         publish()
@@ -287,6 +290,7 @@ extension GlassesRuntime {
 
     private func finishRecording(complete: Bool) {
         guard let recording else { return }
+        stopRecordingMeter()
         self.recording = nil
         recording.deadline?.cancel()
         if audio?.owner == recording.audio, audio?.current(.assistant) != nil { endAssistant(reason: 1) }
@@ -348,6 +352,7 @@ extension GlassesRuntime {
             if audio?.current(.assistant) != nil {
                 for packet in batch.individualPackets { forwardAudio(packet, from: recording.audio) }
             }
+            recording.meter?.append(batch)
         case 12:
             do {
                 finishInventoryCheck(.received(try RecordingInventory(message)))
