@@ -58,10 +58,13 @@ actor RayNeoCloud {
         client = keys
     }
 
-    private func signer() throws -> CloudSigner {
+    private func signer(region: String? = nil) throws -> CloudSigner {
         guard let client else { throw CloudError.notProvisioned }
         let id = installation.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-        return CloudSigner(client, deviceID: id)
+        guard let region = region ?? account?.region ?? Locale.current.region?.identifier,
+            (2...3).contains(region.utf8.count), region.allSatisfy({ $0.isASCII && $0.isLetter })
+        else { throw CloudError.routeFailed }
+        return CloudSigner(client, deviceID: id, region: region)
     }
 
     func login(email input: String, password: String) async throws {
@@ -80,26 +83,25 @@ actor RayNeoCloud {
         ]
         let routeBody = try JSONSerialization.data(withJSONObject: emailFields, options: [.sortedKeys])
         let routeURL = URL(string: "https://global-account.rayneo.com/route/account")!
-        let route = try await transport(signer().request(url: routeURL, post: routeBody))
+        let country = Locale.current.region?.identifier
+        let route = try await transport(signer(region: country).request(url: routeURL, post: routeBody))
         guard id == generation else { throw CloudError.cancelled }
         try Task.checkCancellation()
-        guard
-            let domain = try CloudAccount.response(route, business: false, failure: .routeFailed)["domain"]
-                as? String
-        else { throw CloudError.routeFailed }
+        let routing = try CloudAccount.response(route, business: false, failure: .routeFailed)
+        guard let domain = routing["domain"] as? String else { throw CloudError.routeFailed }
         if domain == "https://xr-api-p.rayneo.cn" || domain == "https://xr-api-p.rayneo.cn/" {
             throw CloudError.unsupportedRegion
         }
         let origin = try APIOrigin(domain)
         // The service requires this legacy digest over HTTPS. Neither representation is persisted.
         let digest = Insecure.MD5.hash(data: Data(password.utf8)).map { String(format: "%02x", $0) }.joined()
-        let loginSigner = try signer()
+        let loginSigner = try signer(region: routing["region"] as? String ?? origin.region)
         let os = ProcessInfo.processInfo.operatingSystemVersion
         var fields = emailFields
         fields["password"] = digest
-        fields["deviceId"] = loginSigner.deviceCode
+        fields["deviceId"] = loginSigner.deviceID
         fields["deviceModel"] = "iPhone"
-        fields["countryCode"] = Locale.current.region?.identifier
+        fields["countryCode"] = (routing["countryCode"] as? String ?? country)?.uppercased()
         fields["language"] = "en"
         fields["systemVersion"] = "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"
         let body = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
@@ -107,7 +109,7 @@ actor RayNeoCloud {
         let response = try await transport(request)
         guard id == generation else { throw CloudError.cancelled }
         try Task.checkCancellation()
-        let next = try CloudAccount.login(response, email: email, domain: domain)
+        let next = try CloudAccount.login(response, email: email, domain: domain, region: loginSigner.region)
         try vault?.save(next, for: .account)
         invalidate()
         account = next

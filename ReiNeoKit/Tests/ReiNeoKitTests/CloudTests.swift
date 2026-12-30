@@ -11,7 +11,7 @@ private actor Server {
         calls.append(request)
         switch request.url?.path {
         case "/route/account":
-            return try JSONSerialization.data(withJSONObject: ["data": ["domain": domain]])
+            return try JSONSerialization.data(withJSONObject: ["data": ["domain": domain, "region": "eu"]])
         case "/identify/login":
             return Data(
                 #"{"data":{"accountId":12345,"token":"access","refreshToken":"refresh","expiresIn":5,"rtExpiresIn":3600}}"#
@@ -82,11 +82,74 @@ struct CloudTests {
         }
         let device = try #require(requests[1].value(forHTTPHeaderField: "deviceId"))
         #expect(login["deviceId"] as? String == device)
+        #expect(device.count == 32 && device.allSatisfy(\.isHexDigit))
+        #expect(requests[0].value(forHTTPHeaderField: "deviceId") == "ios_" + device)
+        #expect(requests[1].value(forHTTPHeaderField: "region") == "eu")
+        for request in requests {
+            #expect(request.value(forHTTPHeaderField: "device-code") == device)
+            #expect(request.value(forHTTPHeaderField: "device-id") == device)
+            #expect(request.value(forHTTPHeaderField: "device_id") == device)
+            #expect(
+                request.value(forHTTPHeaderField: "app-version") == request.value(forHTTPHeaderField: "version"))
+            #expect(request.value(forHTTPHeaderField: "app-build-number")?.isEmpty == false)
+            #expect(request.value(forHTTPHeaderField: "env") == "ios")
+            #expect(request.value(forHTTPHeaderField: "locale") == "en-US")
+        }
         #expect(login["deviceModel"] as? String == "iPhone")
         #expect(login["language"] as? String == "en")
         #expect((login["systemVersion"] as? String)?.first?.isNumber == true)
         #expect(login["countryCode"] as? String == Locale.current.region?.identifier)
         #expect(await cloud.email == "a@example.net")
+    }
+
+    @Test func routedRegionAndValidatedServiceDomainFollowTheAccountAcrossRefresh() async throws {
+        let cloud = RayNeoCloud(client: credentials) { request in
+            switch request.url?.path {
+            case "/route/account":
+                return Data(
+                    #"{"data":{"domain":"https://xr-api-eu-p.rayneo.com","region":"eu","countryCode":"JP"}}"#.utf8)
+            case "/identify/login":
+                #expect(request.value(forHTTPHeaderField: "region") == "eu")
+                let body = try #require(request.httpBody)
+                let login = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+                #expect(login["countryCode"] as? String == "JP")
+                return Data(
+                    """
+                    {"data":{"userInfo":{"accountId":"2001","domain":"https://xr-api-sg-p.rayneo.com"},
+                    "token":"access","refreshToken":"refresh","expiresIn":5,"rtExpiresIn":7200}}
+                    """.utf8)
+            case "/authapi/token/refresh":
+                #expect(request.url?.host == "xr-api-sg-p.rayneo.com")
+                #expect(request.value(forHTTPHeaderField: "region") == "eu")
+                return Data(#"{"code":0,"data":{"token":"rotated","expiresIn":3600}}"#.utf8)
+            case "/profileapi/v1/voice-languages/list":
+                #expect(request.url?.host == "xr-api-sg-p.rayneo.com")
+                #expect(request.value(forHTTPHeaderField: "xtcl-access-token") == "rotated")
+                #expect(request.value(forHTTPHeaderField: "region") == "eu")
+                return Data(#"{"code":0,"data":{"languages":[{"languageCode":"en-US","selected":true}]}}"#.utf8)
+            default: throw URLError(.badURL)
+            }
+        }
+        try await cloud.login(email: "a@example.net", password: "abc")
+        let result = try await cloud.voiceLanguages()
+        #expect(result.map(\.id) == ["en-US"])
+    }
+
+    @Test func loginDoesNotAcceptAnUntrustedAPIDomainFromTheProfile() async {
+        let cloud = RayNeoCloud(client: credentials) { request in
+            if request.url?.path == "/route/account" {
+                return Data(#"{"data":{"domain":"https://xr-api-eu-p.rayneo.com"}}"#.utf8)
+            }
+            return Data(
+                """
+                {"data":{"userInfo":{"accountId":2001,"domain":"https://example.com"},
+                "token":"access","refreshToken":"refresh","expiresIn":3600,"rtExpiresIn":7200}}
+                """.utf8)
+        }
+        await #expect(throws: CloudError.untrustedOrigin) {
+            try await cloud.login(email: "a@example.net", password: "abc")
+        }
+        #expect(await cloud.email == nil)
     }
 
     @Test func concurrentAuthenticatedCallsShareOneRefreshAndLogoutRejectsFurtherRequests() async throws {

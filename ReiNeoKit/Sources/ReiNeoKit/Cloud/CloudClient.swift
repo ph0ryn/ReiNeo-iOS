@@ -26,16 +26,20 @@ enum CloudError: LocalizedError, Equatable {
 
 struct APIOrigin: Sendable, Equatable {
     let base: URL
+    let region: String
 
     init(_ domain: String) throws {
-        let allowed = ["xr-api-eu-p.rayneo.com", "xr-api-us-p.rayneo.com", "xr-api-sg-p.rayneo.com"]
+        let allowed = [
+            "xr-api-eu-p.rayneo.com": "eu", "xr-api-us-p.rayneo.com": "us", "xr-api-sg-p.rayneo.com": "sg",
+        ]
         guard let url = URL(string: domain, encodingInvalidCharacters: false),
-            let host = url.host, allowed.contains(host),
+            let host = url.host, let region = allowed[host],
             domain == "https://" + host || domain == "https://" + host + "/"
         else {
             throw CloudError.untrustedOrigin
         }
         base = url
+        self.region = region
     }
 }
 
@@ -61,13 +65,14 @@ struct CloudClient: Sendable, Codable {
 struct CloudSigner {
     let client: CloudClient
     let deviceID: String
-    var deviceCode: String { "prod_" + deviceID }
+    let region: String
     let timestamp: String
     let nonce: String
 
-    init(_ client: CloudClient, deviceID: String, now: Date = .now, nonce: UUID = UUID()) {
+    init(_ client: CloudClient, deviceID: String, region: String, now: Date = .now, nonce: UUID = UUID()) {
         self.client = client
         self.deviceID = deviceID
+        self.region = region.lowercased()
         timestamp = String(Int64(now.timeIntervalSince1970))
         self.nonce = nonce.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
     }
@@ -98,18 +103,21 @@ struct CloudSigner {
         let signature = authorization(
             key, route: route, method: method, path: url.path(percentEncoded: true),
             query: url.query(percentEncoded: true) ?? "", body: post ?? Data())
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
         var headers = [
-            "env": "prod", "platform": "ios",
-            "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0",
-            "requestId": UUID().uuidString, "deviceId": deviceCode,
-            "time-zone": TimeZone.current.identifier,
+            "env": "ios", "platform": "ios", "locale": "en-US", "region": region,
+            "version": version, "app-version": version, "app-build-number": build,
+            "device-code": deviceID, "device-id": deviceID, "device_id": deviceID,
+            "deviceId": route ? "ios_" + deviceID : deviceID,
+            "time-zone": TimeZone.current.identifier, "Content-Type": "application/json",
         ]
         if route {
+            headers["requestId"] = UUID().uuidString
             headers["nonce"] = nonce
             headers["timestamp"] = timestamp
             headers["signVersion"] = "1.0"
             headers["appId"] = key.appId
-            headers["region"] = Locale.current.region?.identifier.lowercased() ?? "us"
             headers["X-Authorization"] = signature
         } else {
             headers["xtcl-nonce"] = nonce
@@ -121,7 +129,6 @@ struct CloudSigner {
                 for header in ["xr-account-id", "account_id", "accountId"] { headers[header] = accountID }
             }
         }
-        if post != nil { headers["Content-Type"] = "application/json" }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         request.httpMethod = method
         request.httpBody = post

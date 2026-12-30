@@ -10,6 +10,7 @@ struct CloudAccount: Codable, Sendable {
     let email: String
     let accountID: String
     let domain: String
+    let region: String?
     let token: String
     let refreshToken: String
     let accessExpiry: Date
@@ -20,7 +21,9 @@ struct CloudAccount: Codable, Sendable {
             throw CloudError.invalidResponse
         }
         if business {
-            guard (json["code"] as? Int) == 0 else { throw failure }
+            guard json.integer("code") == 0, json["errorCode"] == nil || json["errorCode"] is NSNull else {
+                throw failure
+            }
         } else {
             switch json["errorCode"] as? String {
             case "InternalError": throw CloudError.serviceUnavailable
@@ -35,38 +38,52 @@ struct CloudAccount: Codable, Sendable {
         return payload
     }
 
-    static func login(_ bytes: Data, email: String, domain: String) throws -> Self {
+    static func login(_ bytes: Data, email: String, domain: String, region: String) throws -> Self {
         let data = try response(bytes, business: false, failure: .loginFailed)
         let profile = data["userInfo"] as? [String: Any] ?? data
-        let id = profile["accountId"]
-        guard let accountID = id as? String ?? (id as? NSNumber)?.stringValue else {
+        guard let accountID = profile["accountId"] as? String ?? profile.integer("accountId").map(String.init)
+        else {
             throw CloudError.invalidResponse
         }
-        return try parse(data, email: email, accountID: accountID, domain: domain, refreshExpiry: nil)
+        let service = try APIOrigin(profile["domain"] as? String ?? domain)
+        return try parse(
+            data, email: email, accountID: accountID, domain: service.base.absoluteString,
+            region: region, previous: nil)
     }
 
     func refreshed(_ bytes: Data) throws -> Self {
         let data = try Self.response(bytes, business: true, failure: .signInRequired)
         return try Self.parse(
-            data, email: email, accountID: accountID, domain: domain, refreshExpiry: refreshExpiry)
+            data, email: email, accountID: accountID, domain: domain, region: region, previous: self)
     }
 
     private static func parse(
         _ data: [String: Any], email: String, accountID: String,
-        domain: String, refreshExpiry: Date?
+        domain: String, region: String?, previous: Self?
     ) throws -> Self {
         let fields = data["tokenData"] as? [String: Any] ?? data["token"] as? [String: Any] ?? data
+        let now = Date.now
         guard let access = fields["token"] as? String ?? fields["accessToken"] as? String,
-            let refresh = fields["refreshToken"] as? String,
-            let seconds = fields["expiresIn"] as? Double, seconds > 0,
-            let rt = (fields["rtExpiresIn"] as? Double).map({ Date.now.addingTimeInterval($0) }) ?? refreshExpiry,
-            rt > .now,
+            let refresh = fields["refreshToken"] as? String ?? previous?.refreshToken,
+            let seconds = fields.integer("expiresIn"), seconds > 0,
             [access, refresh, accountID].allSatisfy({
                 !$0.isEmpty && $0.utf8.allSatisfy { (33...126).contains($0) }
             })
         else { throw CloudError.invalidResponse }
+        let accessExpiry = now.addingTimeInterval(TimeInterval(seconds))
+        let refreshExpiry: Date
+        if fields["rtExpiresIn"] == nil || fields["rtExpiresIn"] is NSNull {
+            refreshExpiry = previous?.refreshExpiry ?? accessExpiry
+        } else {
+            guard let lifetime = fields.integer("rtExpiresIn"), lifetime > 0 else {
+                throw CloudError.invalidResponse
+            }
+            refreshExpiry = now.addingTimeInterval(TimeInterval(lifetime))
+        }
+        guard refreshExpiry > now else { throw CloudError.signInRequired }
         return Self(
-            email: email, accountID: accountID, domain: domain, token: access, refreshToken: refresh,
-            accessExpiry: .now.addingTimeInterval(seconds), refreshExpiry: rt)
+            email: email, accountID: accountID, domain: domain, region: region, token: access,
+            refreshToken: refresh,
+            accessExpiry: accessExpiry, refreshExpiry: refreshExpiry)
     }
 }
