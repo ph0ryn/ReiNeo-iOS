@@ -254,28 +254,28 @@ private struct BatteryView: View {
 }
 
 private struct PairingIntro: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let find: () -> Void
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 22) {
+            VStack(spacing: 18) {
                 ZStack {
-                    ForEach(0..<3) { index in
-                        Circle()
-                            .stroke(.blue.opacity(0.22 - Double(index) * 0.06), lineWidth: 1.5)
-                            .frame(width: CGFloat(102 + index * 38))
-                    }
-                    Image(systemName: "antenna.radiowaves.left.and.right")
-                        .font(.system(size: 46, weight: .medium))
-                        .foregroundStyle(.blue.gradient)
+                    Circle().fill(.blue.opacity(0.12)).blur(radius: 24)
+                    Image(systemName: "eyeglasses")
+                        .font(.system(size: typeSize.isAccessibilitySize ? 54 : 84, weight: .medium))
+                        .foregroundStyle(
+                            .linearGradient(
+                                colors: [.cyan, .blue, .indigo], startPoint: .topLeading, endPoint: .bottomTrailing)
+                        )
                 }
                 .accessibilityHidden(true)
-                .frame(height: 184)
+                .frame(height: typeSize.isAccessibilitySize ? 74 : 154)
                 VStack(spacing: 12) {
                     Text("Connect Your RayNeo iO")
                         .font(.title2.bold())
                     Text(
-                        "Open the arms of your glasses and keep them near this iPhone. Turn on Bluetooth to get started."
+                        "Keep your glasses near this iPhone with Bluetooth on. A pulsing blue light means they’re ready to pair."
                     )
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -290,12 +290,13 @@ private struct PairingIntro: View {
                 .buttonStyle(.glassProminent)
                 .controlSize(.large)
                 .padding(.top, 4)
-                Text("Pairing works without signing in.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                PairingHelpButton()
+                Text("No sign-in required for pairing.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
             }
             .padding(.horizontal, 30)
-            .padding(.vertical, 36)
+            .padding(.vertical, typeSize.isAccessibilitySize ? 16 : 36)
             .frame(maxWidth: 480)
             .frame(maxWidth: .infinity)
         }
@@ -331,12 +332,13 @@ struct NearbyView: View {
                             }
                         } else {
                             if model.state.nearby.isEmpty {
-                                Text("No glasses found. Open the temples and put your glasses in pairing mode.")
+                                Text("No glasses found. Check for a pulsing blue light and try again.")
                                     .foregroundStyle(.secondary)
                             }
                             Button("Search Again", systemImage: "arrow.clockwise") {
                                 Task { await model.runtime.findGlasses() }
                             }
+                            PairingHelpButton()
                         }
                     } footer: {
                         Text("Choose your glasses, then approve the Bluetooth pairing request if one appears.")

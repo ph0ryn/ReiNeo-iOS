@@ -347,6 +347,26 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertFalse(app.switches["log-forwarding"].exists)
     }
 
+    func testPairingHelpIsReadableBeforeDiscoveryWithLargeText() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]
+        app.launch()
+        let help = app.buttons["pairing-help"]
+        XCTAssertTrue(help.waitForExistence(timeout: 6))
+        app.reveal(help)
+        help.tap()
+        let bar = app.navigationBars["Pairing Help"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 4))
+        let crown = NSPredicate(format: "label CONTAINS %@", "right temple")
+        app.reveal(app.staticTexts.matching(crown).firstMatch)
+        app.reveal(app.staticTexts["Reconnecting"])
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        bar.buttons["Close"].tap()
+        XCTAssertTrue(app.buttons["Find Nearby Glasses"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.navigationBars["Nearby Glasses"].exists)
+    }
+
     func testGettingStartedAndAccountAccessWithoutHardware() {
         continueAfterFailure = false
         let app = XCUIApplication()

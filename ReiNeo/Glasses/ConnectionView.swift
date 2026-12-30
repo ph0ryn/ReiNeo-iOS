@@ -81,6 +81,7 @@ struct ConnectionView: View {
                         Task { await model.runtime.pairAccessory() }
                     }
                     .disabled(!model.connected)
+                    PairingHelpButton()
                 }
             } header: {
                 Text("MFi Accessory")
