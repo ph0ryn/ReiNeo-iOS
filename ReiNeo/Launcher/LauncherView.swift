@@ -3,17 +3,16 @@ import SwiftUI
 
 struct GlassesApp: Identifiable {
     let id: String
+    let key: String
     let name: String
     let icon: String
     let color: Color
 
-    var key: String { id.split(separator: ".").last.map(String.init) ?? id }
-
     init(_ package: String) {
         id = package
-        let code = package.split(separator: ".").last.map(String.init) ?? package
+        key = package.split(separator: ".").last.map(String.init) ?? package
         (name, icon, color) =
-            switch code {
+            switch key {
             case "recorder": ("Recording", "waveform", .red)
             case "translation": ("Translation", "translate", .blue)
             case "aiSubtitle": ("Live Captions", "captions.bubble.fill", .teal)
@@ -25,104 +24,40 @@ struct GlassesApp: Identifiable {
             case "ai_memory": ("Life Log", "clock.arrow.circlepath", .mint)
             case "focusmode": ("Focus", "moon.fill", .indigo)
             case "musechat": ("Muse", "bubble.left.fill", .purple)
-            default: (code, "app.fill", .secondary)
+            default: (key, "app.fill", .secondary)
             }
     }
-}
 
-struct LauncherView: View {
-    @Environment(GlassesModel.self) private var model
-    @Environment(\.dynamicTypeSize) private var textSize
-    @State private var customizing = false
-    private var apps: [GlassesApp] { model.info.apps.map(GlassesApp.init) }
-
-    var body: some View {
-        Group {
-            if !model.connected {
-                ContentUnavailableView(
-                    "Connect Your Glasses", systemImage: "square.grid.2x2",
-                    description: Text("Open the Glasses tab to connect and see your installed apps."))
-            } else if apps.isEmpty {
-                ContentUnavailableView {
-                    Label("Waiting for Apps", systemImage: "square.grid.2x2")
-                } description: {
-                    Text("The glasses haven’t shared their app list yet.")
-                } actions: {
-                    Button("Refresh") { Task { await model.runtime.refresh() } }.buttonStyle(.glass)
-                }
-            } else {
-                ScrollView {
-                    LazyVGrid(
-                        columns: Array(
-                            repeating: GridItem(.flexible(), spacing: 14),
-                            count: textSize.isAccessibilitySize ? 1 : 2), spacing: 14
-                    ) {
-                        ForEach(apps) { app in
-                            NavigationLink {
-                                destination(app)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 20) {
-                                    HStack {
-                                        Image(systemName: app.icon)
-                                            .font(.title2.weight(.semibold))
-                                            .foregroundStyle(.white)
-                                            .frame(width: 48, height: 48)
-                                            .background(
-                                                app.color.gradient,
-                                                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                            )
-                                            .accessibilityHidden(true)
-                                        Spacer()
-                                        Image(systemName: "chevron.right")
-                                            .font(.footnote.bold())
-                                            .foregroundStyle(.tertiary)
-                                    }
-                                    Text(app.name)
-                                        .font(.headline)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                        .multilineTextAlignment(.leading)
-                                        .lineLimit(2, reservesSpace: !textSize.isAccessibilitySize)
-                                }
-                                .padding(16)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(
-                                    Color(uiColor: .secondarySystemGroupedBackground),
-                                    in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 10)
-                }
-                .refreshable { await model.runtime.refresh() }
-            }
-        }
-        .background(Color(uiColor: .systemGroupedBackground))
-        .navigationTitle("Launcher")
-        .toolbar {
-            if model.connected {
-                ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink {
-                        LauncherShortcutsView()
-                    } label: {
-                        Label("App Shortcuts", systemImage: "square.stack.3d.up")
-                    }
-                }
-            }
-            if model.connected && !apps.isEmpty {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Customize", systemImage: "slider.horizontal.3") { customizing = true }
-                }
-            }
-        }
-        .sheet(isPresented: $customizing) {
-            CustomizeLauncher(apps: apps, last: model.state.lastLauncherRequest)
+    func controls(in state: GlassesState) -> SessionControls? {
+        switch key {
+        case "recorder": state.recordingControls
+        case "translation", "aiSubtitle": state.translationControls(captionsOnly: key == "aiSubtitle")
+        case "conversationAssist": state.answerControls
+        case "prompter": state.scriptControls()
+        default: nil
         }
     }
 
-    @ViewBuilder private func destination(_ app: GlassesApp) -> some View {
-        switch app.key {
+    func isRunning(in state: GlassesState) -> Bool {
+        switch controls(in: state) {
+        case .pauseAndEnd, .resumeAndEnd, .endOnly, .ending: true
+        case .start, .blocked, .busy, nil: false
+        }
+    }
+
+    func startPermission(in state: GlassesState) -> Bool? {
+        switch key {
+        case "recorder": state.recording.allowFromGlasses
+        case "translation": state.speech.preferences.allowTranslation
+        case "aiSubtitle": state.speech.preferences.allowCaptions
+        case "conversationAssist": state.answers.permitted
+        case "musechat": state.muse.voiceAllowed
+        default: nil
+        }
+    }
+
+    @ViewBuilder var destination: some View {
+        switch key {
         case "recorder": RecordingsView()
         case "ai_memory": LifeLogView()
         case "conversationAssist": AnswersView()
@@ -137,12 +72,142 @@ struct LauncherView: View {
         default:
             List {
                 Section {
-                    Label(app.name, systemImage: app.icon).foregroundStyle(app.color)
+                    Label(name, systemImage: icon).foregroundStyle(color)
                 } footer: {
-                    Text("Open \(app.name) from the launcher on your glasses.")
+                    Text("Open \(name) from the launcher on your glasses.")
                 }
                 NavigationLink("Crown Shortcuts") { MotionView() }
-            }.navigationTitle(app.name)
+            }.navigationTitle(name)
+        }
+    }
+}
+
+enum LauncherSheet: Identifiable {
+    case customize, script, toDo, events
+    var id: Self { self }
+}
+
+struct GlassesStartPermissions: View {
+    @Environment(GlassesModel.self) private var model
+
+    var body: some View {
+        let apps = model.info.apps.map(GlassesApp.init).filter { $0.startPermission(in: model.state) != nil }
+        if !apps.isEmpty {
+            Section {
+                ForEach(apps) { app in
+                    NavigationLink {
+                        app.destination
+                    } label: {
+                        LabeledContent(
+                            app.key == "musechat" ? "Muse Voice Input" : app.name,
+                            value: app.startPermission(in: model.state) == true ? "Allowed" : "Off")
+                    }
+                    .accessibilityIdentifier("glasses-start-\(app.key)")
+                }
+            } header: {
+                Text("Start from Glasses")
+            } footer: {
+                Text("Choose an app to review its permission. Assigning a crown shortcut doesn’t grant access.")
+            }
+        }
+    }
+}
+
+struct LauncherView: View {
+    @Environment(GlassesModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var textSize
+    @State private var sheet: LauncherSheet?
+
+    var body: some View {
+        let apps = model.info.apps.map(GlassesApp.init)
+        Group {
+            if !model.connected {
+                ContentUnavailableView(
+                    "Connect Your Glasses", systemImage: "square.grid.2x2",
+                    description: Text("Open the Glasses tab to connect and see your installed apps."))
+            } else if apps.isEmpty {
+                ContentUnavailableView {
+                    Label("Waiting for Apps", systemImage: "square.grid.2x2")
+                } description: {
+                    Text("The glasses haven’t shared their app list yet.")
+                } actions: {
+                    Button("Refresh") { Task { await model.runtime.refresh() } }.buttonStyle(.glass)
+                }
+            } else {
+                grid(apps)
+            }
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .navigationTitle("Launcher")
+        .navigationDestination(for: String.self) { package in GlassesApp(package).destination }
+        .toolbar {
+            if model.connected {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        LauncherShortcutsView()
+                    } label: {
+                        Label("App Shortcuts", systemImage: "square.stack.3d.up")
+                    }
+                }
+            }
+            if model.connected && !apps.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        MotionView(showAppPermissions: true)
+                    } label: {
+                        Label("Crown Shortcuts", systemImage: "digitalcrown.horizontal.press.fill")
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Customize", systemImage: "slider.horizontal.3") { sheet = .customize }
+                }
+            }
+        }
+        .sheet(item: $sheet) { destination in
+            switch destination {
+            case .customize: CustomizeLauncher(apps: apps, last: model.state.lastLauncherRequest)
+            case .script:
+                NavigationStack { ScriptsView(choosing: true) }
+                    .presentationDetents([.medium, .large])
+            case .toDo: ToDoView.Editor(draft: ToDoDraft())
+            case .events: SelectEvents(current: model.state.schedule.items)
+            }
+        }
+    }
+
+    private func grid(_ apps: [GlassesApp]) -> some View {
+        let running = apps.filter { $0.isRunning(in: model.state) }
+        let runningIDs = running.map(\.id)
+        let remaining = apps.filter { !runningIDs.contains($0.id) }
+        let columns = textSize >= .xxLarge ? 1 : 2
+        return ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 14) {
+                    if model.state.speech.issue != nil {
+                        SpeechIssue()
+                    }
+                    ForEach(running) { app in
+                        RunningAppCard(app: app).id(app.id)
+                    }
+                    Grid(horizontalSpacing: 14, verticalSpacing: 14) {
+                        ForEach(Array(stride(from: 0, to: remaining.count, by: columns)), id: \.self) { index in
+                            GridRow {
+                                ForEach(remaining[index...].prefix(columns)) { app in
+                                    LauncherCard(app: app) { sheet = $0 }
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+            }
+            .refreshable { await model.runtime.refresh() }
+            .onChange(of: runningIDs) { previous, current in
+                if let active = current.first(where: { !previous.contains($0) }) ?? current.first {
+                    proxy.scrollTo(active, anchor: .top)
+                }
+            }
         }
     }
 }

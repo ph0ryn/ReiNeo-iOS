@@ -36,14 +36,14 @@ struct AnswersView: View {
                     .controlSize(.large)
                     .buttonStyle(.glassProminent)
                     .accessibilityIdentifier("start-answers")
-                    .disabled(reason != nil)
+                    .disabled(model.state.answerControls != .start)
                 } footer: {
-                    if let reason { Text(reason) }
+                    if let reason = model.state.answerControls.blocker { Text(reason) }
                 }
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
             } else {
-                session
+                Section { ConversationPanel() }
             }
             if let issue = state.issue {
                 Label(issue, systemImage: "exclamationmark.circle")
@@ -110,15 +110,6 @@ struct AnswersView: View {
         }
     }
 
-    private var reason: String? {
-        if !signedIn { return "Sign in to RayNeo to get suggested answers." }
-        if !model.connected { return "Connect your glasses to start a conversation." }
-        if !state.permitted { return "Turn on Allow Conversation Assist." }
-        if !model.info.supportsAnswers { return "Waiting for your glasses to confirm support." }
-        if model.info.microphone != true { return "Allow access to the glasses microphone." }
-        return nil
-    }
-
     private func setting<T>(_ key: WritableKeyPath<AnswerSettings, T>) -> Binding<T> {
         Binding(
             get: { state.settings[keyPath: key] },
@@ -128,32 +119,33 @@ struct AnswersView: View {
                 Task { await model.runtime.updateAnswers(updated) }
             })
     }
+}
 
-    private var session: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 14) {
-                Label(state.phase.title, systemImage: state.phase == .paused ? "pause.circle.fill" : "waveform")
-                    .font(.headline).foregroundStyle(.indigo)
-                if !state.question.isEmpty { Text(state.question).font(.headline).textSelection(.enabled) }
-                if !state.answer.isEmpty { Text(state.answer).textSelection(.enabled) }
-                if state.phase == .checkingSession {
-                    Text("ReiNeo will wait for the same conversation on your glasses.").foregroundStyle(.secondary)
-                }
-                HStack(spacing: 12) {
-                    if state.phase == .paused {
-                        Button("Resume", systemImage: "play.fill") { Task { await model.runtime.resumeAnswers() } }
-                            .buttonStyle(.glassProminent)
-                    } else if state.phase == .listening {
-                        Button("Pause", systemImage: "pause.fill") { Task { await model.runtime.pauseAnswers() } }
-                            .buttonStyle(.glass)
-                    }
-                    Button("End", systemImage: "stop.fill", role: .destructive) {
-                        Task { await model.runtime.stopAnswers() }
-                    }
-                    .buttonStyle(.glassProminent).tint(.red)
-                }
-                .controlSize(.large)
-            }.padding(.vertical, 8)
-        }
+struct ConversationPanel: View {
+    @Environment(GlassesModel.self) private var model
+    var compact = false
+
+    var body: some View {
+        let state = model.state.answers
+        let buttons = SpeechSessionButtons(
+            controls: model.state.answerControls,
+            pause: { await model.runtime.pauseAnswers() },
+            resume: { await model.runtime.resumeAnswers() },
+            end: { await model.runtime.stopAnswers() })
+        VStack(alignment: .leading, spacing: 14) {
+            Label(state.phase.title, systemImage: state.phase == .paused ? "pause.circle.fill" : "waveform")
+                .font(.headline).foregroundStyle(.indigo)
+            if compact { buttons }
+            if !state.question.isEmpty {
+                Text(state.question).font(.headline).lineLimit(compact ? 2 : nil).textSelection(.enabled)
+            }
+            if !state.answer.isEmpty {
+                Text(state.answer).lineLimit(compact ? 3 : nil).textSelection(.enabled)
+            }
+            if state.phase == .checkingSession {
+                Text("ReiNeo will wait for the same conversation on your glasses.").foregroundStyle(.secondary)
+            }
+            if !compact { buttons }
+        }.padding(.vertical, 8)
     }
 }

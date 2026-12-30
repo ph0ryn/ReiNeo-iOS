@@ -26,9 +26,7 @@ struct RecordingsView: View {
     @State private var error: String?
 
     private var state: RecordingState { model.state.recording }
-    private var canStart: Bool {
-        model.connected && model.info.microphone == true && model.info.apps.contains { $0.hasSuffix(".recorder") }
-    }
+    private var canStart: Bool { model.state.recordingControls == .start }
 
     var body: some View {
         List {
@@ -51,15 +49,12 @@ struct RecordingsView: View {
                 )
                 .accessibilityIdentifier("allow-recording")
                 .disabled(!state.allowFromGlasses && !model.connected)
+                if model.connected && model.info.microphone == false {
+                    NavigationLink("Microphone & Voice Wake") { PrivacyView() }
+                }
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
-                    if !model.connected {
-                        Text("Connect your glasses to record.")
-                    } else if model.info.microphone == false {
-                        Text("Turn on the glasses microphone in Settings to record.")
-                    } else if !canStart && state.phase == .idle {
-                        Text("Waiting for the recorder and microphone settings.")
-                    }
+                    if let reason = model.state.recordingControls.blocker { Text(reason) }
                     Text("Audio is saved on this iPhone. Ask for permission before you record someone.")
                     if model.state.mac.logs {
                         Text("Mac Link is also forwarding audio to your Mac.").foregroundStyle(.orange)
@@ -140,11 +135,12 @@ struct RecordingsView: View {
     }
 }
 
-private struct RecorderControls: View {
+struct RecorderControls: View {
     @Environment(GlassesModel.self) private var model
     private var state: RecordingState { model.state.recording }
 
     var body: some View {
+        let controls = model.state.recordingControls
         VStack(spacing: 14) {
             Text(state.phase.title).font(.headline).foregroundStyle(.secondary)
             Text(recordingTime(Double(state.seconds)))
@@ -155,14 +151,14 @@ private struct RecorderControls: View {
                 Button("Add Marker", systemImage: "flag.fill") {
                     Task { await model.runtime.markRecording() }
                 }
-                .disabled(state.phase != .recording)
+                .disabled(controls != .pauseAndEnd)
                 Button("Stop", systemImage: "stop.fill") {
                     Task { await model.runtime.stopRecording() }
                 }
                 .buttonStyle(.glassProminent)
                 .tint(.red)
-                .disabled(state.phase == .stopping)
-                if state.phase == .paused {
+                .disabled(controls == .ending)
+                if controls == .resumeAndEnd {
                     Button("Resume", systemImage: "play.fill") {
                         Task { await model.runtime.resumeRecording() }
                     }
@@ -170,7 +166,7 @@ private struct RecorderControls: View {
                     Button("Pause", systemImage: "pause.fill") {
                         Task { await model.runtime.pauseRecording() }
                     }
-                    .disabled(state.phase != .recording)
+                    .disabled(controls != .pauseAndEnd)
                 }
             }
             .buttonStyle(.glass)

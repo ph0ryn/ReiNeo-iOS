@@ -12,20 +12,23 @@ struct ScheduleLink: View {
     }
 }
 
+extension GlassesModel {
+    var canChooseEvents: Bool {
+        connected && state.schedule.loaded && !state.schedule.busy && !state.toDos.busy
+    }
+}
+
 struct ScheduleView: View {
     @Environment(GlassesModel.self) private var model
     @State private var choosing = false
     private var schedule: GlassesSchedule { model.state.schedule }
-    private var canChoose: Bool {
-        model.connected && schedule.loaded && !schedule.busy && !model.state.toDos.busy
-    }
 
     var body: some View {
         List {
             Section {
                 Button("Choose Events", systemImage: "calendar.badge.plus") { choosing = true }
                     .accessibilityIdentifier("choose-events")
-                    .disabled(!canChoose)
+                    .disabled(!model.canChooseEvents)
             } footer: {
                 Text(
                     "Share selected events for today and tomorrow. iOS requires full calendar access to read events. ReiNeo won’t edit your calendar or sync it automatically."
@@ -89,12 +92,12 @@ struct ScheduleView: View {
     private func refresh() { Task { await model.runtime.loadSchedule() } }
 }
 
-private struct SelectEvents: View {
+struct SelectEvents: View {
     @Environment(GlassesModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scene
     @Environment(\.openURL) private var openURL
-    let current: [ScheduledItem]
+    @State private var current: [ScheduledItem]
     @State private var events: [Appointment]?
     @State private var selected: Set<UUID> = []
     @State private var includeTitles = true
@@ -102,10 +105,12 @@ private struct SelectEvents: View {
     @State private var denied = false
     @State private var error: String?
     @State private var confirm = false
+    init(current: [ScheduledItem]) {
+        _current = State(initialValue: current)
+    }
+
     private var unchanged: Bool {
-        let schedule = model.state.schedule
-        return model.connected && schedule.loaded && !schedule.busy && !model.state.toDos.busy
-            && schedule.items == current
+        model.canChooseEvents && model.state.schedule.items == current
     }
 
     var body: some View {

@@ -149,6 +149,8 @@ public actor GlassesRuntime {
     private func unsubscribe(_ id: UUID) { observers.removeValue(forKey: id) }
 
     func publish() {
+        state.microphoneOwner = audio?.owner
+        state.microphoneInterrupted = audio?.interrupted == true
         for subscriber in observers.values { subscriber.yield(state) }
     }
 

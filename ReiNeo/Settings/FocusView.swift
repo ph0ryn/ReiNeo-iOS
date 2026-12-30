@@ -3,12 +3,18 @@ import SwiftUI
 
 struct FocusControl: View {
     @Environment(GlassesModel.self) private var model
+    var compact = false
 
     var body: some View {
         if let enabled = model.info.focus {
             Toggle(isOn: Binding(get: { enabled }, set: { model.apply(.focus($0)) })) {
-                RowLabel("Focus", "moon.fill", .indigo)
+                if compact {
+                    Text(enabled ? "On" : "Off")
+                } else {
+                    RowLabel("Focus", "moon.fill", .indigo)
+                }
             }
+            .accessibilityLabel("Focus")
             .disabled(!model.canEdit || !model.info.canSetFocus)
             .accessibilityIdentifier("focus-now")
         }

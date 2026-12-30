@@ -3,9 +3,12 @@ import SwiftUI
 
 struct ScriptsView: View {
     @Environment(GlassesModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var selection: PromptScript.ID?
     @State private var scripts: [PromptScript]?
     @State private var creating = false
     @State private var error: String?
+    var choosing = false
 
     var body: some View {
         Group {
@@ -25,6 +28,23 @@ struct ScriptsView: View {
                         Text("Write a script on this iPhone and read it on your glasses.")
                     } actions: {
                         Button("New Script", systemImage: "plus") { creating = true }.buttonStyle(.glassProminent)
+                    }
+                } else if choosing {
+                    List {
+                        Section {
+                            Picker("Script", selection: $selection) {
+                                ForEach(scripts) { script in
+                                    Text(script.title).tag(Optional(script.id))
+                                }
+                            }
+                            .pickerStyle(.navigationLink)
+                        }
+                        if let script = scripts.first(where: { $0.id == selection }) {
+                            SendScript(script: script)
+                        }
+                        if let issue = model.state.prompt.issue {
+                            Label(issue, systemImage: "exclamationmark.circle").foregroundStyle(.orange)
+                        }
                     }
                 } else {
                     List {
@@ -51,20 +71,30 @@ struct ScriptsView: View {
                 ProgressView("Opening scripts…")
             }
         }
-        .navigationTitle("Scripts")
+        .navigationTitle(choosing ? "Teleprompter" : "Scripts")
+        .onChange(of: model.state.prompt.script?.id) { _, id in
+            if choosing && id != nil { dismiss() }
+        }
         .task { await load() }
         .toolbar {
-            Button("Add Script", systemImage: "plus") { creating = true }
-                .accessibilityIdentifier("add-script")
+            if choosing {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Add Script", systemImage: "plus") { creating = true }
+                    .accessibilityIdentifier("add-script")
+            }
         }
         .sheet(isPresented: $creating, onDismiss: { Task { await load() } }) {
-            ScriptEditor(script: PromptScript()) { _ in }
+            ScriptEditor(script: PromptScript()) { selection = $0.id }
         }
     }
 
     private func load() async {
         do {
-            scripts = try await model.runtime.scripts.list()
+            let saved = try await model.runtime.scripts.list()
+            if choosing, !saved.contains(where: { $0.id == selection }) { selection = saved.first?.id }
+            scripts = saved
             error = nil
         } catch { self.error = error.localizedDescription }
     }
@@ -145,51 +175,19 @@ struct ScriptView: View {
     @Environment(GlassesModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var script: PromptScript
-    @State private var mode = PromptMode.manual
     @State private var editing = false
     @State private var deleting = false
-    @State private var authorize = false
     @State private var error: String?
 
     init(script: PromptScript) { _script = State(initialValue: script) }
     private var prompt: PromptState { model.state.prompt }
     private var active: Bool { prompt.script?.id == script.id }
-    private var ready: Bool { model.connected && prompt.script == nil }
-    private var canListen: Bool {
-        model.state.account.email != nil && model.state.account.voice != nil && model.info.microphone == true
-    }
-
     var body: some View {
         List {
             if active {
-                controls
+                Section("Teleprompter") { ScriptControls(script: script) }
             } else {
-                Section {
-                    Picker("Scrolling", selection: $mode) {
-                        Text("Manual").tag(PromptMode.manual)
-                        Text("Automatic").tag(PromptMode.automatic)
-                        Text("Follow Speech").tag(PromptMode.followSpeech)
-                    }
-                    if mode == .followSpeech {
-                        NavigationLink("Voice Language") { VoiceLanguageView() }
-                    }
-                    Button {
-                        if mode == .followSpeech { authorize = true } else { send() }
-                    } label: {
-                        Label("Send to Glasses", systemImage: "eyeglasses").font(.headline).frame(
-                            maxWidth: .infinity)
-                    }.buttonStyle(.glassProminent).controlSize(.large)
-                        .accessibilityIdentifier("send-script")
-                        .disabled(!ready || (mode == .followSpeech && !canListen))
-                } footer: {
-                    if !model.connected {
-                        Text("Connect your glasses to send this script.")
-                    } else if prompt.script != nil {
-                        Text("End the current script first.")
-                    } else if mode == .followSpeech && !canListen {
-                        Text("Sign in to RayNeo, choose a voice language and allow the glasses microphone.")
-                    }
-                }
+                SendScript(script: script)
             }
             if let problem = error ?? prompt.issue {
                 Text(problem).font(.callout).foregroundStyle(.secondary)
@@ -228,6 +226,41 @@ struct ScriptView: View {
                 }
             }
         }
+    }
+}
+
+private struct SendScript: View {
+    @Environment(GlassesModel.self) private var model
+    let script: PromptScript
+    @State private var mode = PromptMode.manual
+    @State private var authorize = false
+
+    var body: some View {
+        let controls = model.state.scriptControls(for: mode)
+        Section {
+            Picker("Scrolling", selection: $mode) {
+                Text("Manual").tag(PromptMode.manual)
+                Text("Automatic").tag(PromptMode.automatic)
+                Text("Follow Speech").tag(PromptMode.followSpeech)
+            }
+            if mode == .followSpeech {
+                NavigationLink("Voice Language") { VoiceLanguageView() }
+            }
+            Button {
+                if mode == .followSpeech { authorize = true } else { send() }
+            } label: {
+                Label("Send to Glasses", systemImage: "eyeglasses").font(.headline).frame(
+                    maxWidth: .infinity)
+            }.buttonStyle(.glassProminent).controlSize(.large)
+                .accessibilityIdentifier("send-script")
+                .disabled(controls != .start)
+        } footer: {
+            if let reason = controls.blocker {
+                Text(reason)
+            } else if model.state.prompt.script != nil {
+                Text("End the current script first.")
+            }
+        }
         .confirmationDialog("Follow Your Speech?", isPresented: $authorize, titleVisibility: .visible) {
             Button("Start with RayNeo") { send() }
         } message: {
@@ -240,53 +273,58 @@ struct ScriptView: View {
     private func send() {
         Task { await model.runtime.presentScript(script, mode: mode) }
     }
+}
 
-    private var controls: some View {
-        Section("Teleprompter") {
-            if prompt.phase == .playing || prompt.phase == .paused {
-                let paused = prompt.phase == .paused
-                LabeledContent(
-                    "Status", value: paused ? "Paused" : prompt.listening ? "Following Speech" : "Playing")
-                ProgressView(value: Double(prompt.position.highlight), total: Double(script.text.utf8.count))
-                    .accessibilityLabel("Reading position")
-                HStack {
-                    Button("Previous Line", systemImage: "backward.end.fill") {
-                        Task { await model.runtime.moveScript(forward: false) }
-                    }
-                    Spacer()
-                    Button(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill") {
-                        Task {
-                            if paused {
-                                await model.runtime.resumeScript()
-                            } else {
-                                await model.runtime.pauseScript()
-                            }
+struct ScriptControls: View {
+    @Environment(GlassesModel.self) private var model
+    let script: PromptScript
+
+    var body: some View {
+        let prompt = model.state.prompt
+        let controls = model.state.scriptControls()
+        if controls == .pauseAndEnd || controls == .resumeAndEnd {
+            let paused = controls == .resumeAndEnd
+            LabeledContent(
+                "Status", value: paused ? "Paused" : prompt.listening ? "Following Speech" : "Playing")
+            ProgressView(value: Double(prompt.position.highlight), total: Double(script.text.utf8.count))
+                .accessibilityLabel("Reading position")
+            HStack {
+                Button("Previous Line", systemImage: "backward.end.fill") {
+                    Task { await model.runtime.moveScript(forward: false) }
+                }
+                Spacer()
+                Button(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill") {
+                    Task {
+                        if paused {
+                            await model.runtime.resumeScript()
+                        } else {
+                            await model.runtime.pauseScript()
                         }
                     }
-                    Spacer()
-                    Button("Next Line", systemImage: "forward.end.fill") {
-                        Task { await model.runtime.moveScript(forward: true) }
-                    }
                 }
-                .buttonStyle(.glass)
-                .labelStyle(.iconOnly)
-                .controlSize(.large)
-            } else if prompt.phase == .transferring {
-                ProgressView("Sending script…", value: prompt.progress)
-            } else {
-                switch prompt.phase {
-                case .opening: ProgressView("Opening script…")
-                case .starting: ProgressView("Starting teleprompter…")
-                case .pausing: ProgressView("Pausing…")
-                case .resuming: ProgressView("Resuming…")
-                case .stopping: ProgressView("Ending script…")
-                default: ProgressView("Checking glasses…")
+                Spacer()
+                Button("Next Line", systemImage: "forward.end.fill") {
+                    Task { await model.runtime.moveScript(forward: true) }
                 }
             }
-            Button("End Script", systemImage: "stop.fill", role: .destructive) {
-                Task { await model.runtime.stopScript() }
+            .buttonStyle(.glass)
+            .labelStyle(.iconOnly)
+            .controlSize(.large)
+        } else if prompt.phase == .transferring {
+            ProgressView("Sending script…", value: prompt.progress)
+        } else {
+            switch prompt.phase {
+            case .opening: ProgressView("Opening script…")
+            case .starting: ProgressView("Starting teleprompter…")
+            case .pausing: ProgressView("Pausing…")
+            case .resuming: ProgressView("Resuming…")
+            case .stopping: ProgressView("Ending script…")
+            default: ProgressView("Checking glasses…")
             }
-            .disabled(prompt.phase == .stopping)
         }
+        Button("End Script", systemImage: "stop.fill", role: .destructive) {
+            Task { await model.runtime.stopScript() }
+        }
+        .disabled(controls == .ending)
     }
 }

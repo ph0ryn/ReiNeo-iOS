@@ -374,6 +374,10 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Find Nearby Glasses"].waitForExistence(timeout: 8))
         app.tabBars.buttons["Launcher"].tap()
         XCTAssertTrue(app.staticTexts["Connect Your Glasses"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["Crown Shortcuts"].exists)
+        XCTAssertFalse(app.buttons["Customize"].exists)
+        let quickActions = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'launcher-start-'"))
+        XCTAssertFalse(quickActions.firstMatch.exists)
         app.tabBars.buttons["Settings"].tap()
         let account = app.buttons["account"]
         XCTAssertTrue(account.waitForExistence(timeout: 3))

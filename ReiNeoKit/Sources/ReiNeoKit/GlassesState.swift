@@ -63,6 +63,8 @@ public struct GlassesState: Sendable, Equatable {
     public internal(set) var launcherShortcuts: LauncherShortcuts = .idle
     public internal(set) var pendingChange: DeviceChange?
     public internal(set) var accessory: AccessoryState = .disconnected
+    var microphoneOwner: AudioSession?
+    var microphoneInterrupted = false
     var bluetoothUnavailable = false
 
     public var canFindAccessory: Bool {

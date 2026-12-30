@@ -89,7 +89,7 @@ struct SpeechActivity: View {
     }
 }
 
-private struct SpeechIssue: View {
+struct SpeechIssue: View {
     @Environment(GlassesModel.self) private var model
     var body: some View {
         if let issue = model.state.speech.issue {
@@ -125,11 +125,16 @@ struct TranslationView: View {
     @Environment(GlassesModel.self) private var model
     private var preferences: SpeechPreferences { model.state.speech.preferences }
     private var options: CaptionSettings { preferences.translation }
+    private var controls: SessionControls { model.state.translationControls(captionsOnly: captionsOnly) }
 
     var body: some View {
         Form {
-            if let session = model.state.speech.translation {
-                live(session)
+            if let session = model.state.speech.translation, session.settings.captionsOnly == captionsOnly {
+                Section {
+                    LiveTranslationPanel(session: session)
+                } footer: {
+                    Text("Language and display changes apply to the next session.")
+                }
             } else {
                 Section {
                     Button {
@@ -142,9 +147,9 @@ struct TranslationView: View {
                     .accessibilityIdentifier(captionsOnly ? "start-captions" : "start-translation")
                     .buttonStyle(.glassProminent)
                     .controlSize(.large)
-                    .disabled(!ready)
+                    .disabled(controls != .start)
                 } footer: {
-                    if let reason { Text(reason) }
+                    if let reason = controls.blocker { Text(reason) }
                 }
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
@@ -219,74 +224,6 @@ struct TranslationView: View {
         .accessibilityIdentifier("sound-pickup")
     }
 
-    private var ready: Bool { reason == nil }
-    private var reason: String? {
-        let title = captionsOnly ? "Live Captions" : "Live Translation"
-        guard model.state.account.email != nil else { return "Sign in to RayNeo to use \(title)." }
-        guard model.connected else { return "Connect your glasses to use \(title)." }
-        if captionsOnly && model.state.account.voice == nil { return "Choose a voice language." }
-        guard captionsOnly ? preferences.allowCaptions : preferences.allowTranslation else {
-            return "Turn on Allow \(title) to get started."
-        }
-        guard model.info.supportsTranslation else { return "Waiting for \(title) support from your glasses." }
-        guard model.info.microphone == true else { return "Allow access to the glasses microphone." }
-        return nil
-    }
-
-    private func live(_ session: LiveTranslation) -> some View {
-        Section {
-            VStack(alignment: .leading, spacing: 14) {
-                Label(session.label, systemImage: session.phase == .paused ? "pause.circle.fill" : "waveform")
-                    .font(.headline).foregroundStyle(.blue)
-                if session.settings.captionsOnly {
-                    Text("Live Captions · \(languageName(session.settings.source))").font(.caption).foregroundStyle(
-                        .secondary)
-                } else {
-                    Text("\(languageName(session.settings.source)) → \(languageName(session.settings.target))")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                if let line = session.line {
-                    if !line.original.isEmpty {
-                        Text(line.original).foregroundStyle(session.settings.captionsOnly ? .primary : .secondary)
-                    }
-                    if !line.translation.isEmpty { Text(line.translation).font(.title3.weight(.medium)) }
-                }
-                Label(
-                    session.settings.direction == .ahead ? "In Front" : "All Around",
-                    systemImage: "mic"
-                ).font(.caption).foregroundStyle(.secondary)
-                HStack {
-                    if session.phase != .waitingForGlasses && session.phase != .unavailable {
-                        Button(
-                            session.phase == .paused ? "Resume" : "Pause",
-                            systemImage: session.phase == .paused ? "play.fill" : "pause.fill"
-                        ) {
-                            Task {
-                                if session.phase == .paused {
-                                    await model.runtime.resumeTranslation()
-                                } else {
-                                    await model.runtime.pauseTranslation()
-                                }
-                            }
-                        }.buttonStyle(.glass)
-                    }
-                    Button("End", systemImage: "stop.fill", role: .destructive) {
-                        Task { await model.runtime.stopTranslation() }
-                    }.buttonStyle(.glassProminent).tint(.red)
-                }
-                .controlSize(.large)
-            }.padding(.vertical, 8)
-        } footer: {
-            if session.settings.captionsOnly != captionsOnly {
-                Text(
-                    session.settings.captionsOnly
-                        ? "End Live Captions to start translation." : "End translation to start Live Captions.")
-            } else {
-                Text("Language and display changes apply to the next session.")
-            }
-        }
-    }
-
     private func languageRow(source: Bool) -> some View {
         let name = source ? "From" : "To"
         let selection = source ? options.source : options.target
@@ -318,6 +255,74 @@ struct TranslationView: View {
         settings.target = options.source
         settings.source = options.target
         model.speechPreference(\.translation).wrappedValue = settings
+    }
+}
+
+struct SpeechSessionButtons: View {
+    let controls: SessionControls
+    let pause: () async -> Void
+    let resume: () async -> Void
+    let end: () async -> Void
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { buttons }
+            VStack(alignment: .leading, spacing: 12) { buttons }
+        }
+        .controlSize(.large)
+    }
+
+    @ViewBuilder private var buttons: some View {
+        if controls == .resumeAndEnd {
+            Button("Resume", systemImage: "play.fill") { Task { await resume() } }
+                .buttonStyle(.glass)
+        } else if controls == .pauseAndEnd {
+            Button("Pause", systemImage: "pause.fill") { Task { await pause() } }
+                .buttonStyle(.glass)
+        }
+        Button("End", systemImage: "stop.fill", role: .destructive) { Task { await end() } }
+            .buttonStyle(.glassProminent).tint(.red)
+    }
+}
+
+struct LiveTranslationPanel: View {
+    @Environment(GlassesModel.self) private var model
+    let session: LiveTranslation
+    var compact = false
+
+    var body: some View {
+        let controls = model.state.translationControls(captionsOnly: session.settings.captionsOnly)
+        let buttons = SpeechSessionButtons(
+            controls: controls,
+            pause: { await model.runtime.pauseTranslation() },
+            resume: { await model.runtime.resumeTranslation() },
+            end: { await model.runtime.stopTranslation() })
+        VStack(alignment: .leading, spacing: 14) {
+            Label(session.label, systemImage: controls == .resumeAndEnd ? "pause.circle.fill" : "waveform")
+                .font(.headline).foregroundStyle(.blue)
+            if compact { buttons }
+            if session.settings.captionsOnly {
+                Text("Live Captions · \(languageName(session.settings.source))").font(.caption).foregroundStyle(
+                    .secondary)
+            } else {
+                Text("\(languageName(session.settings.source)) → \(languageName(session.settings.target))")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let line = session.line {
+                if !line.original.isEmpty {
+                    Text(line.original).foregroundStyle(session.settings.captionsOnly ? .primary : .secondary)
+                        .lineLimit(compact ? 2 : nil)
+                }
+                if !line.translation.isEmpty {
+                    Text(line.translation).font(.title3.weight(.medium)).lineLimit(compact ? 2 : nil)
+                }
+            }
+            Label(
+                session.settings.direction == .ahead ? "In Front" : "All Around",
+                systemImage: "mic"
+            ).font(.caption).foregroundStyle(.secondary)
+            if !compact { buttons }
+        }.padding(.vertical, 8)
     }
 }
 

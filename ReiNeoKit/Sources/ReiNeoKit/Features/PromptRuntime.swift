@@ -60,12 +60,7 @@ extension GlassesRuntime {
     }
 
     private var promptVoiceBlocker: String? {
-        guard state.account.email != nil, state.account.voice != nil else {
-            return "Sign in and choose a voice language to follow speech."
-        }
-        guard state.info.microphone == true, state.info.model != nil else {
-            return "Allow microphone access on your glasses."
-        }
+        if let reason = state.scriptVoiceRequirement { return reason }
         guard let audio, audio.owner == nil, !audio.interrupted else {
             return "Another feature is using the microphone."
         }

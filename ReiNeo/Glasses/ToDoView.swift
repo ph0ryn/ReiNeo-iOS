@@ -164,7 +164,7 @@ struct ToDoView: View {
         if !selection.insert(id).inserted { selection.remove(id) }
     }
 
-    private struct Editor: View {
+    struct Editor: View {
         @Environment(GlassesModel.self) private var model
         @Environment(\.dismiss) private var dismiss
         @State private var draft: ToDoDraft
@@ -189,13 +189,14 @@ struct ToDoView: View {
                         Toggle("Important", systemImage: "star", isOn: $important)
                     }
                     .disabled(saving)
-                    if saving {
+                    if saving || model.state.toDos.busy {
                         ProgressView("Checking your glasses…")
-                    } else if let failure {
-                        Text(failure).foregroundStyle(.red)
-                        if model.connected && !model.state.toDos.loaded {
+                    } else {
+                        if let failure { Text(failure).foregroundStyle(.red) }
+                        if !model.connected {
+                            Text("Reconnect your glasses to save this to-do.")
+                        } else if !model.state.toDos.loaded {
                             Button("Reload To-Dos") { Task { await model.runtime.loadToDos() } }
-                                .disabled(model.state.toDos.busy)
                         }
                     }
                 }
@@ -225,10 +226,16 @@ struct ToDoView: View {
                         }
                         .disabled(
                             title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !model.connected
-                                || saving || model.state.toDos.busy || !model.state.toDos.loaded)
+                                || saving || model.state.toDos.busy || model.state.schedule.busy
+                                || !model.state.toDos.loaded)
                     }
                 }
                 .onAppear { typing = true }
+                .task(id: model.connected) {
+                    if model.connected && !model.state.toDos.loaded && !model.state.toDos.busy {
+                        await model.runtime.loadToDos()
+                    }
+                }
             }
             .presentationDetents([.medium, .large])
             .interactiveDismissDisabled(saving)

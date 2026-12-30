@@ -24,10 +24,38 @@ extension MuseState {
     }
 }
 
+struct MuseLinkControl: View {
+    @Environment(GlassesModel.self) private var model
+    @State private var allowLink = false
+    var compact = false
+
+    var body: some View {
+        let allowed = model.state.muse.allowed
+        Toggle(
+            compact ? "Link" : "Allow Muse Link",
+            isOn: Binding(
+                get: { allowed },
+                set: { enabled in
+                    if enabled { allowLink = true } else { Task { await model.runtime.allowMuse(false) } }
+                })
+        )
+        .accessibilityLabel("Allow Muse Link")
+        .accessibilityIdentifier("allow-muse")
+        .disabled(!allowed && !(model.connected && model.info.supportsMuse))
+        .alert("Allow Muse Link?", isPresented: $allowLink) {
+            Button("Cancel", role: .cancel) {}
+            Button("Allow") { Task { await model.runtime.allowMuse(true) } }
+        } message: {
+            Text(
+                "These glasses can connect to api.muse.ai and hatch.metaaivm.com through this iPhone, including over cellular and while locked. Voice input has a separate switch."
+            )
+        }
+    }
+}
+
 struct MuseView: View {
     @Environment(GlassesModel.self) private var model
     @Environment(\.scenePhase) private var scene
-    @State private var allowLink = false
     @State private var allowVoice = false
     @State private var enterToken = false
 
@@ -39,16 +67,7 @@ struct MuseView: View {
     var body: some View {
         Form {
             Section {
-                Toggle(
-                    "Allow Muse Link",
-                    isOn: Binding(
-                        get: { muse.allowed },
-                        set: { enabled in
-                            if enabled { allowLink = true } else { Task { await model.runtime.allowMuse(false) } }
-                        })
-                )
-                .accessibilityIdentifier("allow-muse")
-                .disabled(!muse.allowed && !supported)
+                MuseLinkControl()
                 if linked {
                     LabeledContent("Glasses Service", value: muse.service)
                     LabeledContent("iPhone Relay", value: muse.summary)
@@ -86,14 +105,6 @@ struct MuseView: View {
         }
         .onChange(of: linked) { _, connected in
             if !connected { enterToken = false }
-        }
-        .alert("Allow Muse Link?", isPresented: $allowLink) {
-            Button("Cancel", role: .cancel) {}
-            Button("Allow") { Task { await model.runtime.allowMuse(true) } }
-        } message: {
-            Text(
-                "These glasses can connect to api.muse.ai and hatch.metaaivm.com through this iPhone, including over cellular and while locked. Voice input has a separate switch."
-            )
         }
         .alert("Allow Muse Voice Input?", isPresented: $allowVoice) {
             Button("Cancel", role: .cancel) {}
