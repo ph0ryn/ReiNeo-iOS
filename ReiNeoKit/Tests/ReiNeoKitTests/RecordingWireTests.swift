@@ -19,6 +19,24 @@ struct RecordingWireTests {
         #expect(throws: WireError.self) { try RecordingInventory(query) }
     }
 
+    @Test func invalidInventoriesCannotCertifyAnEmptyBacklogOrDoubleCountRecordings() throws {
+        for body in [
+            #"{"action":2,"total_items":false,"hasPendingData":false,"items":[]}"#,
+            #"{"action":2,"total_items":0,"hasPendingData":"unknown","items":[]}"#,
+            #"{"action":2,"total_items":0,"items":[]}"#,
+            #"{"action":2,"total_items":1,"items":[{"uuid":"file","offlineSize":true}]}"#,
+            #"{"action":2,"total_items":2,"items":[{"uuid":"x","offlineSize":4},{"uuid":"x","offlineSize":4}]}"#,
+        ] {
+            #expect(throws: WireError.self) { try RecordingInventory(Message(type: 12, text: body)) }
+        }
+        let page = Message(type: 12, text: #"{"action":2,"total_items":3,"items":[{"uuid":"x","offlineSize":4}]}"#)
+        let inventory = try RecordingInventory(page)
+        #expect(inventory.pending && inventory.total == 3 && inventory.bytes == nil)
+        let busy = Message(type: 12, text: #"{"action":2,"total_items":0,"hasPendingData":true,"items":[]}"#)
+        let partial = try RecordingInventory(busy)
+        #expect(partial.pending && partial.bytes == nil)
+    }
+
     @Test func startAndStopInterpretTheSameCodeDifferently() throws {
         let start = try RecordingStart(
             Message(

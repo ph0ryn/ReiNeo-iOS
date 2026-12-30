@@ -52,6 +52,57 @@ struct RecordingRuntimeTests {
         #expect(try await g.runtime.recordings.list().isEmpty)
     }
 
+    @Test func eachInventoryCheckSuspendsThePreviousPermissionForUnmarkedAudio() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let g = try await setup()
+        try await g.receive(14, idle.encoded)
+        try await g.receive(14, begin.encoded)
+        try await wait(g, for: .recording)
+        #expect(await g.runtime.state.recording.inventory == nil)
+        let unmarked = Message(type: 3, text: #"{"uuid":"g"}"#, data: opusSilence)
+        try await g.receive(14, unmarked.encoded)
+        try await g.receive(14, sample.encoded)
+        try await g.receive(14, idle.encoded)
+        try await g.receive(14, unmarked.encoded)
+        await g.runtime.checkRecordings()
+        await g.runtime.checkRecordings()
+        #expect(await g.runtime.state.recording.inventory == nil)
+        try await g.receive(14, unmarked.encoded)
+        try await g.receive(14, Message(type: 12, text: #"{"action":2,"items":[]}"#).encoded)
+        #expect(await g.runtime.state.recording.inventory == nil)
+        try await g.receive(14, unmarked.encoded)
+        try await g.receive(14, end.encoded)
+        try await wait(g, for: .idle)
+        let requests = try await g.messages(on: 14).filter { $0.type == 12 }
+        #expect(try requests == [RecordingWire.inventory(), RecordingWire.inventory()])
+        #expect(try await g.runtime.recordings.list().first?.duration == 0.04)
+    }
+
+    @Test func inventoryTimeoutCanBeRetriedWithoutInterruptingARecording() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let g = try await setup()
+        try await g.receive(14, begin.encoded)
+        try await wait(g, for: .recording)
+        #expect(await g.runtime.state.recording.inventoryRead == .checking)
+        await g.runtime.inventoryExpired()
+        guard case .failed = await g.runtime.state.recording.inventoryRead else {
+            Issue.record("Expected a recording list error")
+            return
+        }
+        #expect(await g.runtime.state.recording.phase == .recording)
+        try await g.receive(14, sample.encoded)
+        await g.runtime.checkRecordings()
+        try await g.receive(14, idle.encoded)
+        await g.runtime.inventoryExpired()
+        #expect(await g.runtime.state.recording.inventory?.pending == false)
+        await g.runtime.checkRecordings()
+        await g.runtime.handle(.closed(g.id, "Lost connection"))
+        try await wait(g, for: .idle)
+        await g.runtime.inventoryExpired()
+        #expect(await g.runtime.state.recording.inventoryRead == .idle)
+        #expect(try await g.runtime.recordings.list().first?.duration == 0.02)
+    }
+
     @Test func staleDamagedPacketsDontInterruptANewRecordingOrHideMissingAudio() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let g = try await setup()

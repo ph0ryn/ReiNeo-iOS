@@ -89,8 +89,21 @@ struct RecordingsView: View {
             }
             if model.connected {
                 Section {
-                    if let inventory = state.inventory {
-                        LabeledContent("Offline Recordings", value: String(inventory.total))
+                    switch state.inventoryRead {
+                    case .idle: EmptyView()
+                    case .checking:
+                        HStack(spacing: 12) {
+                            ProgressView()
+                            Text("Checking glasses…").foregroundStyle(.secondary)
+                        }
+                    case .failed(let reason):
+                        Label(reason, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                    case .received(let inventory):
+                        if inventory.pending && inventory.total == 0 {
+                            Label("Pending recording data", systemImage: "waveform")
+                        } else {
+                            LabeledContent("Offline Recordings", value: String(inventory.total))
+                        }
                         if inventory.pending, let size = inventory.bytes {
                             LabeledContent("On Glasses", value: size.formatted(.byteCount(style: .file)))
                         }
@@ -98,6 +111,7 @@ struct RecordingsView: View {
                     Button("Check Glasses", systemImage: "arrow.clockwise") {
                         Task { await model.runtime.checkRecordings() }
                     }
+                    .disabled(state.inventoryRead == .checking)
                 } footer: {
                     Text("Checking your glasses leaves their recordings in place.")
                 }

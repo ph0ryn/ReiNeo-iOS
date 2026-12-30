@@ -4,11 +4,18 @@ public struct RecordingState: Sendable, Equatable {
     public enum Phase: Sendable, Equatable {
         case idle, preparing, starting, recording, pausing, paused, resuming, stopping
     }
+    public enum InventoryRead: Sendable, Equatable {
+        case idle, checking, received(RecordingInventory), failed(String)
+    }
     public internal(set) var phase: Phase = .idle
     public internal(set) var allowFromGlasses = false
     public internal(set) var seconds = 0
     public internal(set) var markers = 0
-    public internal(set) var inventory: RecordingInventory?
+    public internal(set) var inventoryRead: InventoryRead = .idle
+    public var inventory: RecordingInventory? {
+        if case .received(let result) = inventoryRead { return result }
+        return nil
+    }
     public internal(set) var pendingSaves = 0
     public internal(set) var revision = 0
     public internal(set) var issue: String?
@@ -60,8 +67,31 @@ extension GlassesRuntime {
     }
 
     public func checkRecordings() {
-        guard state.connection.ready else { return }
-        sendSpeech(14, on: .ble, try RecordingWire.inventory())
+        guard state.connection.ready, inventoryCheck == nil else { return }
+        // An earlier empty list cannot identify unmarked audio on a new recording.
+        state.recording.inventoryRead = .checking
+        guard sendSpeech(14, on: .ble, try RecordingWire.inventory()) != nil else {
+            finishInventoryCheck(.failed("Couldn’t request the recording list."))
+            publish()
+            return
+        }
+        inventoryCheck = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(8)) } catch { return }
+            await self?.inventoryExpired()
+        }
+        publish()
+    }
+
+    func inventoryExpired() {
+        guard !Task.isCancelled, inventoryCheck != nil else { return }
+        finishInventoryCheck(.failed("Your glasses didn’t return the recording list."))
+        publish()
+    }
+
+    func finishInventoryCheck(_ result: RecordingState.InventoryRead) {
+        inventoryCheck?.cancel()
+        inventoryCheck = nil
+        state.recording.inventoryRead = result
     }
 
     public func deleteRecording(_ id: UUID) async throws {
@@ -308,7 +338,12 @@ extension GlassesRuntime {
                 for packet in batch.individualPackets { forwardAudio(packet, from: recording.audio) }
             }
         case 12:
-            state.recording.inventory = try RecordingInventory(message)
+            do {
+                finishInventoryCheck(.received(try RecordingInventory(message)))
+            } catch {
+                finishInventoryCheck(.failed("Couldn’t read the recording list from your glasses."))
+                throw error
+            }
         case 5, 7:
             checkRecordings()
         case 6:

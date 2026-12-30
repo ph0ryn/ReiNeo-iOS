@@ -53,6 +53,7 @@ public actor GlassesRuntime {
     var prompter: PromptSession?
     public nonisolated let recordings: RecordingLibrary
     var recording: RecordingSession?
+    var inventoryCheck: Task<Void, Never>?
     var lifeLog: LifeLogSession?
     var answers: AnswerSession?
     var rewind: RewindSession?
@@ -613,7 +614,7 @@ public actor GlassesRuntime {
         lastCaptionPackets = nil
         state.speech.setup = CaptionSetup()
         interruptRecording()
-        state.recording.inventory = nil
+        finishInventoryCheck(.idle)
         disconnectPrompt()
         disconnectWalk()
         disconnectMuse()

@@ -7,20 +7,23 @@ public struct RecordingInventory: Sendable, Equatable {
 
     init(_ message: Message) throws {
         let body = try message.object()
-        guard message.type == 12, body["action"] as? Int == 2,
-            let total = body["total_items"] as? Int, total >= 0,
+        let hasPending = body.flag("hasPendingData")
+        guard message.type == 12, body.integer("action") == 2,
+            let total = body.integer("total_items"), total >= 0,
+            hasPending != nil || (total > 0 && body["hasPendingData"] == nil),
             let items = body["items"] as? [[String: Any]], items.count <= total
         else { throw WireError.malformed }
         self.total = total
-        pending = total > 0 || body.flag("hasPendingData") == true
+        pending = total > 0 || hasPending == true
         var sum: Int64 = 0
+        var ids = Set<String>()
         for item in items {
-            guard let id = item["uuid"] as? String, !id.isEmpty,
-                let length = item["offlineSize"] as? Int64, length >= 0, length <= Int64.max - sum
+            guard let id = item["uuid"] as? String, !id.isEmpty, ids.insert(id).inserted,
+                let length = item.integer("offlineSize"), length >= 0, Int64(length) <= Int64.max - sum
             else { throw WireError.malformed }
-            sum += length
+            sum += Int64(length)
         }
-        bytes = items.count == total ? sum : nil
+        bytes = items.count == total && (total > 0 || !pending) ? sum : nil
     }
 }
 
