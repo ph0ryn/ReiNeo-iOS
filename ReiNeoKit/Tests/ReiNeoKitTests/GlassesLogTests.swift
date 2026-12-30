@@ -4,10 +4,6 @@ import Testing
 @testable import ReiNeoKit
 
 extension GlassesRuntime {
-    fileprivate func captureRelayInputs(_ writer: AsyncStream<RelayInput>.Continuation) {
-        recorder = writer
-    }
-
     fileprivate var logWindow: (id: UUID, expires: ContinuousClock.Instant)? {
         guard let logJob else { return nil }
         return (logJob.id, logJob.expires)

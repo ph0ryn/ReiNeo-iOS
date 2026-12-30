@@ -78,12 +78,7 @@ public actor GlassesRuntime {
     var shortcutSequence: UInt32 = 0
     var networkRequests: [String: ForwardedRequest] = [:]
     var notificationCheck: Task<Void, Never>?
-    var macPreferences: RelayPreferences?
-    var macGeneration = UUID()
-    var remoteControl = RelayControl()
-    var recorder: AsyncStream<RelayInput>.Continuation?
-    var droppedRecords = 0
-    var recorderQueueDepth = 0
+    let macRelay = MacRelay()
 
     public init() {
         defaults = .standard

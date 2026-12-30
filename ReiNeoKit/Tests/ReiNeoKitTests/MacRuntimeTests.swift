@@ -1,9 +1,49 @@
 import Foundation
+import Synchronization
 import Testing
 
 @testable import ReiNeoKit
 
+extension GlassesRuntime {
+    func captureRelayInputs(_ writer: AsyncStream<RelayInput>.Continuation) {
+        macRelay.attach(writer)
+    }
+
+    fileprivate func saturateRelay(_ id: UUID) {
+        let input = RelayInput.bytes(id, .ble, .received, Data([1]), .now)
+        for _ in 0..<4098 { record(input) }
+        record(.glasses(nil, false))
+        consumedRecords(32)
+        record(input)
+    }
+}
+
 struct MacRuntimeTests {
+    @Test func droppingTheRuntimeFinishesItsRecorderAfterAllQueuedEvents() async {
+        final class Termination: Sendable { let observed = Mutex(false) }
+        let termination = Termination()
+        let (stream, writer) = AsyncStream<RelayInput>.makeStream()
+        writer.onTermination = { _ in termination.observed.withLock { $0 = true } }
+        var runtime: GlassesRuntime? = GlassesRuntime()
+        await runtime?.captureRelayInputs(writer)
+        await runtime?.saturateRelay(UUID())
+        #expect(await runtime?.state.mac.missed == 2)
+        runtime = nil
+        #expect(termination.observed.withLock { $0 })
+        writer.finish()
+        var events: [String] = []
+        for await input in stream {
+            switch input {
+            case .bytes: events.append("data")
+            case .gap(let count): events.append("gap \(count)")
+            case .glasses(nil, false): events.append("disconnected")
+            default: Issue.record("Unexpected recorder input")
+            }
+        }
+        #expect(events.count == 4099)
+        #expect(events.suffix(3) == ["gap 2", "disconnected", "data"])
+    }
+
     @Test func aSplitReplyDoesNotIncludeAnAdjacentPushFromTheSameBus() throws {
         let id = UUID()
         var window = ReplyWindow()

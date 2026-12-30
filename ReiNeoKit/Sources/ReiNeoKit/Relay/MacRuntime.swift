@@ -34,10 +34,65 @@ enum RelayInput: Sendable {
     case foreground, clear, retry
 }
 
+/// Synchronous side of Mac Link, confined to the runtime. The agent drains its stream independently.
+final class MacRelay {
+    private(set) var preferences: RelayPreferences?
+    private(set) var generation = UUID()
+    private var control = RelayControl()
+    private var recorder: AsyncStream<RelayInput>.Continuation?
+    private var dropped = 0
+    private var queued = 0
+
+    func attach(_ writer: AsyncStream<RelayInput>.Continuation) {
+        recorder?.finish()
+        recorder = writer
+    }
+
+    deinit { recorder?.finish() }
+
+    func configure(_ prefs: RelayPreferences?, state: inout MacState) {
+        preferences = prefs
+        generation = UUID()
+        state.address = prefs?.config.address
+        state.port = prefs?.config.port
+        state.control = prefs?.control == true
+        state.logs = prefs?.logs == true
+        state.error = nil
+        state.status = state.enabled ? .connecting : .off
+        record(.configure(generation, prefs), state: &state)
+    }
+
+    func accept(_ command: RelayCommand, generation: UUID, active: UUID?, mfi: Bool) -> CommandResult {
+        guard generation == self.generation else { return .stale }
+        guard preferences?.control == true else { return .disabled }
+        return control.accept(command, active: active, mfi: mfi)
+    }
+
+    func record(_ item: RelayInput, state: inout MacState) {
+        guard let recorder else { return }
+        // Never discard a permission change or connection boundary under load.
+        if case .bytes = item {
+            guard queued < 4096 else {
+                dropped += 1
+                state.missed += 1
+                return
+            }
+            queued += 1
+        }
+        if dropped != 0 {
+            recorder.yield(.gap(dropped))
+            dropped = 0
+        }
+        recorder.yield(item)
+    }
+
+    func consumed(_ count: Int) { queued -= count }
+}
+
 extension GlassesRuntime {
     func startRecorder() {
         let (stream, writer) = AsyncStream<RelayInput>.makeStream()
-        recorder = writer
+        macRelay.attach(writer)
         let agent = RelayAgent(runtime: self)
         Task { await agent.process(stream) }
         do {
@@ -54,25 +109,8 @@ extension GlassesRuntime {
         } catch { report("Couldn’t load Mac Link. " + error.localizedDescription) }
     }
 
-    func record(_ item: RelayInput) {
-        guard let recorder else { return }
-        // Never discard a permission change or connection boundary under load.
-        if case .bytes = item {
-            guard recorderQueueDepth < 4096 else {
-                droppedRecords += 1
-                state.mac.missed += 1
-                return
-            }
-            recorderQueueDepth += 1
-        }
-        if droppedRecords != 0 {
-            recorder.yield(.gap(droppedRecords))
-            droppedRecords = 0
-        }
-        recorder.yield(item)
-    }
-
-    func consumedRecords(_ count: Int) { recorderQueueDepth -= count }
+    func record(_ item: RelayInput) { macRelay.record(item, state: &state.mac) }
+    func consumedRecords(_ count: Int) { macRelay.consumed(count) }
 
     public func configureMac(_ data: Data) throws {
         guard data.count <= 4096 else { throw RelayError.invalidPacket }
@@ -81,13 +119,13 @@ extension GlassesRuntime {
     }
 
     public func updateMac(address: String, port: UInt16) throws {
-        guard let old = macPreferences else { throw RelayError.invalidKey }
+        guard let old = macRelay.preferences else { throw RelayError.invalidKey }
         let config = try RelayConfig(address: address, port: port, key: old.config.key)
         try saveMac(.init(config: config, control: false, logs: false))
     }
 
     public func allowMac(control: Bool, logs: Bool) throws {
-        guard var prefs = macPreferences else { throw RelayError.invalidKey }
+        guard var prefs = macRelay.preferences else { throw RelayError.invalidKey }
         prefs.control = control
         prefs.logs = logs
         try saveMac(prefs)
@@ -107,21 +145,13 @@ extension GlassesRuntime {
     }
 
     @discardableResult func applyMac(_ prefs: RelayPreferences?) -> UUID {
-        if prefs?.continuesLogging(from: macPreferences) != true {
+        if prefs?.continuesLogging(from: macRelay.preferences) != true {
             logJob?.revokeForwarding()
         }
-        macPreferences = prefs
-        macGeneration = UUID()
-        state.mac.address = prefs?.config.address
-        state.mac.port = prefs?.config.port
-        state.mac.control = prefs?.control == true
-        state.mac.logs = prefs?.logs == true
-        state.mac.error = nil
-        state.mac.status = state.mac.enabled ? .connecting : .off
-        record(.configure(macGeneration, prefs))
+        macRelay.configure(prefs, state: &state.mac)
         notifyMac()
         publish()
-        return macGeneration
+        return macRelay.generation
     }
 
     func notifyMac() {
@@ -131,12 +161,10 @@ extension GlassesRuntime {
     }
 
     func performRemote(_ command: RelayCommand, generation: UUID) -> CommandResult {
-        guard generation == macGeneration else { return .stale }
-        guard state.mac.control else { return .disabled }
         let available: Bool
         if case .connected = state.accessory { available = true } else { available = false }
-        let result = remoteControl.accept(
-            command, active: state.connection.ready ? device?.id : nil, mfi: available)
+        let result = macRelay.accept(
+            command, generation: generation, active: state.connection.ready ? device?.id : nil, mfi: available)
         if result == .accepted {
             record(.command(command))
             request(.write(command.connection, command.link, command.bytes))
@@ -145,7 +173,7 @@ extension GlassesRuntime {
     }
 
     func updateMacStatus(_ status: MacState.Status, stats: LogStatistics?, issue: String?, generation: UUID) {
-        guard generation == macGeneration else { return }
+        guard generation == macRelay.generation else { return }
         let previous = state.mac
         state.mac.status = status
         if let stats { state.mac.stats = stats }
