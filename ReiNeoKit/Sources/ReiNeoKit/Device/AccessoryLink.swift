@@ -124,7 +124,7 @@ final class AccessoryLink: NSObject {
         case .absent:
             close()
             attempts = 0
-            events.yield(.accessory(target.id, pickerMessage.map(AccessoryState.unavailable) ?? .disconnected))
+            events.yield(.accessory(target.id, pickerMessage.map(AccessoryState.unavailable) ?? .notFound))
         case .ambiguous:
             close()
             events.yield(.accessory(target.id, .unavailable("Disconnect other accessories with the same name.")))

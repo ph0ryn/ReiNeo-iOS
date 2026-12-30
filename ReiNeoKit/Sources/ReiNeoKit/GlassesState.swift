@@ -38,6 +38,7 @@ public struct GlassesState: Sendable, Equatable {
     public internal(set) var connection: Connection = .unpaired
     public internal(set) var discovery: Discovery = .idle
     public internal(set) var systemSetup: SystemSetup = .unavailable
+    public internal(set) var hasClassicIdentifier: Bool?
     public internal(set) var delivery = DeliveryReport()
     public internal(set) var info = GlassesInfo()
     public internal(set) var dashboard = DashboardState()

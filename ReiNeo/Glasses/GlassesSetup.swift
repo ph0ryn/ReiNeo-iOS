@@ -21,7 +21,20 @@ final class GlassesSetup {
     var canBrowseAuthorized: Bool { CBManager.authorization == .allowedAlways }
 
     func observeAccess() {
-        if session == nil { activate() }
+        if let session, activated {
+            reconcileAccess(in: session)
+        } else if session == nil {
+            activate()
+        }
+    }
+
+    private func reconcileAccess(in session: ASAccessorySession) {
+        let accessories = session.accessories.filter { $0.state == .authorized }
+        let authorized = Set(accessories.compactMap(\.bluetoothIdentifier))
+        let classic = Set(
+            accessories.filter { $0.bluetoothTransportBridgingIdentifier?.isEmpty == false }
+                .compactMap(\.bluetoothIdentifier))
+        Task { await runtime.reconcileSystemAccessories(authorized, withClassicIdentifier: classic) }
     }
 
     func activateIfNeeded(_ state: SystemSetup) {
@@ -66,8 +79,11 @@ final class GlassesSetup {
         }
         let current = ASAccessorySession()
         session = current
-        current.activate(on: .main) { [weak self] event in
-            MainActor.assumeIsolated { self?.handle(event) }
+        current.activate(on: .main) { [weak self, weak current] event in
+            MainActor.assumeIsolated {
+                guard let self, let current, current === self.session else { return }
+                self.handle(event)
+            }
         }
     }
 
@@ -131,15 +147,14 @@ final class GlassesSetup {
             if showing {
                 present(session)
             } else {
-                let authorized = Set(
-                    session.accessories.filter { $0.state == .authorized }.compactMap(\.bluetoothIdentifier))
-                Task { await runtime.reconcileSystemAccessories(authorized) }
+                reconcileAccess(in: session)
             }
         case .pickerDidPresent:
             activationDeadline?.cancel()
         case .migrationComplete:
             if let migration, isAuthorized(migration, in: session) { finishMigration(authorized: true) }
         case .accessoryAdded, .accessoryChanged:
+            if !showing, event.accessory?.state == .authorized { reconcileAccess(in: session) }
             guard migration == nil, showing, setup == nil, let item = event.accessory,
                 item.state == .awaitingAuthorization
                     || (item.state == .authorized && event.eventType == .accessoryAdded),

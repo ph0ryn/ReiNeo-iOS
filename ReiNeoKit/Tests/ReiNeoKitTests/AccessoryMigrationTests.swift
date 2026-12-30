@@ -63,6 +63,28 @@ struct AccessoryMigrationTests {
         #expect(await connections(next).isEmpty)
     }
 
+    @Test func aClassicIdentifierBelongsOnlyToTheAuthorizedPairAndDoesNotProveAnMFiLink() async throws {
+        defer { clean() }
+        let current = try runtime()
+        let g = ConnectedGlasses(runtime: current, peer: peer)
+        try await g.connect()
+        let other = UUID()
+        await current.confirmSystemAccessory(peer.id)
+        #expect(await current.state.hasClassicIdentifier == nil)
+        await current.reconcileSystemAccessories([peer.id, other], withClassicIdentifier: [other])
+        #expect(await current.state.hasClassicIdentifier == false)
+        await current.handle(.accessory(g.id, .notFound))
+        #expect(await current.state.accessory.canPair)
+        await current.reconcileSystemAccessories([peer.id], withClassicIdentifier: [peer.id])
+        #expect(await current.state.hasClassicIdentifier == true)
+        #expect(await current.state.accessory == .notFound)
+        #expect(await !current.state.mfiVerified)
+        #expect(await current.state.connection.ready)
+        await current.systemAccessoryRemoved(peer.id)
+        #expect(await current.state.hasClassicIdentifier == nil)
+        #expect(await current.state.systemSetup == .authorizationRequired)
+    }
+
     @Test func migrationWaitsForThePickerBeforeBluetoothAndUsesTheConfirmedPeripheralOnly() async throws {
         defer { clean() }
         try await request()

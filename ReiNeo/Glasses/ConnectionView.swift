@@ -10,6 +10,9 @@ struct ConnectionView: View {
             Section {
                 Label("Added to iOS Accessories", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
+                if let reported = model.state.hasClassicIdentifier {
+                    LabeledContent("Bluetooth Classic ID", value: reported ? "Available" : "Not reported")
+                }
             } footer: {
                 Text("Keep Bluetooth on. After restarting iPhone, unlock it once to allow background reconnection.")
             }
@@ -65,6 +68,7 @@ struct ConnectionView: View {
             Section {
                 switch model.state.accessory {
                 case .disconnected: LabeledContent("Connection", value: "Not connected")
+                case .notFound: LabeledContent("Connection", value: "Not available")
                 case .authenticating: ProgressView("Waiting for iOS authentication…")
                 case .unavailable(let reason): Text(reason).foregroundStyle(.secondary)
                 case .opening: ProgressView("Opening session…")
@@ -81,9 +85,15 @@ struct ConnectionView: View {
             } header: {
                 Text("MFi Accessory")
             } footer: {
-                Text(
-                    "ReiNeo uses Bluetooth LE for everyday controls. A compatible MFi session adds a second connection for data transfers."
-                )
+                if model.state.accessory == .notFound {
+                    Text(
+                        "iOS hasn’t made an MFi accessory available for these glasses. Bluetooth LE remains connected. Use Find Accessory when the glasses are ready to pair."
+                    )
+                } else {
+                    Text(
+                        "ReiNeo uses Bluetooth LE for everyday controls. A compatible MFi session adds a second connection for data transfers."
+                    )
+                }
             }
             if model.connected {
                 GlassesNetworkControls()

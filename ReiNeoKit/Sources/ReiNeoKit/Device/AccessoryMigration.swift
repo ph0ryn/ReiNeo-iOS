@@ -21,6 +21,7 @@ extension GlassesRuntime {
     /// Migration has to be presented before this process creates a CBCentralManager.
     /// A Bluetooth restoration launch must never wait for a scene or an onscreen picker.
     func restoreSystemSetup(_ saved: Registration, allowMigration: Bool) {
+        state.hasClassicIdentifier = nil
         guard saved.confirmed else {
             state.systemSetup = .unavailable
             return
@@ -97,14 +98,23 @@ extension GlassesRuntime {
         publish()
     }
 
-    public func reconcileSystemAccessories(_ authorized: Set<UUID>) {
-        guard let registeredPeer, state.systemSetup == .managed, !authorized.contains(registeredPeer) else {
+    public func reconcileSystemAccessories(
+        _ authorized: Set<UUID>, withClassicIdentifier classic: Set<UUID> = []
+    ) {
+        guard let registeredPeer, state.systemSetup == .managed else { return }
+        guard authorized.contains(registeredPeer) else {
+            systemAccessoryRemoved(registeredPeer)
             return
         }
-        systemAccessoryRemoved(registeredPeer)
+        // An iOS bridging identifier says nothing about EASession availability.
+        let reported = classic.contains(registeredPeer)
+        guard state.hasClassicIdentifier != reported else { return }
+        state.hasClassicIdentifier = reported
+        publish()
     }
 
     func requireSystemAuthorization(_ id: UUID) {
+        state.hasClassicIdentifier = nil
         defaults.set(id.uuidString, forKey: Self.revokedAccessory)
         defaults.removeObject(forKey: Self.systemAccessory)
         state.systemSetup = .authorizationRequired

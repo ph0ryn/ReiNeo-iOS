@@ -2,6 +2,7 @@ import Foundation
 
 public enum AccessoryState: Equatable, Sendable {
     case disconnected
+    case notFound
     case authenticating
     case opening(String)
     case connected(String)
@@ -9,7 +10,7 @@ public enum AccessoryState: Equatable, Sendable {
 
     public var canPair: Bool {
         switch self {
-        case .disconnected, .unavailable: true
+        case .disconnected, .notFound, .unavailable: true
         case .authenticating, .opening, .connected: false
         }
     }
