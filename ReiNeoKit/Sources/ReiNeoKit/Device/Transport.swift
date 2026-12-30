@@ -34,6 +34,7 @@ enum LinkEvent: Sendable {
     case written(UUID, Link, Data, receipt: UInt16? = nil)
     case location(UUID, WalkLocationEvent)
     case completionExpired(SpeechCompletion)
+    case clockChanged
     case diagnostic(String)
 }
 

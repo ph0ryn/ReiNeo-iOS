@@ -122,6 +122,8 @@ ToDo の書き込み前に、選択時の内容と最新の一覧を照合する
 
 同じ世界時計ウィジェットが複数ある場合は、スロット順と都市の順序を一緒に変更する。都市をタイムゾーンに対応付けられれば、保存確認後と `clock_request` の受信時に iPhone で UTC との差を計算して `clock_update` を送る。
 
+グラス本体の時計はバス 15 の `sync_time` で同期する。グラスからの要求には受信した経路で応答する。[iOS の時刻変更](https://developer.apple.com/documentation/uikit/uiapplication/significanttimechangenotification)と[タイムゾーン変更](https://developer.apple.com/documentation/foundation/nsnotification/name-swift.struct/nssystemtimezonedidchange)は、処理時点の Unix 秒、タイムゾーン、その瞬間の UTC との差を認証済みの BLE 接続へ送る。両通知で送信内容が同じ場合は一度だけ送る。
+
 ### Muse の接続と音声入力
 
 中継を許可した機器ごとに `MuseLink` を作る。バス 28 の準備通知には受信した経路で応答する。接続先は `api.muse.ai` と `hatch.metaaivm.com` の TCP 443 に限る。名前解決後に外部向けのアドレスかを確認し、検査したアドレスに接続する。グラスとサービス間の TLS はグラス側が処理する。SDK トークンと中継データは Mac へ転送しない。

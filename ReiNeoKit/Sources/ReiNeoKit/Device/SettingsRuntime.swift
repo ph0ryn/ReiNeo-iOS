@@ -66,13 +66,23 @@ extension GlassesRuntime {
         drainWakes()
     }
 
+    func updateClock(_ date: Date = .now, zone: TimeZone = .current, replyingOn link: Link? = nil) {
+        guard state.connection.ready else { return }
+        do {
+            let clock = try Message.clock(date, zone: zone)
+            // UIKit and Foundation can describe the same change. Always answer a device request.
+            guard link != nil || clock != lastClockUpdate else { return }
+            if send(15, clock.encoded, on: link ?? .ble) != nil { lastClockUpdate = clock }
+        } catch { report("Couldn’t prepare a time update for your glasses.") }
+    }
+
     func handleSettings(_ message: Message, on link: Link) throws {
         if message.type == 19 {
             try receiveDashboard(message, on: link)
             return
         }
         if message.type == 6, try message.object()["cmd"] as? String == "sync_time" {
-            send(15, try Message.clock().encoded, on: link)
+            updateClock(replyingOn: link)
             return
         }
         var updated = state.info

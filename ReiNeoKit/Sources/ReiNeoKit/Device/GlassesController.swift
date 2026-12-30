@@ -21,6 +21,9 @@ public final class GlassesController {
         onSystemAccess: @escaping @MainActor () -> Void
     ) {
         guard receiving == nil else { return }
+        for name in [UIApplication.significantTimeChangeNotification, NSNotification.Name.NSSystemTimeZoneDidChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(clockChanged(_:)), name: name, object: nil)
+        }
         writing = Task { [weak self, runtime] in
             for await command in runtime.output {
                 guard let self else { break }
@@ -38,6 +41,10 @@ public final class GlassesController {
                 await runtime.handle(event)
             }
         }
+    }
+
+    @objc nonisolated private func clockChanged(_ notification: Notification) {
+        events.continuation.yield(.clockChanged)
     }
 
     private func run(_ command: LinkCommand) {

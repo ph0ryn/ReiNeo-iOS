@@ -7,6 +7,48 @@ struct SettingsRuntimeTests {
     let glasses = ConnectedGlasses()
     let samples = GlassesSettingsTests()
 
+    @Test func aClockChangeOnlyReachesVerifiedGlassesAndUsesTheNewTimeZone() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_012)
+        let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
+        let taipei = try #require(TimeZone(identifier: "Asia/Taipei"))
+        try await glasses.open()
+        await glasses.runtime.updateClock(now, zone: tokyo)
+        #expect(try await glasses.messages(on: 15).isEmpty)
+        try await glasses.authenticate()
+        _ = try await glasses.messages(on: 15)
+        await glasses.runtime.updateClock(now, zone: tokyo)
+        await glasses.runtime.updateClock(now, zone: tokyo)
+        await glasses.runtime.updateClock(now, zone: taipei)
+        let writes = try await glasses.messages(on: 15)
+        #expect(writes == [try Message.clock(now, zone: tokyo), try Message.clock(now, zone: taipei)])
+        await glasses.runtime.handle(.closed(glasses.id, "Offline"))
+        await glasses.runtime.updateClock(now, zone: taipei)
+        #expect(try await glasses.messages(on: 15).isEmpty)
+    }
+
+    @Test func daylightSavingAndExplicitRequestsOnBothLinksRefreshTheClock() async throws {
+        try await glasses.connect()
+        await glasses.runtime.handle(.accessory(glasses.id, .connected("Protocol")))
+        _ = try await glasses.messages(on: 15)
+        let la = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        let winter = Date(timeIntervalSince1970: 1_800_000_012)
+        let summer = winter.addingTimeInterval(180 * 86_400)
+        for date in [winter, summer] { await glasses.runtime.updateClock(date, zone: la) }
+        let replies = try await glasses.messages(on: 15)
+        let offsets = try replies.map { reply in
+            let clock = try #require(try reply.object().nested("payload")?.nested("data"))
+            return clock.integer("offset")
+        }
+        #expect(offsets == [-28800, -25200])
+        let request = try Message.command(6, "sync_time")
+        for link: Link in [.mfi, .ble, .ble] {
+            try await glasses.receive(15, request.encoded, on: link)
+            let response = try await glasses.messages(on: 15, link: link)
+            try #require(response.count == 1)
+            #expect(try response[0].object()["cmd"] as? String == "sync_time")
+        }
+    }
+
     @Test func changingTheWakeWordNeverEnablesVoiceWakeAndRequiresItsOwnReply() async throws {
         try await glasses.connect()
         let runtime = glasses.runtime

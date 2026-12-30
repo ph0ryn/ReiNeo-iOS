@@ -33,6 +33,7 @@ public actor GlassesRuntime {
     var migrationDeadline: Task<Void, Never>?
     var dashboardRequest: DashboardRequest?
     var pendingClock: Link?
+    var lastClockUpdate: Message?
     var wakes: [WakeRequest] = []
     var wakeCheck: Task<Void, Never>?
     var restoringAccount = false
@@ -367,6 +368,8 @@ public actor GlassesRuntime {
             if previous != state { publish() }
         }
         switch event {
+        case .clockChanged:
+            updateClock()
         case .completionExpired(let job):
             completionExpired(job)
         case .location(let id, let update):
@@ -624,6 +627,7 @@ public actor GlassesRuntime {
         disconnectWalk()
         disconnectMuse()
         disconnectDashboard()
+        lastClockUpdate = nil
         audio?.close()
         audio = nil
         disconnectGlassesLogs()
