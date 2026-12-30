@@ -691,7 +691,7 @@ public actor GlassesRuntime {
             case .capabilities(let packet):
                 try handleCapabilities(packet, on: link)
             case .developer(let record):
-                receiveShortcutRecord(record)
+                try receiveShortcutRecord(record, on: link)
             case .message(11, let message):
                 acceptLogStatus(message)
             case .message(9, let message):

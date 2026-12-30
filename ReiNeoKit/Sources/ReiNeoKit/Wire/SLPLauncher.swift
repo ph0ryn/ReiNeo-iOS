@@ -8,6 +8,16 @@ public struct LauncherShortcut: Identifiable, Equatable, Sendable {
 enum SLPLauncher {
     static let bootstrapLimit = 256
     private static let maximum: UInt32 = 4096
+    private static let intervalMilliseconds: UInt32 = 2000
+    private static let timeoutMilliseconds: UInt32 = 6000
+    static let timeout = Duration.milliseconds(timeoutMilliseconds)
+
+    struct Limits {
+        let recordSize: Int
+        let pingInterval: Duration
+        let timeout: Duration
+    }
+
     private static let launcher: UInt16 = 12
     private static let capabilities: [(id: UInt16, version: UInt16)] = [
         (1, 2), (2, 2), (3, 2), (4, 1), (5, 2), (8, 2), (9, 1), (launcher, 3), (16, 5), (17, 1),
@@ -18,8 +28,8 @@ enum SLPLauncher {
         var data = Data([3, 0, 1, 1, 0, 1])
         data.appendLE(UInt16(capabilities.count))
         data.appendLE(maximum)
-        data.appendLE(UInt32(2000))
-        data.appendLE(UInt32(6000))
+        data.appendLE(intervalMilliseconds)
+        data.appendLE(timeoutMilliseconds)
         for lane in SLPRecord.Lane.allCases {
             data.appendLE(UInt32(lane.rawValue))
             data.appendLE(UInt32(131_072) << lane.rawValue)
@@ -34,7 +44,7 @@ enum SLPLauncher {
         return data
     }()
 
-    static func recordLimit(_ bytes: Data) throws -> Int {
+    static func limits(_ bytes: Data) throws -> Limits {
         var input = bytes
         guard try input.take(5) == Data([3, 0, 2, 1, 2]) else { throw WireError.unsupported }
         let flags = try input.little(UInt8.self)
@@ -68,7 +78,11 @@ enum SLPLauncher {
             _ = try input.take(Int(options))
         }
         guard input.isEmpty else { throw WireError.malformed }
-        return Int(limit)
+        // Never generate traffic faster or wait longer than the offer made by this phone.
+        return Limits(
+            recordSize: Int(limit),
+            pingInterval: .milliseconds(max(interval, intervalMilliseconds)),
+            timeout: .milliseconds(min(timeout, timeoutMilliseconds)))
     }
 
     static func shortcuts(_ bytes: Data) throws -> [LauncherShortcut] {

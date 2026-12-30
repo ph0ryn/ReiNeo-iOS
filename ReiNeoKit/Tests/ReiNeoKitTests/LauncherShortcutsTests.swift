@@ -79,6 +79,74 @@ struct LauncherShortcutsTests {
         }
     }
 
+    @Test func pingDuringAListingEchoesOnlyTheRequestAndDoesNotAdvanceTheList() async throws {
+        let g = ConnectedGlasses()
+        try await g.connect()
+        let ping = SLPRecord(kind: .request, lane: .control, opcode: 4, request: 54)
+        try await g.receive(26, ping.encoded())
+        #expect(try await g.frames(on: 26).isEmpty)
+        await g.runtime.readLauncherShortcuts()
+        let hello = try await request(1, from: g)
+        for part in try reply(hello, body: helloReply).split(maximum: 256, identity: 12) {
+            try await g.receive(26, part.encoded())
+        }
+        let ready = try await request(2, from: g)
+        try await g.receive(26, ping.encoded())
+        #expect(try await g.frames(on: 26).isEmpty)
+        try await g.receive(26, reply(ready).encoded())
+        let list = try await request(0x0805, from: g)
+        var malformed = ping
+        malformed.body = Data([0])
+        try await g.receive(26, malformed.encoded())
+        malformed = ping
+        malformed.session = 41
+        try await g.receive(26, malformed.encoded())
+        try await g.receive(26, reply(ping).encoded())
+        try await g.receive(26, ping.encoded())
+        #expect(try await g.frames(on: 26).map(\.payload) == [reply(ping).encoded()])
+        await g.runtime.handle(.accessory(g.id, .connected("fixture")))
+        try await g.receive(26, ping.encoded(), on: .mfi)
+        #expect(try await g.frames(on: 26, link: .mfi).map(\.payload) == [reply(ping).encoded()])
+        #expect(await g.runtime.state.launcherShortcuts == .reading)
+        try await g.receive(26, reply(list, body: Data(count: 4)).encoded())
+        #expect(await g.runtime.state.launcherShortcuts == .available([]))
+        try await g.receive(26, ping.encoded())
+        #expect(try await g.frames(on: 26).isEmpty)
+    }
+
+    @Test func aSlowReadKeepsItsOwnRequestNumberAndDeadlineWhenThePhonePings() async throws {
+        let g = ConnectedGlasses()
+        try await g.connect()
+        await g.runtime.readLauncherShortcuts()
+        let hello = try await request(1, from: g)
+        for part in try reply(hello, body: helloReply).split(maximum: 256, identity: 12) {
+            try await g.receive(26, part.encoded())
+        }
+        let ready = try await request(2, from: g)
+        try await g.receive(26, reply(ready).encoded())
+        let list = try await request(0x0805, from: g)
+        let deadline = ContinuousClock.now + .seconds(4)
+        var frames: [Frame] = []
+        while frames.isEmpty {
+            try #require(ContinuousClock.now < deadline)
+            try await Task.sleep(for: .milliseconds(50))
+            frames = try await g.frames(on: 26)
+        }
+        let ping = try SLPRecord(decoding: #require(frames.first).payload)
+        #expect(ping.opcode == 4 && ping.kind == .request && ping.lane == .control)
+        #expect(ping.request == list.request + 1)
+        #expect(ping.body.isEmpty)
+        try await g.receive(26, reply(ping).encoded())
+        #expect(await g.runtime.state.launcherShortcuts == .reading)
+        await g.runtime.expireShortcutRead(ping.request)
+        #expect(await g.runtime.state.launcherShortcuts == .reading)
+        try await g.receive(26, reply(list, body: Data(count: 4)).encoded())
+        #expect(await g.runtime.state.launcherShortcuts == .available([]))
+        await g.runtime.readLauncherShortcuts()
+        let next = try await request(1, from: g)
+        #expect(next.request == ping.request + 1)
+    }
+
     @Test func sharedControlEventsCannotCompleteAnEmptyList() async throws {
         let glasses = ConnectedGlasses()
         try await glasses.connect()
@@ -148,10 +216,24 @@ struct LauncherShortcutsTests {
         #expect(hello.count + 32 == 182)
         #expect(hello.prefix(8) == Data([3, 0, 1, 1, 0, 1, 10, 0]))
         #expect(hello.suffix(2) == Data([1, 1]))
-        #expect(try SLPLauncher.recordLimit(helloReply) == 4096)
+        let limits = try SLPLauncher.limits(helloReply)
+        #expect(limits.recordSize == 4096)
+        #expect(limits.pingInterval == .seconds(2))
+        #expect(limits.timeout == .seconds(6))
         var withoutRendering = Data(helloReply.prefix(150))
         withoutRendering[5] = 1
-        #expect(try SLPLauncher.recordLimit(withoutRendering) == 4096)
+        #expect(try SLPLauncher.limits(withoutRendering).recordSize == 4096)
+    }
+
+    @Test func aShorterServiceTimeoutIsRespectedWithoutSpeedingUpThePhone() throws {
+        var reply = helloReply
+        var times = Data()
+        times.appendLE(UInt32(10))
+        times.appendLE(UInt32(1100))
+        reply.replaceSubrange(12..<20, with: times)
+        let limits = try SLPLauncher.limits(reply)
+        #expect(limits.pingInterval == .seconds(2))
+        #expect(limits.timeout == .milliseconds(1100))
     }
 
     @Test func invalidHelloDoesNotAuthorizeListing() {
@@ -161,10 +243,10 @@ struct LauncherShortcutsTests {
         ] {
             var bytes = helloReply
             bytes[offset] = value
-            #expect(throws: WireError.self) { try SLPLauncher.recordLimit(bytes) }
+            #expect(throws: WireError.self) { try SLPLauncher.limits(bytes) }
         }
         for size in [0, 19, 67, 146, 148, 150, 211, 229] {
-            #expect(throws: WireError.self) { try SLPLauncher.recordLimit(helloReply.prefix(size)) }
+            #expect(throws: WireError.self) { try SLPLauncher.limits(helloReply.prefix(size)) }
         }
     }
 
