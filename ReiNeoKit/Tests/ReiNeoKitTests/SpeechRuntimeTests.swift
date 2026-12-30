@@ -156,23 +156,6 @@ struct SpeechRuntimeTests {
         ).encoded
     }
 
-    private struct AnswerTime: Equatable {
-        var began: [String] = []
-        var ended: [String] = []
-        var isEmpty: Bool { began.isEmpty && ended.isEmpty }
-    }
-
-    private func answerTime(_ g: ConnectedGlasses) async -> AnswerTime {
-        await g.runtime.request(.stopScan)
-        var changes = AnswerTime()
-        for await command in g.runtime.output {
-            if case .stopScan = command { break }
-            if case .beginAnswerTime(let round) = command { changes.began.append(round) }
-            if case .endAnswerTime(let round) = command { changes.ended.append(round) }
-        }
-        return changes
-    }
-
     @Test(arguments: [true, false])
     func backgroundTimeEndsWithTheFinalAcknowledgmentOrItsTimeout(acknowledge: Bool) async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -180,12 +163,12 @@ struct SpeechRuntimeTests {
         try await g.receive(13, solo.encoded)
         let ai = try await service.call(0)
         await ai.emit(.ready)
-        #expect(await answerTime(g).isEmpty)
+        #expect(await g.completionChanges().isEmpty)
         await ai.emit(.speechEnded)
         await ai.emit(.transcript("Two plus two?", final: true))
         await ai.emit(.thinking)
         await ai.emit(.answer("Four", final: false))
-        let requests = await answerTime(g)
+        let requests = await g.completionChanges()
         try #require(requests.began.count == 1 && requests.ended.isEmpty)
         let round = requests.began[0]
         await ai.emit(.answer(".", final: true))
@@ -194,7 +177,7 @@ struct SpeechRuntimeTests {
         let end = try #require(frames.last)
         #expect(try Message(decoding: end.payload).type == 12)
         await g.runtime.handle(.input(g.id, .bytes(.ble, try #require(answer.acknowledgment).encode())))
-        #expect(await answerTime(g).isEmpty)
+        #expect(await g.completionChanges().isEmpty)
         if acknowledge {
             await g.runtime.handle(.input(g.id, .bytes(.ble, try #require(end.acknowledgment).encode())))
         } else {
@@ -202,10 +185,10 @@ struct SpeechRuntimeTests {
             try await g.receive(15, settings.encoded)
             #expect(await g.runtime.state.delivery.unconfirmed > 0)
         }
-        #expect(await answerTime(g) == AnswerTime(ended: [round]))
+        #expect(await g.completionChanges() == ConnectedGlasses.CompletionChanges(ended: [round]))
         #expect(await g.runtime.state.speech.assistant?.phase == .complete)
         await g.runtime.stopAssistant()
-        #expect(await answerTime(g).isEmpty)
+        #expect(await g.completionChanges().isEmpty)
         #expect(try await g.runtime.conversations().first?.entries.first?.output == "Four.")
     }
 
@@ -216,14 +199,14 @@ struct SpeechRuntimeTests {
         let ai = try await service.call(0)
         await ai.emit(.ready)
         await ai.emit(.transcript("Two?", final: true))
-        let round = try #require(await answerTime(g).began.first)
+        let round = try #require(await g.completionChanges().began.first)
         await g.runtime.setForeground(true)
-        await g.runtime.handle(.answerTimeExpired(round))
+        await g.runtime.handle(.completionExpired(round))
         await ai.emit(.answer("Two.", final: true))
         let frames = try await g.frames(on: 13)
         let end = try #require(frames.last)
         await g.runtime.handle(.input(g.id, .bytes(.ble, try #require(end.acknowledgment).encode())))
-        #expect(await answerTime(g).isEmpty)
+        #expect(await g.completionChanges().isEmpty)
         #expect(await g.runtime.state.speech.assistant?.phase == .complete)
         await g.runtime.stopAssistant()
         #expect(try await g.runtime.conversations().first?.entries.first?.output == "Two.")
@@ -239,18 +222,18 @@ struct SpeechRuntimeTests {
         let first = try await service.call(1)
         await first.emit(.ready)
         await first.emit(.transcript("One", final: true))
-        let oldRound = try #require(await answerTime(g).began.first)
+        let oldRound = try #require(await g.completionChanges().began.first)
         await first.emit(.answer("1", final: true))
         try await g.receive(13, Message(type: 11, text: "{}").encoded)
-        #expect(await answerTime(g) == AnswerTime(ended: [oldRound]))
+        #expect(await g.completionChanges() == ConnectedGlasses.CompletionChanges(ended: [oldRound]))
         let next = try await service.call(2)
         await next.emit(.ready)
         await next.emit(.thinking)
-        let newRound = try #require(await answerTime(g).began.first)
+        let newRound = try #require(await g.completionChanges().began.first)
         #expect(newRound != oldRound)
-        await g.runtime.handle(.answerTimeExpired(oldRound))
+        await g.runtime.handle(.completionExpired(oldRound))
         #expect(await g.runtime.state.speech.assistant?.phase == .thinking)
-        await g.runtime.handle(.answerTimeExpired(newRound))
+        await g.runtime.handle(.completionExpired(newRound))
         #expect(await g.runtime.state.speech.assistant == nil)
         #expect(await g.runtime.state.speech.issue != nil)
         #expect(await g.runtime.state.speech.translation?.phase == .live)
@@ -269,13 +252,13 @@ struct SpeechRuntimeTests {
         let ai = try await service.call(0)
         await ai.emit(.ready)
         await ai.emit(.responding)
-        let round = try #require(await answerTime(g).began.first)
+        let round = try #require(await g.completionChanges().began.first)
         if disconnect {
             await g.runtime.handle(.closed(g.id, "Disconnected"))
         } else {
             await g.runtime.stopAssistant()
         }
-        #expect(await answerTime(g) == AnswerTime(ended: [round]))
+        #expect(await g.completionChanges() == ConnectedGlasses.CompletionChanges(ended: [round]))
         await ai.emit(.answer("Too late", final: true))
         #expect(await g.runtime.state.speech.assistant == nil)
     }

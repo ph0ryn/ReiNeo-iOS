@@ -107,6 +107,7 @@ extension GlassesRuntime {
                 speech.inputEnded = true
                 speech.recorded = try speech.window.finish(total: index)
                 guard audio?.releaseInput(speech.session) == true else { throw MuseVoiceStatus.invalid }
+                beginCompletion(.muse(speech.session.id))
                 state.muse.voice = .transcribing
                 if legacy {
                     timeMuseVoice(speech, after: .seconds(12))
@@ -250,6 +251,7 @@ extension GlassesRuntime {
             default: break
             }
         }
+        endCompletion(.muse(speech.session.id))
         publish()
     }
 

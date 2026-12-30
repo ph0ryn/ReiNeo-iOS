@@ -44,6 +44,7 @@ public actor GlassesRuntime {
     var logJob: GlassesLogJob?
     var audio: AudioRouter?
     var voices: [AudioFeature: VoiceJob] = [:]
+    var completions: [SpeechCompletion: SpeechCompletion.Progress] = [:]
     var capabilityAnnouncement: Task<Void, Never>?
     var captions: TranslationSession?
     var lastCaptionPackets: (sid: String, count: Int)?
@@ -366,8 +367,8 @@ public actor GlassesRuntime {
             if previous != state { publish() }
         }
         switch event {
-        case .answerTimeExpired(let round):
-            answerTimeExpired(round)
+        case .completionExpired(let job):
+            completionExpired(job)
         case .location(let id, let update):
             receiveLocation(update, id: id)
         case .waiting(let id):
@@ -537,7 +538,7 @@ public actor GlassesRuntime {
 
     private func updateDelivery(_ session: DeviceSession) {
         state.delivery = session.delivery
-        checkAnswerDelivery(session)
+        checkSpeechDelivery(session)
         guard deliveryCheck == nil, let due = session.nextDeadline else { return }
         let id = session.id
         deliveryCheck = Task { [weak self] in
@@ -611,6 +612,7 @@ public actor GlassesRuntime {
         state.delivery = DeliveryReport()
         capabilityAnnouncement?.cancel()
         stopCloudSpeech(notify: false)
+        for job in completions.keys { endCompletion(job) }
         lastCaptionPackets = nil
         state.speech.setup = CaptionSetup()
         interruptRecording()

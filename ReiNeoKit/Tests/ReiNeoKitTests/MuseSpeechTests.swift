@@ -68,6 +68,34 @@ struct MuseSpeechTests {
         #expect(await g.runtime.state.muse.voice == .idle)
     }
 
+    @Test(arguments: [true, false])
+    func onlyCompleteMuseAudioRequestsTimeAndExpirationLeavesChatConnected(expire: Bool) async throws {
+        defer { setup.cleanup() }
+        let g = try await paired()
+        try await g.muse(sample(0))
+        let voice = try await cloud.call(0)
+        await voice.emit(.ready)
+        #expect(await g.completionChanges().isEmpty)
+        try await g.muse(end(1))
+        let job = try #require(await g.completionChanges().began.first)
+        guard case .muse = job else {
+            Issue.record("Expected Muse completion")
+            return
+        }
+        if expire {
+            await g.runtime.handle(.completionExpired(job))
+            #expect(await g.runtime.state.muse.voiceIssue != nil)
+            #expect(await g.completionChanges().isEmpty)
+        } else {
+            await voice.emit(.transcript("Hi", final: true))
+            await voice.emit(.finished)
+            #expect(await g.completionChanges() == .init(ended: [job]))
+        }
+        #expect(!voice.feed.isOpen)
+        #expect(await g.runtime.state.muse.voice == .idle)
+        #expect(await g.runtime.state.muse.allowed)
+    }
+
     @Test func invalidOrCancelledTurnsCannotLeakIntoTheNextUtterance() async throws {
         defer { setup.cleanup() }
         let g = try await paired()

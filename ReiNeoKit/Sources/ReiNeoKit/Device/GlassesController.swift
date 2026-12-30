@@ -10,7 +10,7 @@ public final class GlassesController {
     private lazy var bluetooth = BluetoothLink(events: events.continuation)
     private lazy var accessory = AccessoryLink(events: events.continuation)
     private var location: WalkLocationSource?
-    private var answerTask: (round: String, id: UIBackgroundTaskIdentifier)?
+    private var completions: [SpeechCompletion: UIBackgroundTaskIdentifier] = [:]
     private var receiving: Task<Void, Never>?
     private var writing: Task<Void, Never>?
 
@@ -62,8 +62,8 @@ public final class GlassesController {
             guard bluetooth.connection == id else { return }
             accessory.monitor(id, peer: peer, serial: serial)
         case .pickAccessory(let peer): accessory.pick(for: peer)
-        case .beginAnswerTime(let round): beginAnswerTime(round)
-        case .endAnswerTime(let round): endAnswerTime(round)
+        case .beginCompletion(let job): beginCompletion(job)
+        case .endCompletion(let job): endCompletion(job)
         case .startLocation(let id):
             location?.stop()
             location = WalkLocationSource(id: id, events: events.continuation)
@@ -75,27 +75,23 @@ public final class GlassesController {
         }
     }
 
-    private func beginAnswerTime(_ round: String) {
-        if let current = answerTask {
-            guard current.round != round else { return }
-            endAnswerTime(current.round)
-        }
-        let id = UIApplication.shared.beginBackgroundTask(withName: "Deliver assistant answer") { [weak self] in
-            guard let self, self.answerTask?.round == round else { return }
-            self.endAnswerTime(round)
-            self.events.continuation.yield(.answerTimeExpired(round))
+    private func beginCompletion(_ job: SpeechCompletion) {
+        guard completions[job] == nil else { return }
+        let id = UIApplication.shared.beginBackgroundTask(withName: job.name) { [weak self] in
+            guard let self, self.completions[job] != nil else { return }
+            self.endCompletion(job)
+            self.events.continuation.yield(.completionExpired(job))
         }
         guard id != .invalid else {
-            events.continuation.yield(.diagnostic("iOS couldn’t grant extra time for the assistant answer"))
+            events.continuation.yield(.diagnostic("iOS declined extra time for “\(job.name)”"))
             return
         }
-        answerTask = (round, id)
+        completions[job] = id
     }
 
-    private func endAnswerTime(_ round: String) {
-        guard let task = answerTask, task.round == round else { return }
-        answerTask = nil
-        UIApplication.shared.endBackgroundTask(task.id)
+    private func endCompletion(_ job: SpeechCompletion) {
+        guard let id = completions.removeValue(forKey: job) else { return }
+        UIApplication.shared.endBackgroundTask(id)
     }
 }
 #endif

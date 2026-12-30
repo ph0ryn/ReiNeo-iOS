@@ -33,7 +33,7 @@ enum LinkEvent: Sendable {
     case ancs(UUID, Bool)
     case written(UUID, Link, Data, receipt: UInt16? = nil)
     case location(UUID, WalkLocationEvent)
-    case answerTimeExpired(String)
+    case completionExpired(SpeechCompletion)
     case diagnostic(String)
 }
 
@@ -49,7 +49,7 @@ enum LinkCommand: Sendable {
     case monitorAccessory(UUID, Peer, String?)
     case pickAccessory(UUID)
     case startLocation(UUID), stopLocation(UUID)
-    case beginAnswerTime(String), endAnswerTime(String)
+    case beginCompletion(SpeechCompletion), endCompletion(SpeechCompletion)
 }
 
 /// The first frame remains in the queue until the OS has accepted its final byte.

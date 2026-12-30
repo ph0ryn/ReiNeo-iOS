@@ -123,6 +123,7 @@ extension GlassesRuntime {
                 setRewindDeadline(session)
             }
             guard !packets.isEmpty else { return }
+            if session.window.finished { beginCompletion(.rewind(session.token)) }
             for piece in packets {
                 guard session.feed.send(piece.bytes, at: .now, last: piece.end) else {
                     return endRewind(.overflow)
@@ -186,8 +187,11 @@ extension GlassesRuntime {
                     endRewind(.network)
                     return
                 }
-                for message in try session.replies.finish() { sendSpeech(29, on: session.link, message) }
-                endRewind()
+                var receipt: UInt16?
+                for message in try session.replies.finish() {
+                    receipt = sendSpeech(29, on: session.link, message)
+                }
+                endRewind(after: receipt)
             default: return
             }
         } catch { endRewind(.network) }
@@ -199,7 +203,7 @@ extension GlassesRuntime {
         if completedRewinds.count > 16 { completedRewinds.removeFirst() }
     }
 
-    func endRewind(_ failure: RewindFailure? = nil) {
+    func endRewind(_ failure: RewindFailure? = nil, after receipt: UInt16? = nil) {
         guard let session = rewind else { return }
         rewind = nil
         rememberRewind(session.id)
@@ -216,6 +220,7 @@ extension GlassesRuntime {
                 case .unavailable: nil
                 }
         }
+        endCompletion(.rewind(session.token), after: receipt)
         state.rewind.text = ""
         state.rewind.phase = .idle
         log("Live Rewind ended")

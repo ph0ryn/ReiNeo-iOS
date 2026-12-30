@@ -147,6 +147,39 @@ struct LifeLogRuntimeTests {
         await g.runtime.stopAssistant()
     }
 
+    @Test func anExpiredJournalCannotCancelAConcurrentAssistantAnswer() async throws {
+        defer { try? FileManager.default.removeItem(at: speech.folder) }
+        let g = try await speech.setup()
+        await g.runtime.testLifeLogPermission()
+        try await g.receive(13, wake.encoded)
+        let log = try await speech.service.call(0)
+        await log.emit(.ready)
+        await log.emit(.dictation(round: "one", text: "Saved", final: true))
+        #expect(await g.completionChanges().isEmpty)
+        try await g.receive(13, Message(type: 165, text: #"{"rc":1}"#).encoded)
+        try await g.receive(13, Message(type: 165, text: #"{"rc":1}"#).encoded)
+        let pending = await g.completionChanges()
+        try #require(pending.began.count == 1 && pending.ended.isEmpty)
+        let journal = pending.began[0]
+        guard case .lifeLog = journal else {
+            Issue.record("Expected Life Log completion")
+            return
+        }
+        try await g.receive(13, speech.solo.encoded)
+        let ai = try await speech.service.call(1)
+        await ai.emit(.ready)
+        await ai.emit(.thinking)
+        let answer = try #require(await g.completionChanges().began.first)
+        await g.runtime.handle(.completionExpired(journal))
+        #expect(await g.runtime.state.lifeLog.phase == .idle)
+        #expect(await g.runtime.state.lifeLog.issue != nil)
+        #expect(await g.runtime.state.speech.assistant?.phase == .thinking)
+        await log.emit(.dictation(round: "last", text: "Late", final: true))
+        #expect(try await g.runtime.conversations().first?.entries.map(\.input) == ["Saved"])
+        await g.runtime.stopAssistant()
+        #expect(await g.completionChanges() == .init(ended: [answer]))
+    }
+
     @Test func revokingPermissionDiscardsEvenTheLastQueuedAudio() async throws {
         let g = try await speech.setup()
         await g.runtime.testLifeLogPermission()
@@ -171,10 +204,13 @@ struct LifeLogRuntimeTests {
         await log.emit(.dictation(round: "1", text: "First", final: true))
         let id = try #require(try await g.runtime.conversations().first?.id)
         try await g.receive(13, Message(type: 165, text: #"{"rc":1}"#).encoded)
+        #expect(await g.completionChanges() == .init(began: [.lifeLog(id)]))
         await #expect(throws: HistoryError.stillActive) { try await g.runtime.deleteConversation(id) }
         await log.emit(.dictation(round: "2", text: "Last", final: true))
+        #expect(await g.completionChanges().isEmpty)
         await log.emit(.finished)
         #expect(try await g.runtime.conversations().first?.entries.map(\.input) == ["First", "Last"])
+        #expect(await g.completionChanges() == .init(ended: [.lifeLog(id)]))
         try await g.runtime.deleteConversation(id)
         #expect(try await g.runtime.conversations().isEmpty)
     }

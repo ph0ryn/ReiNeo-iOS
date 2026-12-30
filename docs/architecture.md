@@ -203,7 +203,9 @@ iOS の管理対象になった機器は、起動時に許可済みの一覧と�
 
 [アプリのサスペンド中は通常のネットワーク通信も停止する](https://developer.apple.com/forums/thread/799259)。Bluetooth の復元だけではクラウド接続の状態を判断できないため、各機能のセッションがクラウド接続を個別に管理し、復帰時に再確認する。
 
-AI が質問を聞き終えると、マイクからの BLE 通知が止まることがある。`GlassesController` は質問ごとに [iOS のバックグラウンド実行時間](https://developer.apple.com/documentation/uikit/extending-your-app-s-background-execution-time)を申請する。終了パケットの受領通知またはそのタイムアウト、質問の切り替え、失敗、キャンセル、切断で解放する。iOS が期限切れを通知したらメインアクター上で即座に解放し、ランタイムは同じ質問で、かつバックグラウンドで回答を待っているときに限り処理を中止する。申請を拒否されても、通常の実行時間内で回答を待つ。
+グラスの音声が途切れると、アプリを起こしていた Bluetooth 通知も止まることがある。`GlassesRuntime` は有効な入力が終わってからの処理を `SpeechCompletion` で区別する。`GlassesController` はそれぞれに [iOS のバックグラウンド実行時間](https://developer.apple.com/documentation/uikit/extending-your-app-s-background-execution-time)を申請する。処理を並行しても[実行時間はアプリ全体で共有する](https://developer.apple.com/forums/thread/85066)。
+
+AI は質問の終了、Live Rewind は欠落のない音声の受信から、最後のパケットの受領通知かタイムアウトまでを対象とする。Life Log は最終文の保存、Muse は認識結果の送信キューへの追加までとする。取り消しや切断でも解放する。iOS が期限切れを通知したらメインアクターで該当する申請をすぐに解放する。ランタイムは同じ処理がバックグラウンドで結果を待っているときだけ中止する。前面に戻った場合や申請を拒否された場合は、通常の実行時間内で処理を続ける。
 
 ## 永続化と診断
 

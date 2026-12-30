@@ -14,6 +14,23 @@ struct ConnectedGlasses {
     let peer: Peer
     let id = UUID()
 
+    struct CompletionChanges: Equatable {
+        var began: [SpeechCompletion] = []
+        var ended: [SpeechCompletion] = []
+        var isEmpty: Bool { began.isEmpty && ended.isEmpty }
+    }
+
+    func completionChanges() async -> CompletionChanges {
+        await runtime.request(.stopScan)
+        var changes = CompletionChanges()
+        for await command in runtime.output {
+            if case .stopScan = command { break }
+            if case .beginCompletion(let job) = command { changes.began.append(job) }
+            if case .endCompletion(let job) = command { changes.ended.append(job) }
+        }
+        return changes
+    }
+
     func connect() async throws {
         try await open()
         try await authenticate()

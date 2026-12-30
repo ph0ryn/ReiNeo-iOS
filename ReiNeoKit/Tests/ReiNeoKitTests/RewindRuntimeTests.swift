@@ -72,11 +72,52 @@ struct RewindRuntimeTests {
         #expect(!last.feed.isOpen)
     }
 
+    @Test func rewindTimeCoversTheCompleteClipThroughTheLastReceipt() async throws {
+        let g = try await setup()
+        try await g.receive(29, wire.packet(1, [2], end: true).encoded)
+        #expect(await g.completionChanges().isEmpty)
+        try await g.receive(29, wire.packet(0, [1]).encoded)
+        let job = try #require(await g.completionChanges().began.first)
+        guard case .rewind = job else {
+            Issue.record("Expected Live Rewind completion")
+            return
+        }
+        let clip = try await speech.service.call(0)
+        await clip.emit(.ready)
+        await clip.emit(.dictation(round: "1", text: "Hello", final: true))
+        _ = try await g.frames(on: 29)
+        await clip.emit(.finished)
+        let frames = try await g.frames(on: 29)
+        let close = try #require(frames.last)
+        #expect(try Message(decoding: close.payload).type == 3)
+        await g.runtime.handle(.input(g.id, .bytes(.ble, try #require(close.acknowledgment).encode())))
+        #expect(await g.completionChanges() == .init(ended: [job]))
+        #expect(await g.runtime.state.rewind.phase == .idle)
+    }
+
+    @Test func anExpiredClipCannotClearANewerClip() async throws {
+        let g = try await setup()
+        try await g.receive(29, wire.packet(0, [1], id: "one", end: true).encoded)
+        let old = try #require(await g.completionChanges().began.first)
+        try await g.receive(29, wire.packet(0, [2], id: "two", end: true).encoded)
+        let changes = await g.completionChanges()
+        #expect(changes.ended == [old])
+        let new = try #require(changes.began.first)
+        await g.runtime.handle(.completionExpired(old))
+        #expect(await g.runtime.state.rewind.phase == .connecting)
+        await g.runtime.handle(.completionExpired(new))
+        #expect(await g.runtime.state.rewind.phase == .idle)
+        #expect(await g.runtime.state.rewind.issue != nil)
+        #expect(await g.completionChanges().isEmpty)
+    }
+
     @Test func disablingRewindClosesTheFeedEvenAfterTheLastInputWasQueued() async throws {
         let g = try await setup()
         try await g.receive(29, wire.packet(0, [1], end: true).encoded)
         let last = try await speech.service.call(0)
+        let job = try #require(await g.completionChanges().began.first)
         await g.runtime.allowRewind(false)
+        #expect(await g.completionChanges() == .init(ended: [job]))
         var reader = last.feed.makeAsyncIterator()
         #expect(try await reader.next() == nil)
         await last.emit(.ready)

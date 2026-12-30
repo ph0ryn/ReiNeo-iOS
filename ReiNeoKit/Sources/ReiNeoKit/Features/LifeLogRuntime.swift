@@ -75,6 +75,7 @@ extension GlassesRuntime {
                 return
             }
             lifeLog.finalFeed = feed
+            beginCompletion(.lifeLog(lifeLog.audio.id))
             feed.finishInput()
             state.lifeLog.phase = .finishing
             expireLifeLog(lifeLog, after: .seconds(30))
@@ -129,18 +130,27 @@ extension GlassesRuntime {
                 let now = Date()
                 archive { try await $0.saveDictation(text, session: key.id, round: round, at: now) }
             }
-        case .finished: endLifeLog(notify: true)
+        case .finished: endLifeLog(notify: true, waitForHistory: true)
         default: return
         }
     }
 
     public func stopLifeLog() { endLifeLog(notify: true) }
 
-    func endLifeLog(notify: Bool) {
+    func endLifeLog(notify: Bool, waitForHistory: Bool = false) {
         guard let session = lifeLog else { return }
         lifeLog = nil
         session.timeout?.cancel()
         session.finalFeed?.close()
+        let job = SpeechCompletion.lifeLog(session.audio.id)
+        if waitForHistory, session.finalFeed != nil, let saving = historyWrite {
+            historyWrite = Task { [weak self] in
+                await saving.value
+                await self?.endCompletion(job)
+            }
+        } else {
+            endCompletion(job)
+        }
         cancelVoice(.lifeLog)
         audio?.end(session.audio)
         if notify && state.lifeLog.phase != .finishing {
