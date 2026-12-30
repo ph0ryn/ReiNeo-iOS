@@ -7,6 +7,103 @@ struct SettingsRuntimeTests {
     let glasses = ConnectedGlasses()
     let samples = GlassesSettingsTests()
 
+    @Test func aHeightEditKeepsTheLatestDistanceFromTheGlasses() async throws {
+        try await glasses.connect()
+        try await glasses.receive(15, samples.settings.encoded)
+        _ = try await glasses.messages(on: 15)
+        await glasses.runtime.change(.displayHeight(2))
+        let newest = Message(type: 4, text: #"{"generalSettings":{"displayConfig":{"height":1,"distance":3}}}"#)
+        try await glasses.receive(15, newest.encoded)
+        let writes = try await glasses.messages(on: 15).filter { $0.type == 5 }
+        try #require(writes.count == 1)
+        let data = try #require(try writes[0].object().nested("payload")?.nested("data"))
+        #expect(data.integer("height") == 2)
+        #expect(data.integer("distance") == 3)
+    }
+
+    @Test func changingTheIndicatorCannotRestoreAPreviouslyEnabledMicrophone() async throws {
+        try await glasses.connect()
+        try await glasses.receive(15, samples.settings.encoded)
+        _ = try await glasses.messages(on: 15)
+        let edit = DeviceChange.indicator(4, automatic: false)
+        await glasses.runtime.change(edit)
+        let lookup = try await glasses.messages(on: 15)
+        #expect(lookup.map(\.type) == [4])
+
+        let micOff = Message(
+            type: 4,
+            text: """
+                {"generalSettings":{"privacyConfig":{"led_auto_light":1,"led_light":1,"log_switch":1,
+                "mic_switch":0,"future_setting":9}}}
+                """)
+        try await glasses.receive(15, micOff.encoded)
+        let writes = try await glasses.messages(on: 15).filter { $0.type == 5 }
+        try #require(writes.count == 1)
+        let data = try #require(try writes[0].object().nested("payload")?.nested("data"))
+        #expect(data.integer("mic_switch") == 0)
+        #expect(data.integer("log_switch") == 1)
+        #expect(data.integer("future_setting") == 9)
+        #expect(data.integer("led_light") == 4)
+        #expect(data.integer("led_auto_light") == 0)
+
+        try await glasses.receive(15, micOff.encoded)
+        #expect(await glasses.runtime.state.pendingChange == edit)
+        #expect(try await glasses.messages(on: 15).allSatisfy { $0.type != 5 })
+        let synced = try Message(type: 4, object: ["generalSettings": ["privacyConfig": data]])
+        try await glasses.receive(15, synced.encoded)
+        #expect(await glasses.runtime.state.pendingChange == nil)
+    }
+
+    @Test func partialCrownReportsCannotTriggerAWriteFromStaleValues() async throws {
+        try await glasses.connect()
+        try await glasses.receive(15, samples.settings.encoded)
+        _ = try await glasses.messages(on: 15)
+        await glasses.runtime.change(.doubleTap(3))
+        let partial = Message(type: 4, text: #"{"generalSettings":{"crownConfig":{"double":0}}}"#)
+        try await glasses.receive(15, partial.encoded)
+        #expect(try await glasses.messages(on: 15).allSatisfy { $0.type != 5 })
+        #expect(await glasses.runtime.state.pendingChange == nil)
+        #expect(await glasses.runtime.state.issue != nil)
+    }
+
+    @Test func settingsWithBothWakeSpellingsOnlyUseTheSecondIfTheFirstIsNullOrMissing() throws {
+        var info = GlassesInfo()
+        let settings = Message(
+            type: 4,
+            text: """
+                {"generalSettings":{"wakeupConfig":{"headupSwitch":0,"headup_switch":1,
+                "headupDegree":null,"headup_degree":15,"crownSwitch":null,"crown_switch":6}}}
+                """)
+        try info.apply(settings)
+        #expect(info.raiseToWake == false)
+        #expect(info.wakeAngle == 15)
+        #expect(info.crownWake == 6)
+        let delta = try Message.command(
+            6, "wakeup_config",
+            data: """
+                {"headupSwitch":2,"headup_switch":1,"headupDegree":false,"crownSwitch":0,"crown_switch":2}
+                """)
+        try info.apply(delta)
+        #expect(info.raiseToWake == nil)
+        #expect(info.wakeAngle == nil)
+        #expect(info.crownWake == 0)
+    }
+
+    @Test func malformedNumbersCannotConfirmAChangeOrDamageThePreviousReading() async throws {
+        try await glasses.connect()
+        try await glasses.receive(15, samples.status.encoded)
+        await glasses.runtime.change(.brightness(1, automatic: false))
+        let invalid = Message(
+            type: 1,
+            text: """
+                {"generalStatus":{"battery":false,"brightness":true,"automaticBrightness":false}}
+                """)
+        try await glasses.receive(15, invalid.encoded)
+        #expect(await glasses.runtime.state.info.battery == 91)
+        #expect(await glasses.runtime.state.info.brightness == 5)
+        #expect(await glasses.runtime.state.pendingChange == .brightness(1, automatic: false))
+    }
+
     @Test func launcherVisibilityIsAnExplicitReplacementAndDoesNotChangeInstalledApps() async throws {
         try await glasses.connect()
         let runtime = glasses.runtime

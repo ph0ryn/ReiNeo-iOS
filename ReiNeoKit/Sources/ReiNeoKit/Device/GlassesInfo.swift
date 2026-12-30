@@ -70,10 +70,8 @@ public struct GlassesInfo: Sendable, Equatable {
         switch message.type {
         case 1:
             guard let status = try body.nested("generalStatus") else { throw WireError.malformed }
-            let percent = status["battery"] as? Int
-            let level = status["brightness"] as? Int
-            if let percent, !(0...100).contains(percent) { throw WireError.malformed }
-            if let level, !(0...34).contains(level) { throw WireError.malformed }
+            let percent = try status.reading("battery", in: 0...100)
+            let level = try status.reading("brightness", in: 0...34)
             if let config = try status.nested("focusMode") {
                 try updateFocus(config)
             } else {
@@ -100,8 +98,8 @@ public struct GlassesInfo: Sendable, Equatable {
         case 3, 6, 17, 21, 100:
             guard let payload = try body.nested("payload") else { return }
             let cmd = body["cmd"] as? String
-            let value = payload["value"] as? Int
-            let mode = payload["mode"] as? Int
+            let value = payload.integer("value")
+            let mode = payload.integer("mode")
             switch cmd {
             case "battery_change":
                 guard let value, (0...100).contains(value) else { throw WireError.malformed }
@@ -175,7 +173,7 @@ public struct GlassesInfo: Sendable, Equatable {
         model = settings["productModel"] as? String
         language = settings["language"] as? String
         languages = settings["supportedLanguages"] as? [String] ?? []
-        autoLock = settings["autoLockTime"] as? Int
+        autoLock = settings.integer("autoLockTime")
         updateDisplay(try settings.nested("displayConfig") ?? [:])
         updateWake(try settings.nested("wakeupConfig") ?? [:])
         let crown = try settings.nested("crownConfig") ?? [:]
@@ -183,32 +181,44 @@ public struct GlassesInfo: Sendable, Equatable {
         updateCrown(crown)
         let gestures = try settings.nested("headGestures")
         headGestures = gestures?.flag("enabled")
-        gestureMode = gestures?["mode"] as? Int
-        privacy = try settings.nested("privacyConfig") as? [String:Int]
-        microphone = (try settings.nested("privacyConfig"))?.flag("mic_switch")
+        gestureMode = gestures?.integer("mode")
+        let privacyConfig = try settings.nested("privacyConfig")
+        privacy = privacyConfig as? [String:Int]
+        microphone = privacyConfig?.flag("mic_switch")
         let assistant = try settings.nested("voiceAssistantConfig")
         voiceWake = assistant?.flag("voiceWakeup")
         assistantEnabled = assistant?.flag("enabled")
         voiceLanguage = (assistant?["language"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        if let total = settings["storageTotal"] as? Int64, let used = settings["storageUsed"] as? Int64,
+        if let total = settings.integer("storageTotal"), let used = settings.integer("storageUsed"),
            total > 0, (0...total).contains(used) {
-            storage = Storage(total: total, used: used)
+            storage = Storage(total: Int64(total), used: Int64(used))
         } else { storage = nil }
     }
 
     private mutating func updateWake(_ wake: [String:Any]) {
-        raiseToWake = wake.flag("headupSwitch") ?? wake.flag("headup_switch")
-        wakeAngle = (wake["headupDegree"] ?? wake["headup_degree"]) as? Int
-        crownWake = (wake["crownSwitch"] ?? wake["crown_switch"]) as? Int
+        func key(_ primary: String, _ alternate: String) -> String {
+            wake[primary] == nil || wake[primary] is NSNull ? alternate : primary
+        }
+        raiseToWake = wake.flag(key("headupSwitch", "headup_switch"))
+        wakeAngle = wake.integer(key("headupDegree", "headup_degree"))
+        crownWake = wake.integer(key("crownSwitch", "crown_switch"))
     }
 
     private mutating func updateDisplay(_ display: [String:Any]) {
-        height = display["height"] as? Int
-        distance = display["distance"] as? Int
+        height = display.integer("height")
+        distance = display.integer("distance")
     }
 
     private mutating func updateCrown(_ config: [String:Any]) {
-        doubleTap = config["double"] as? Int
-        longPress = config["longPress"] as? Int
+        doubleTap = config.integer("double")
+        longPress = config.integer("longPress")
+    }
+}
+
+private extension Dictionary where Key == String, Value == Any {
+    func reading(_ key: String, in range: ClosedRange<Int>) throws -> Int? {
+        guard self[key] != nil, !(self[key] is NSNull) else { return nil }
+        guard let value = integer(key), range.contains(value) else { throw WireError.malformed }
+        return value
     }
 }

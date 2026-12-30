@@ -91,8 +91,8 @@ extension GlassesRuntime {
             if change.confirmed(by: message, values: updated) {
                 finishVerification()
                 log("Setting confirmed by glasses")
-            } else if awaitingFocusStatus, let id = device?.id {
-                awaitingFocusStatus = false
+            } else if awaitingCurrentSettings, let id = device?.id {
+                awaitingCurrentSettings = false
                 do {
                     let request = try change.message(for: updated)
                     send(15, request.encoded)
@@ -168,12 +168,10 @@ extension GlassesRuntime {
             let message = try change.message(for: info)
             state.issue = nil
             state.pendingChange = change
-            switch change {
-            case .focus, .focusSchedule:
-                // Manual Focus and the entire schedule share one write.
-                awaitingFocusStatus = true
+            awaitingCurrentSettings = change.needsFreshValues
+            if awaitingCurrentSettings {
                 query(change.query)
-            default:
+            } else {
                 send(15, message.encoded)
             }
             checkChange(change, on: id)
@@ -198,11 +196,11 @@ extension GlassesRuntime {
     private func verify(_ id: UUID, change: DeviceChange, expired: Bool) {
         guard !Task.isCancelled, device?.id == id, state.pendingChange == change else { return }
         if expired {
-            let missingStatus = awaitingFocusStatus
+            let missingStatus = awaitingCurrentSettings
             finishVerification()
             report(
                 missingStatus
-                    ? "Couldn’t read Focus settings. No changes were sent."
+                    ? "Couldn’t read the current settings. No changes were sent."
                     : "The glasses didn’t confirm this change. Refresh to check the current value.")
         } else {
             query(change.query)
@@ -210,7 +208,7 @@ extension GlassesRuntime {
     }
 
     func finishVerification() {
-        awaitingFocusStatus = false
+        awaitingCurrentSettings = false
         verification?.cancel()
         verification = nil
         state.pendingChange = nil

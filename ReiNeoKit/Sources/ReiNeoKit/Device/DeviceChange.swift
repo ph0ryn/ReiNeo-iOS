@@ -2,7 +2,7 @@ import Foundation
 
 public enum DeviceChange: Sendable, Equatable {
     case brightness(Int, automatic: Bool)
-    case language(String), display(height: Int, distance: Int), autoLock(Int)
+    case language(String), displayHeight(Int), displayDistance(Int), autoLock(Int)
     case doubleTap(Int), longPress(Int), naturalScroll(Bool)
     case raiseToWake(Bool), wakeAngle(Int), crownWake(Int), headGestures(Bool)
     case focus(Bool), microphone(Bool), voiceWake(Bool), assistant(Bool), voiceLanguage(String)
@@ -30,6 +30,16 @@ public enum DeviceChange: Sendable, Equatable {
         }
     }
 
+    // The glasses replace the entire group, including controls the user didn't touch.
+    var needsFreshValues: Bool {
+        switch self {
+        case .displayHeight, .displayDistance, .doubleTap, .longPress, .naturalScroll,
+            .raiseToWake, .wakeAngle, .crownWake, .headGestures, .focus, .focusSchedule,
+            .microphone, .indicator: true
+        case .brightness, .language, .autoLock, .voiceWake, .assistant, .voiceLanguage: false
+        }
+    }
+
     func message(for info: GlassesInfo) throws -> Message {
         switch self {
         case .brightness(let level, let automatic):
@@ -39,7 +49,10 @@ public enum DeviceChange: Sendable, Equatable {
         case .language(let code):
             guard info.languages.contains(code) else { throw Issue.unsupported }
             return try .command(5, "language_change", data: Message.json(["currentLang": code]))
-        case .display(let height, let distance):
+        case .displayHeight, .displayDistance:
+            guard var height = info.height, var distance = info.distance else { throw Issue.missing }
+            if case .displayHeight(let value) = self { height = value }
+            if case .displayDistance(let value) = self { distance = value }
             return try .command(5, "display_config", data: Message.json(["height":height, "distance":distance]))
         case .autoLock(let seconds):
             guard seconds > 0 else { throw Issue.unsupported }
@@ -116,7 +129,8 @@ public enum DeviceChange: Sendable, Equatable {
         switch self {
         case .brightness(let level, let auto): return info.automatic == auto && (auto || info.brightness == level)
         case .language(let code): return info.language == code
-        case .display(let height, let distance): return info.height == height && info.distance == distance
+        case .displayHeight(let value): return info.height == value
+        case .displayDistance(let value): return info.distance == value
         case .autoLock(let seconds): return info.autoLock == seconds
         case .doubleTap(let id): return info.doubleTap == id
         case .longPress(let id): return info.longPress == id

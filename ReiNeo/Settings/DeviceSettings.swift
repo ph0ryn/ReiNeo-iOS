@@ -44,16 +44,10 @@ struct DisplayView: View {
             }
             if let height = info.height, let distance = info.distance {
                 Section("Display Position") {
-                    Stepper(
-                        value: Binding(
-                            get: { height }, set: { model.apply(.display(height: $0, distance: distance)) })
-                    ) {
+                    Stepper(value: Binding(get: { height }, set: { model.apply(.displayHeight($0)) })) {
                         LabeledContent("Height", value: "\(height)")
                     }
-                    Stepper(
-                        value: Binding(
-                            get: { distance }, set: { model.apply(.display(height: height, distance: $0)) })
-                    ) {
+                    Stepper(value: Binding(get: { distance }, set: { model.apply(.displayDistance($0)) })) {
                         LabeledContent("Distance", value: "\(distance)")
                     }
                 }
