@@ -27,19 +27,41 @@ struct VoiceWireTests {
         #expect(try start.text(3) == stream.dialog && stream.dialog != stream.session)
         #expect(try start.text(4).hasPrefix("TR_"))
         let body = try Protobuf(start.bytes(7))
-        let setup = try Protobuf(body.bytes(3))
+        #expect(try body.unsigned(1, as: UInt32.self) == 1)
+        let setup = try Protobuf(body.bytes(2))
         #expect(try setup.text(1) == "en-US")
         #expect(try setup.text(2) == "ja-JP")
         #expect(try setup.unsigned(3, as: UInt32.self) == 1)
         #expect(try setup.unsigned(4, as: UInt32.self) == 16000)
         #expect(try setup.text(12) == "SONIOX")
         #expect(try setup.text(13) == "partial")
+        #expect(try setup.text(7) == stream.dialog)
+        #expect(try body.bytes(2).suffix(2) == Data([0x78, 0]))
         let audio = try Protobuf(stream.audio(data, index: 1))
-        let input = try Protobuf(Protobuf(audio.bytes(7)).bytes(4))
+        let frame = try Protobuf(audio.bytes(7))
+        #expect(try frame.unsigned(1, as: UInt32.self) == 2)
+        let input = try Protobuf(frame.bytes(3))
         #expect(try input.bytes(1) == data)
         #expect(input.onlyField == 1)
         #expect(try start.text(4) != audio.text(4))
         #expect(try Protobuf(stream.audio(data, index: 2)).text(9) == stream.session)
+        let close = try Protobuf(#require(stream.finish()))
+        #expect(try close.bytes(7) == Data([0x08, 0x03]))
+    }
+
+    @Test func captionsUseTranslationRequestNumbersAndOmitTheCatalogMode() throws {
+        let wire = VoiceWire(
+            service: .translation(.init(transcribing: "ja-JP"), .init(vendor: "ASR", access: .direct, token: "")),
+            language: "ja-JP", account: "test")
+        let body = try Protobuf(Protobuf(wire.config()).bytes(7))
+        #expect(try body.unsigned(1, as: UInt32.self) == 1)
+        let config = try Protobuf(body.bytes(2))
+        #expect(try config.text(1) == "ja-JP")
+        #expect(try config.text(2) == "ja-JP")
+        #expect(try config.bytes(9).isEmpty)
+        let frame = try Protobuf(Protobuf(wire.audio(data, index: 1)).bytes(7))
+        #expect(try frame.unsigned(1, as: UInt32.self) == 2)
+        #expect(try Protobuf(frame.bytes(3)).bytes(1) == data)
     }
 
     @Test func repeatedTranslationsAreKeptInOrderAndStaleOrFailedRepliesAreNotReady() throws {

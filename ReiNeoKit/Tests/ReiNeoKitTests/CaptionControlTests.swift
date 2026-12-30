@@ -123,7 +123,7 @@ struct CaptionControlTests {
         let wire = VoiceWire(
             service: .translation(settings, .init(vendor: "AZURE", access: .direct, token: "")), language: "en-US",
             account: "test")
-        let roles = try Protobuf(Protobuf(Protobuf(wire.config()).bytes(7)).bytes(3)).messages(6)
+        let roles = try Protobuf(Protobuf(Protobuf(wire.config()).bytes(7)).bytes(2)).messages(6)
         #expect(try roles.map { try $0.text(1) } == ["host", "guest"])
         try await g.receive(19, command(20, revision: 4))
         #expect(next.feed.isOpen)

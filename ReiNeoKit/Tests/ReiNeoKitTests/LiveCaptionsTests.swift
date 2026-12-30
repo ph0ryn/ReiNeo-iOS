@@ -28,7 +28,7 @@ struct LiveCaptionsTests {
         let voice = VoiceWire(
             service: .translation(options, .init(vendor: "AZURE", access: .direct, token: "")), language: "ja-JP",
             account: "account")
-        let config = try Protobuf(Protobuf(Protobuf(voice.config()).bytes(7)).bytes(3))
+        let config = try Protobuf(Protobuf(Protobuf(voice.config()).bytes(7)).bytes(2))
         #expect(try config.text(13) == "stable")
         await run.emit(.ready)
         await run.emit(.caption(.init(round: "1", original: "こん", translation: "", final: false)))
@@ -106,9 +106,10 @@ struct LiveCaptionsTests {
         #expect(decision.engine.vendor == "SONIOX_ASR")
         let stream = VoiceWire(
             service: .translation(settings, decision.engine), language: "ja-JP", account: "account")
-        let config = try Protobuf(Protobuf(Protobuf(stream.config()).bytes(7)).bytes(3))
+        let config = try Protobuf(Protobuf(Protobuf(stream.config()).bytes(7)).bytes(2))
         #expect(try config.text(1) == "ja-JP")
-        #expect(try config.text(9) == "TRANSCRIPTION")
+        #expect(settings.serviceMode == "TRANSCRIPTION")
+        #expect(try config.bytes(9).isEmpty)
         #expect(try config.text(12) == "SONIOX_ASR")
     }
 

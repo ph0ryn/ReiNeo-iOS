@@ -128,14 +128,16 @@ struct VoiceWire: Sendable {
             config.integer(3, UInt32(1))
             config.integer(4, UInt32(16000))
             config.channels(6, stereo: settings.direction == .ahead)
-            config.string(7, session)
-            if settings.captionsOnly { config.string(9, settings.serviceMode) }
+            config.string(7, dialog)
+            // The catalog selects the transcription engine. The socket rejects its REST mode name.
             config.integer(10, engine.access.rawValue)
             config.string(11, engine.token)
             config.string(12, engine.vendor)
             config.string(13, settings.interimText ? "partial" : "stable")
-            body.integer(2, UInt32(1))
-            body.blob(3, config)
+            // Field 15 is optional. Explicitly request one-way translation.
+            config.append(contentsOf: [0x78, 0])
+            body.integer(1, UInt32(1))
+            body.blob(2, config)
         case .recognition, .answers:
             body.blob(1, header())
             body.integer(2, UInt32(1))
@@ -184,10 +186,14 @@ struct VoiceWire: Sendable {
             if last { request.integer(4, UInt32(1)) }
             body.blob(1, header())
             body.blob(2, request)
-        case .translation, .recognition, .answers:
-            if service.number == 1 { body.blob(1, header()) }
+        case .translation:
+            body.integer(1, UInt32(2))
+            input.blob(1, data)
+            body.blob(3, input)
+        case .recognition, .answers:
+            body.blob(1, header())
             body.integer(2, UInt32(2))
-            input.blob(service.number == 1 ? 2 : 1, data)
+            input.blob(2, data)
             body.blob(4, input)
         case .assistant:
             body.integer(1, UInt32(1))
@@ -204,13 +210,14 @@ struct VoiceWire: Sendable {
     }
 
     func finish() -> Data? {
-        guard service != .assistant, service != .rewind else { return nil }
         var body = Data()
-        if service.number == 1 { body.blob(1, header()) }
-        if case .lifeLog = service {
+        switch service {
+        case .translation, .lifeLog:
             body.integer(1, UInt32(3))
-        } else {
+        case .recognition, .answers:
+            body.blob(1, header())
             body.integer(2, UInt32(3))
+        case .assistant, .rewind: return nil
         }
         return packet(body, kind: "E", index: 0)
     }
