@@ -74,15 +74,77 @@ public struct ToDoList: Sendable, Equatable {
     public internal(set) var deletion: Deletion?
 }
 
-struct ToDoSync {
+/// Each editor keeps its own attempt across a failed confirmation or reconnect.
+public struct ToDoDraft: Sendable, Identifiable {
+    public let id = UUID()
+    public private(set) var item: ToDo?
+    var sent: (peer: UUID, item: ToDo)?
+
+    public init(item: ToDo? = nil) { self.item = item }
+
+    mutating func reconcile(with list: [ToDo]) {
+        if let sent, let current = list.first(where: sent.item.matchesSavedFields) {
+            // Retain this confirmed version if the next edit also loses its reply.
+            item = current
+        }
+    }
+}
+
+public enum ToDoSaveResult: Sendable {
+    case confirmed
+    case unconfirmed(ToDoDraft, String)
+}
+
+struct ToDoEdit {
+    enum Check { case confirmed, conflict, write }
+
+    var draft: ToDoDraft
+    let peer: UUID
+    let item: ToDo
+    let reply: CheckedContinuation<ToDoSaveResult, Never>
+
+    func check(_ list: [ToDo], schedule: [ScheduledItem]) -> Check {
+        let current = list.first { $0.id == item.id }
+        if let sent = draft.sent, let current, sent.item.matchesSavedFields(current), item.matchesSavedFields(current) {
+            return .confirmed
+        }
+        guard current == draft.item else { return .conflict }
+        if current == nil, schedule.contains(where: { $0.id == item.id }) { return .conflict }
+        return .write
+    }
+
+    var submitted: Self {
+        var next = self
+        next.draft.sent = (peer, item)
+        return next
+    }
+
+    func reject(_ reason: String) {
+        reply.resume(returning: .unconfirmed(draft, reason))
+    }
+}
+
+final class ToDoSync {
     enum Operation {
         case read
-        case checkEdit(ToDo, original: ToDo?)
+        case checkEdit(ToDoEdit)
         case checkDeletion([ToDo])
-        case save(ToDo)
+        case save(ToDoEdit)
         case verifyDeletion(Set<Int64>)
     }
     let operation: Operation
     var reader = ToDoReader()
-    var deadline: Task<Void, Never>?
+    private var deadline: Task<Void, Never>?
+
+    init(operation: Operation) { self.operation = operation }
+
+    func armDeadline(in runtime: GlassesRuntime) {
+        deadline?.cancel()
+        deadline = Task { [weak runtime] in
+            do { try await Task.sleep(for: .seconds(6)) } catch { return }
+            await runtime?.expireToDos()
+        }
+    }
+
+    deinit { deadline?.cancel() }
 }

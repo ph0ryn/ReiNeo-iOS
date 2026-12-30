@@ -17,29 +17,45 @@ extension GlassesRuntime {
     }
 
     @discardableResult public func saveToDo(
-        replacing original: ToDo? = nil, title: String, important: Bool, completed: Bool = false
+        replacing original: ToDo, title: String, important: Bool, completed: Bool = false
     ) async -> Bool {
-        guard canEditToDos else { return false }
+        let result = await saveToDo(ToDoDraft(item: original), title: title, important: important, completed: completed)
+        if case .confirmed = result { return true }
+        return false
+    }
+
+    public func saveToDo(
+        _ input: ToDoDraft, title: String, important: Bool, completed: Bool = false
+    ) async -> ToDoSaveResult {
+        var draft = input
+        func reject(_ reason: String) -> ToDoSaveResult {
+            report(reason)
+            return .unconfirmed(draft, reason)
+        }
+        guard canEditToDos, let peer = device?.peer.id else {
+            return .unconfirmed(draft, "Wait for an up-to-date list from your glasses.")
+        }
+        if let sent = draft.sent, sent.peer != peer {
+            return reject("Reconnect the glasses you were editing.")
+        }
+        draft.reconcile(with: state.toDos.items)
+        if let original = draft.item, !state.toDos.items.contains(original) {
+            return reject("This to-do changed. Review the latest version before editing.")
+        }
         do {
             let item: ToDo
-            if let original {
-                guard state.toDos.items.contains(original) else {
-                    report("This to-do changed. Review the latest version before editing.")
-                    return false
-                }
-                item = try original.updating(title: title, important: important, completed: completed)
+            if let base = draft.item ?? draft.sent?.item {
+                item = try base.updating(title: title, important: important, completed: completed)
             } else {
                 let used = Set(state.toDos.items.map(\.id)).union(state.schedule.items.map(\.id))
                 item = try .make(title: title, important: important, excluding: used)
             }
-            beginToDos(.checkEdit(item, original: original))
-            for await next in updates() where !next.toDos.busy {
-                return next.toDos.loaded && next.toDos.items.contains(where: item.matchesSavedFields)
+            return await withCheckedContinuation { reply in
+                let edit = ToDoEdit(draft: draft, peer: peer, item: item, reply: reply)
+                beginToDos(.checkEdit(edit))
             }
-            return false
         } catch {
-            report("Enter a shorter, nonempty title.")
-            return false
+            return reject("Enter a shorter, nonempty title.")
         }
     }
 
@@ -57,15 +73,27 @@ extension GlassesRuntime {
         return selected.allSatisfy { current[$0.id] == $0 }
     }
 
-    private func writeToDo(_ item: ToDo, replacing original: ToDo?) {
-        guard state.toDos.items.first(where: { $0.id == item.id }) == original else {
-            report("The glasses changed this to-do. Your edit wasn’t sent.")
+    private func writeToDo(_ edit: ToDoEdit) {
+        func reject(_ reason: String) {
+            report(reason)
+            edit.reject(reason)
+        }
+        switch edit.check(state.toDos.items, schedule: state.schedule.items) {
+        case .confirmed:
+            edit.reply.resume(returning: .confirmed)
             return
+        case .conflict:
+            reject("The glasses changed this to-do. Your edit wasn’t sent.")
+            return
+        case .write: break
         }
         do {
-            guard send(22, try item.save().encoded) != nil else { return }
-            beginToDos(.save(item))
-        } catch { report("This title is too long for your glasses.") }
+            guard send(22, try edit.item.save().encoded) != nil else {
+                reject("Couldn’t send this to-do to your glasses.")
+                return
+            }
+            beginToDos(.save(edit.submitted))
+        } catch { reject("This title is too long for your glasses.") }
     }
 
     private func removeToDos(_ selected: [ToDo]) {
@@ -100,35 +128,31 @@ extension GlassesRuntime {
         if state.toDos.deletion?.unconfirmed.isEmpty == true { state.toDos.deletion = nil }
         toDoSync = ToDoSync(operation: operation)
         guard send(22, ToDoReader.query.encoded) != nil else {
-            cancelToDos()
-            report("Couldn’t request the to-do list from your glasses.")
+            let reason = "Couldn’t request the to-do list from your glasses."
+            cancelToDos(reason)
+            report(reason)
             return
         }
-        armToDoDeadline()
+        toDoSync?.armDeadline(in: self)
         publish()
     }
 
-    private func armToDoDeadline() {
-        toDoSync?.deadline?.cancel()
-        toDoSync?.deadline = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(6)) } catch { return }
-            await self?.expireToDos()
-        }
-    }
-
-    private func expireToDos() {
+    func expireToDos() {
         guard !Task.isCancelled, toDoSync != nil else { return }
         eventQueryInterrupted = true
-        cancelToDos()
+        let reason = "Couldn’t confirm the to-do list. Refresh before making more changes."
+        cancelToDos(reason)
         startNextList()
-        report("Couldn’t confirm the to-do list. Refresh before making more changes.")
+        report(reason)
     }
 
-    func cancelToDos() {
-        if case .verifyDeletion(let ids) = toDoSync?.operation {
+    func cancelToDos(_ reason: String = "Disconnected before confirmation. Reconnect and reload your to-dos.") {
+        switch toDoSync?.operation {
+        case .verifyDeletion(let ids):
             state.toDos.deletion = .init(deleted: 0, remaining: [], unconfirmed: ids)
+        case .checkEdit(let edit), .save(let edit): edit.reject(reason)
+        default: break
         }
-        toDoSync?.deadline?.cancel()
         toDoSync = nil
         state.toDos.busy = false
         state.toDos.loaded = false
@@ -143,22 +167,25 @@ extension GlassesRuntime {
         defer { startNextList() }
         do {
             guard let list = try toDoSync?.reader.append(message) else {
-                armToDoDeadline()
+                toDoSync?.armDeadline(in: self)
                 return
             }
             guard try !ambiguousEmptyList(list.isEmpty, message: message) else { throw WireError.malformed }
-            toDoSync?.deadline?.cancel()
             toDoSync = nil
             state.toDos.busy = false
             state.toDos.loaded = true
             state.toDos.items = list
             switch operation {
             case .read: break
-            case .checkEdit(let item, let original): writeToDo(item, replacing: original)
+            case .checkEdit(let edit): writeToDo(edit)
             case .checkDeletion(let selected): removeToDos(selected)
-            case .save(let expected):
-                if !list.contains(where: expected.matchesSavedFields) {
-                    report("The glasses didn’t confirm this to-do. The list shows their current copy.")
+            case .save(let edit):
+                if list.contains(where: edit.item.matchesSavedFields) {
+                    edit.reply.resume(returning: .confirmed)
+                } else {
+                    let reason = "The glasses didn’t confirm this to-do. The list shows their current copy."
+                    edit.reject(reason)
+                    report(reason)
                 }
             case .verifyDeletion(let ids):
                 let remaining = ids.intersection(list.map(\.id))
@@ -169,8 +196,9 @@ extension GlassesRuntime {
             log("To-do list received (\(list.count) items)")
         } catch {
             eventQueryInterrupted = true
-            cancelToDos()
-            report("The glasses returned an incomplete to-do list. Reconnect if the list is empty.")
+            let reason = "The glasses returned an incomplete to-do list. Reconnect if the list is empty."
+            cancelToDos(reason)
+            report(reason)
         }
     }
 }

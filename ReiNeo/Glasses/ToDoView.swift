@@ -3,7 +3,7 @@ import SwiftUI
 
 struct ToDoView: View {
     @Environment(GlassesModel.self) private var model
-    @State private var editor: Draft?
+    @State private var editor: ToDoDraft?
     @State private var selecting = false
     @State private var selection: Set<Int64> = []
     @State private var deletion: [ToDo] = []
@@ -67,7 +67,7 @@ struct ToDoView: View {
                 }
             } else {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Add To-Do", systemImage: "plus") { editor = Draft(item: nil) }
+                    Button("Add To-Do", systemImage: "plus") { editor = ToDoDraft() }
                         .disabled(!enabled)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -86,7 +86,7 @@ struct ToDoView: View {
                 }
             }
         }
-        .sheet(item: $editor) { draft in Editor(original: draft.item) }
+        .sheet(item: $editor) { draft in Editor(draft: draft) }
         .alert(
             "Delete \(deletion.count) from your glasses?",
             isPresented: Binding(get: { !deletion.isEmpty }, set: { if !$0 { deletion = [] } }),
@@ -135,7 +135,7 @@ struct ToDoView: View {
                                 ? "Select \(item.title)"
                                 : (marked ? "Reopen \(item.title)" : "Complete \(item.title)"))
                         Button {
-                            if selecting { toggle(item.id) } else { editor = Draft(item: item) }
+                            if selecting { toggle(item.id) } else { editor = ToDoDraft(item: item) }
                         } label: {
                             HStack {
                                 Text(item.title)
@@ -164,25 +164,20 @@ struct ToDoView: View {
         if !selection.insert(id).inserted { selection.remove(id) }
     }
 
-    private struct Draft: Identifiable {
-        let id = UUID()
-        let item: ToDo?
-    }
-
     private struct Editor: View {
         @Environment(GlassesModel.self) private var model
         @Environment(\.dismiss) private var dismiss
-        let original: ToDo?
+        @State private var draft: ToDoDraft
         @State private var title: String
         @State private var important: Bool
         @State private var saving = false
         @State private var failure: String?
         @FocusState private var typing: Bool
 
-        init(original: ToDo?) {
-            self.original = original
-            _title = State(initialValue: original?.title ?? "")
-            _important = State(initialValue: original?.important ?? false)
+        init(draft: ToDoDraft) {
+            _draft = State(initialValue: draft)
+            _title = State(initialValue: draft.item?.title ?? "")
+            _important = State(initialValue: draft.item?.important ?? false)
         }
 
         var body: some View {
@@ -204,7 +199,7 @@ struct ToDoView: View {
                         }
                     }
                 }
-                .navigationTitle(original == nil ? "New To-Do" : "Edit To-Do")
+                .navigationTitle(draft.item == nil ? "New To-Do" : "Edit To-Do")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -217,16 +212,14 @@ struct ToDoView: View {
                             failure = nil
                             typing = false
                             Task {
-                                let confirmed = await model.runtime.saveToDo(
-                                    replacing: original, title: title, important: important,
-                                    completed: original?.completed ?? false)
+                                let result = await model.runtime.saveToDo(
+                                    draft, title: title, important: important, completed: draft.item?.completed ?? false)
                                 saving = false
-                                if confirmed {
-                                    dismiss()
-                                } else {
-                                    failure =
-                                        await model.runtime.state.issue
-                                        ?? "Couldn’t confirm your changes. Check your glasses before trying again."
+                                switch result {
+                                case .confirmed: dismiss()
+                                case .unconfirmed(let retry, let reason):
+                                    draft = retry
+                                    failure = reason
                                 }
                             }
                         }
