@@ -124,14 +124,7 @@ struct LauncherView: View {
         case "prompter": ScriptsView()
         case "navigation": WalksView()
         case "musechat": MuseView()
-        case "focusmode":
-            VerifiedSettings("Focus") {
-                Section {
-                    FocusControl()
-                } footer: {
-                    Text("Limit interruptions on your glasses.")
-                }
-            }
+        case "focusmode": FocusView()
         default:
             List {
                 Section {

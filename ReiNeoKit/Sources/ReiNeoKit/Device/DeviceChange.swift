@@ -6,24 +6,26 @@ public enum DeviceChange: Sendable, Equatable {
     case doubleTap(Int), longPress(Int), naturalScroll(Bool)
     case raiseToWake(Bool), wakeAngle(Int), crownWake(Int), headGestures(Bool)
     case focus(Bool), microphone(Bool), voiceWake(Bool), assistant(Bool), voiceLanguage(String)
+    case focusSchedule(FocusSchedule, replacing: FocusSchedule)
     case indicator(Int, automatic: Bool)
 
     public static let doubleTapActions = [0,1,2,3,5,6,7,8,9,11,12,13,14]
     public static let longPressActions = [0,2,3,5,7,8,9,11,12,13,14]
 
     enum Issue: LocalizedError {
-        case missing, unsupported
+        case missing, unsupported, changedSchedule
         var errorDescription: String? {
             switch self {
             case .missing: "Refresh the glasses to read their current settings first."
             case .unsupported: "These glasses don’t support that value."
+            case .changedSchedule: "The Focus schedule changed on your glasses. Review the new times and try again."
             }
         }
     }
 
     var query: UInt32 {
         switch self {
-        case .brightness, .focus: 1
+        case .brightness, .focus, .focusSchedule: 1
         default: 4
         }
     }
@@ -75,6 +77,14 @@ public enum DeviceChange: Sendable, Equatable {
         case .focus(let value):
             guard let data = info.focusPolicy, let allow = info.allowClose else { throw Issue.missing }
             return try .command(2, "focus_mode", value: value ? 1 : 0, mode: allow, data: data)
+        case .focusSchedule(let next, let previous):
+            guard let policy = info.focusPolicy, let allow = info.allowClose, let active = info.focus else {
+                throw Issue.missing
+            }
+            guard previous == info.focusSchedule, next.weekdays == previous.weekdays else {
+                throw Issue.changedSchedule
+            }
+            return try .command(2, "focus_mode", value: active ? 1 : 0, mode: allow, data: next.applying(to: policy))
         case .microphone, .indicator:
             guard var settings = info.privacy, settings["mic_switch"] != nil,
                   settings["log_switch"] != nil, settings["led_auto_light"] != nil,
@@ -116,6 +126,7 @@ public enum DeviceChange: Sendable, Equatable {
         case .crownWake(let id): return info.crownWake == id
         case .headGestures(let value): return info.headGestures == value
         case .focus(let value): return info.focus == value
+        case .focusSchedule(let schedule, _): return info.focusSchedule == schedule
         case .microphone(let value): return info.microphone == value
         case .indicator(let level, let auto):
             return info.indicatorAutomatic == auto && (auto || info.indicatorBrightness == level)

@@ -23,6 +23,7 @@ public actor GlassesRuntime {
     private(set) var active = false
     var device: DeviceSession?
     var verification: Task<Void, Never>?
+    var awaitingFocusStatus = false
     var initialSync: Task<Void, Never>?
     var migrationDeadline: Task<Void, Never>?
     var dashboardRequest: DashboardRequest?

@@ -79,7 +79,7 @@ private enum Setting: String {
         case .language: "display menu"
         case .privacy: "privacy assistant LED indicator light brightness"
         case .notifications: "alerts apps sharing ANCS"
-        case .focus: "do not disturb"
+        case .focus: "do not disturb automatic schedule quiet hours"
         case .mac: "tailscale logs remote control"
         case .storage: "space files recordings diagnostics logs"
         case .activity: "events bluetooth MFi BLE"
@@ -123,7 +123,7 @@ struct SettingsView: View {
         let terms = query.split { !$0.isLetter && !$0.isNumber }
         return SettingsGroup.allCases.compactMap { group in
             let items = group.items.filter { item in
-                if item == .focus && model.info.focus == nil { return false }
+                if item == .focus && model.connected && model.info.focus == nil { return false }
                 guard !terms.isEmpty else { return true }
                 var index = [group.title ?? "", item.rawValue, item.keywords]
                 switch item {
@@ -217,7 +217,9 @@ struct SettingsView: View {
         case .notifications:
             link(item, "bell.badge.fill", .red, "notifications") { NotificationsView() }
         case .focus:
-            FocusControl()
+            link(item, "moon.fill", .indigo, "focus", value: model.info.focus.map { $0 ? "On" : "Off" }) {
+                FocusView()
+            }
         case .mac:
             link(item, "laptopcomputer", .gray, "mac-link", value: model.state.mac.status.label) { MacLinkView() }
         case .storage:
@@ -239,19 +241,6 @@ struct SettingsView: View {
             }
         }
         .accessibilityIdentifier(id)
-    }
-}
-
-struct FocusControl: View {
-    @Environment(GlassesModel.self) private var model
-
-    var body: some View {
-        if let enabled = model.info.focus {
-            Toggle(isOn: Binding(get: { enabled }, set: { model.apply(.focus($0)) })) {
-                RowLabel("Focus", "moon.fill", .indigo)
-            }
-            .disabled(!model.canEdit)
-        }
     }
 }
 

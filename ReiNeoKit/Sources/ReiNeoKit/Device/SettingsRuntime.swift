@@ -87,9 +87,21 @@ extension GlassesRuntime {
         }
         resumeVerifiedAnswers()
         if message.type == 4 { drainWakes() }
-        if let change = state.pendingChange, change.confirmed(by: message, values: updated) {
-            finishVerification()
-            log("Setting confirmed by glasses")
+        if let change = state.pendingChange, message.type == change.query {
+            if change.confirmed(by: message, values: updated) {
+                finishVerification()
+                log("Setting confirmed by glasses")
+            } else if awaitingFocusStatus, let id = device?.id {
+                awaitingFocusStatus = false
+                do {
+                    let request = try change.message(for: updated)
+                    send(15, request.encoded)
+                    checkChange(change, on: id)
+                } catch {
+                    finishVerification()
+                    report(error.localizedDescription)
+                }
+            }
         }
         switch message.type {
         case 1: log("Received glasses status")
@@ -156,32 +168,49 @@ extension GlassesRuntime {
             let message = try change.message(for: info)
             state.issue = nil
             state.pendingChange = change
-            send(15, message.encoded)
-            // Writes are never retried. A transport ACK says nothing about the applied value.
-            verification = Task { [weak self] in
-                for delay in [300, 1200, 3000, 4000] {
-                    do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
-                    guard !Task.isCancelled else { return }
-                    await self?.verify(id, change: change, expired: delay == 4000)
-                }
+            switch change {
+            case .focus, .focusSchedule:
+                // Manual Focus and the entire schedule share one write.
+                awaitingFocusStatus = true
+                query(change.query)
+            default:
+                send(15, message.encoded)
             }
+            checkChange(change, on: id)
             publish()
         } catch {
             report(error.localizedDescription)
         }
     }
 
+    private func checkChange(_ change: DeviceChange, on id: UUID) {
+        // Writes are never retried. A transport ACK says nothing about the applied value.
+        verification?.cancel()
+        verification = Task { [weak self] in
+            for delay in [300, 1200, 3000, 4000] {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                guard !Task.isCancelled else { return }
+                await self?.verify(id, change: change, expired: delay == 4000)
+            }
+        }
+    }
+
     private func verify(_ id: UUID, change: DeviceChange, expired: Bool) {
         guard !Task.isCancelled, device?.id == id, state.pendingChange == change else { return }
         if expired {
+            let missingStatus = awaitingFocusStatus
             finishVerification()
-            report("The glasses didn’t confirm this change. Refresh to check the current value.")
+            report(
+                missingStatus
+                    ? "Couldn’t read Focus settings. No changes were sent."
+                    : "The glasses didn’t confirm this change. Refresh to check the current value.")
         } else {
             query(change.query)
         }
     }
 
     func finishVerification() {
+        awaitingFocusStatus = false
         verification?.cancel()
         verification = nil
         state.pendingChange = nil

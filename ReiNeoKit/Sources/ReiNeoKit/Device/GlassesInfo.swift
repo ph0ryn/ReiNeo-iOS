@@ -19,6 +19,8 @@ public struct GlassesInfo: Sendable, Equatable {
     public private(set) var brightness: Int?
     public private(set) var automatic: Bool?
     public private(set) var focus: Bool?
+    public private(set) var focusSchedule: FocusSchedule?
+    public var canSetFocus: Bool { focus != nil && focusPolicy != nil && allowClose != nil }
     public private(set) var microphoneActive: Bool?
     public private(set) var screenOn: Bool?
     public private(set) var firmware: String?
@@ -76,6 +78,7 @@ public struct GlassesInfo: Sendable, Equatable {
                 try updateFocus(config)
             } else {
                 focus = nil
+                focusSchedule = nil
                 focusPolicy = nil
                 allowClose = nil
             }
@@ -114,7 +117,13 @@ public struct GlassesInfo: Sendable, Equatable {
                 privacy = (privacy ?? [:]).merging(changes) { _, new in new }
                 if let value = changes["mic_switch"] { microphone = value == 1 }
             case "screen_status": screenOn = payload.flag("value")
-            case "focus_mode": focus = payload.flag("value")
+            case "focus_mode":
+                focus = payload.flag("value")
+                if let close = payload.flag("mode") { allowClose = close ? 1 : 0 }
+                if let policy = try payload.nested("data") {
+                    let existing = try focusPolicy.map(Message.jsonObject) ?? [:]
+                    try updateFocusPolicy(existing.merging(policy) { _, new in new })
+                }
             case "life_log_switch": lifeLog = payload.flag("value")
             case "auto_lock_time": autoLock = value
             case "head_gestures":
@@ -143,11 +152,21 @@ public struct GlassesInfo: Sendable, Equatable {
 
     private mutating func updateFocus(_ config: [String:Any]) throws {
         focus = config.flag("enable")
-        allowClose = config["enableGlassClose"] as? Int
-        if var policy = try config.nested("policy") {
-            policy["type"] = 2
-            focusPolicy = try Message.json(policy)
-        } else { focusPolicy = nil }
+        allowClose = config.flag("enableGlassClose").map { $0 ? 1 : 0 }
+        if let policy = try config.nested("policy") {
+            try updateFocusPolicy(policy)
+        } else {
+            focusSchedule = nil
+            focusPolicy = nil
+        }
+    }
+
+    private mutating func updateFocusPolicy(_ fields: [String: Any]) throws {
+        var policy = fields
+        if let automatic = fields.flag("auto") { policy["auto"] = automatic ? 1 : 0 }
+        policy["type"] = 2
+        focusPolicy = try Message.json(policy)
+        focusSchedule = FocusSchedule(policy)
     }
 
     private mutating func applySettings(_ settings: [String:Any]) throws {

@@ -11,7 +11,9 @@ extension Message {
         return String(decoding: bytes, as: UTF8.self)
     }
 
-    func object() throws -> [String:Any] {
+    func object() throws -> [String:Any] { try Self.jsonObject(text) }
+
+    static func jsonObject(_ text: String) throws -> [String:Any] {
         guard let result = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String:Any] else {
             throw WireError.malformed
         }
@@ -54,9 +56,7 @@ extension Dictionary where Key == String, Value == Any {
 
     func nested(_ key: String) throws -> [String:Any]? {
         if let string = self[key] as? String, !string.isEmpty {
-            guard let result = try JSONSerialization.jsonObject(with: Data(string.utf8)) as? [String:Any]
-            else { throw WireError.malformed }
-            return result
+            return try Message.jsonObject(string)
         }
         return self[key] as? [String:Any]
     }
