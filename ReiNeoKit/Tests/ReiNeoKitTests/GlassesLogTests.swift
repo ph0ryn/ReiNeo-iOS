@@ -4,6 +4,74 @@ import Testing
 @testable import ReiNeoKit
 
 struct GlassesLogTests {
+    private func transferReplies(_ link: Link) async throws -> [Transfer] {
+        let frames = try await glasses.frames(on: 17, link: link)
+        #expect(frames.allSatisfy { !$0.needsAck })
+        return try frames.map { try Transfer(decoding: $0.payload) }
+    }
+
+    @Test func accessoryLossRetriesOnlyTheMissingDiagnosticRangeOverBLE() async throws {
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        await runtime.handle(.accessory(glasses.id, .connected("test")))
+        await runtime.collectGlassesLogs()
+        try await glasses.receive(17, Transfer.offer(file).encoded(), on: .mfi)
+        try await prepared(id: id)
+        let first = Transfer.Chunk(id: id, number: 0, offset: 0, size: 4096)
+        let last = Transfer.Chunk(id: id, number: 0, offset: 4096, size: 4)
+        #expect(try await transferReplies(.mfi) == [.ack(id), .request(first)])
+        try await glasses.receive(17, Transfer.data(first, content.prefix(4096)).encoded(), on: .mfi)
+        #expect(try await transferReplies(.mfi) == [.request(last)])
+        await runtime.handle(.accessory(glasses.id, .notFound))
+        #expect(await runtime.state.glassesLogs == .receiving(4096, 4100))
+        #expect(try await transferReplies(.ble) == [.request(last)])
+        try await glasses.receive(17, Transfer.data(last, content.suffix(4)).encoded())
+        #expect(try await transferReplies(.ble) == [.done(id, error: nil)])
+        #expect(await runtime.state.connection.ready)
+    }
+
+    @Test func aDownloadStaysOnItsOwnLinkWhenAnAccessoryGoesAway() async throws {
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        await runtime.handle(.accessory(glasses.id, .connected("test")))
+        await runtime.collectGlassesLogs()
+        try await prepared(id: id)
+        try await offer(file)
+        _ = try await transferReplies(.ble)
+        await runtime.handle(.accessory(glasses.id, .notFound))
+        #expect(try await transferReplies(.ble).isEmpty)
+        await runtime.cancelGlassesLogs()
+        #expect(try await transferReplies(.ble) == [.cancel(id, "cancelled")])
+    }
+
+    @Test func cancellationFollowsTheFileOfferEvenWhenTheStatusArrivedOnBLE() async throws {
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        await runtime.handle(.accessory(glasses.id, .connected("test")))
+        await runtime.collectGlassesLogs()
+        try await prepared(id: id)
+        try await glasses.receive(17, Transfer.offer(file).encoded(), on: .mfi)
+        _ = try await transferReplies(.mfi)
+        await runtime.cancelGlassesLogs()
+        #expect(try await transferReplies(.mfi) == [.cancel(id, "cancelled")])
+        await runtime.handle(.accessory(glasses.id, .notFound))
+        #expect(try await transferReplies(.ble).isEmpty)
+    }
+
+    @Test func losingAnAccessoryBeforeTheFileIsReadyUsesBLEForTheFirstRequest() async throws {
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        await runtime.handle(.accessory(glasses.id, .connected("test")))
+        await runtime.collectGlassesLogs()
+        try await glasses.receive(17, Transfer.offer(file).encoded(), on: .mfi)
+        await runtime.handle(.accessory(glasses.id, .notFound))
+        #expect(try await transferReplies(.ble).isEmpty)
+        try await prepared(id: id)
+        let first = Transfer.Chunk(id: id, number: 0, offset: 0, size: 4096)
+        #expect(try await transferReplies(.ble) == [.ack(id), .request(first)])
+        await runtime.cancelGlassesLogs()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func verifiedDataIsInspectedWithoutDependingOnTheMacOrAView() async throws {
         try await glasses.connect()

@@ -20,6 +20,7 @@ final class GlassesLogJob {
     let forwarding: UUID?
     var transferID: String?
     var offer: Transfer.Info?
+    var link: Link = .ble
     var receiver: FileReceiver?
     var timeout: Task<Void, Never>?
     var inspection: Task<Void, Never>?
@@ -66,9 +67,22 @@ extension GlassesRuntime {
     }
 
     private func stopLogTransfer() {
-        guard let id = logJob?.receiver?.file.id else { return }
-        do { try sendTransfer(.cancel(id, "cancelled")) } catch {
+        guard let job = logJob, let id = job.receiver?.file.id else { return }
+        do { try sendTransfer(.cancel(id, "cancelled"), on: job.link) } catch {
             log("Couldn’t cancel the glasses transfer")
+        }
+    }
+
+    func resumeLogDownloadOnBLE() {
+        guard let job = logJob, job.link == .mfi else { return }
+        job.link = .ble
+        guard let receiver = job.receiver else { return }
+        do {
+            // Request the same unreceived range. Never start a second compression job.
+            try sendTransfer(receiver.next, on: .ble)
+            log("Requested the remaining diagnostic data over BLE")
+        } catch {
+            finishGlassesLogs(.failed("Couldn’t continue the download over Bluetooth LE."))
         }
     }
 
@@ -117,19 +131,20 @@ extension GlassesRuntime {
         let receiver = try FileReceiver(offer)
         job.receiver = receiver
         state.glassesLogs = .receiving(0, Int(offer.size))
-        try sendTransfer(.ack(offer.id))
-        try sendTransfer(receiver.next)
+        try sendTransfer(.ack(offer.id), on: job.link)
+        try sendTransfer(receiver.next, on: job.link)
         logDeadline(job, seconds: 120)
         log("Started downloading \(offer.size) bytes of glasses diagnostics")
     }
 
-    func acceptLogTransfer(_ packet: Transfer) {
+    func acceptLogTransfer(_ packet: Transfer, on link: Link) {
         guard let job = logJob else { return }
         do {
             switch packet {
             case .offer(let offer) where offer.bus == 11 && state.glassesLogs == .preparing:
                 guard job.transferID == nil || job.transferID == offer.id else { return }
                 job.offer = offer
+                job.link = link
                 log("Received diagnostic file offer")
                 try startDownloadIfReady(job)
             case .cancel(let id, _), .done(let id, .some):
@@ -139,7 +154,8 @@ extension GlassesRuntime {
                 guard let reply = try job.receiver?.receive(part, bytes: bytes), let receiver = job.receiver else {
                     return
                 }
-                try sendTransfer(reply)
+                job.link = link
+                try sendTransfer(reply, on: link)
                 if receiver.completion != nil {
                     guard let data = receiver.verified else {
                         finishGlassesLogs(.failed("Diagnostic file checksum mismatch."))

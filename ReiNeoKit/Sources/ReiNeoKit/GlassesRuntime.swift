@@ -449,6 +449,7 @@ public actor GlassesRuntime {
                 if prompter?.link == .mfi { disconnectPrompt() }
                 stopNetworking(on: .mfi)
                 state.mfiVerified = false
+                resumeLogDownloadOnBLE()
                 lostMuseAccessory()
                 if pendingClock == .mfi { pendingClock = nil }
             }
@@ -638,7 +639,7 @@ public actor GlassesRuntime {
     }
 
     // File offers, ranges and completion have their own receipts. The glasses do not send frame ACKs.
-    func sendTransfer(_ packet: Transfer, on link: Link = .ble) throws {
+    func sendTransfer(_ packet: Transfer, on link: Link) throws {
         send(17, try packet.encoded(), on: link, needsAck: false)
     }
 
@@ -676,7 +677,7 @@ public actor GlassesRuntime {
                 if packet.id == state.prompt.transferID {
                     try receiveScriptTransfer(packet, on: link)
                 } else {
-                    acceptLogTransfer(packet)
+                    acceptLogTransfer(packet, on: link)
                 }
             case .message(15, let message) where message.type == 98:
                 try handleHardware(message)
