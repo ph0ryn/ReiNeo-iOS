@@ -14,6 +14,11 @@ public actor GlassesRuntime {
     private var registration: Registration?
     var registeredPeer: UUID? { registration?.confirmed == true ? registration?.id : nil }
     private var selected: Peer?
+    private var expectedPeer: UUID? {
+        guard state.discovery == .idle else { return nil }
+        if let selected { return selected.id }
+        return state.systemSetup.allowsAutomaticConnection ? registeredPeer : nil
+    }
     private var requiresSystemAuthorization = false
     private var resumeAfterSearch = false
     private var deadline: Task<Void, Never>?
@@ -393,10 +398,15 @@ public actor GlassesRuntime {
             guard state.discovery == .scanning else { return }
             state.discovery = .finished
         case .opened(let id, let peer):
-            guard state.discovery == .idle, selected != nil || state.systemSetup.allowsAutomaticConnection,
-                peer.id == (selected?.id ?? registration?.id)
-            else {
+            guard device?.id != id else { return }
+            guard expectedPeer == peer.id else {
                 request(.cancel(id))
+                return
+            }
+            // An explicit selection and its iOS authorization belong to one physical link.
+            if device != nil, selected != nil {
+                request(.cancel(id))
+                fail("The connection changed during pairing. Select the glasses again.")
                 return
             }
             cancelRetry()
@@ -411,10 +421,7 @@ public actor GlassesRuntime {
             log("BLE connected. Verifying registration")
             armDeadline(id: id, seconds: selected != nil ? 60 : 12)
         case .failed(let peer, let issue):
-            guard device == nil, state.discovery == .idle,
-                selected != nil || state.systemSetup.allowsAutomaticConnection,
-                peer.id == (selected?.id ?? registration?.id)
-            else { return }
+            guard device == nil, expectedPeer == peer.id else { return }
             endConnection()
             scheduleRetry()
             report(issue)
@@ -558,7 +565,7 @@ public actor GlassesRuntime {
     }
 
     private func expire(_ id: UUID) {
-        guard device?.id == id, device?.isReady != true else { return }
+        guard !Task.isCancelled, device?.id == id, device?.isReady != true else { return }
         fail("The glasses didn’t finish connecting. Check that they’re powered on and nearby.")
         scheduleRetry()
         publish()

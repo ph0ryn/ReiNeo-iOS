@@ -223,6 +223,30 @@ struct AccessoryMigrationTests {
         #expect(await current.state.connection == .disconnected(peer.name))
     }
 
+    @Test func replacingTheLinkDuringPickerSetupRequiresANewSelection() async throws {
+        defer { clean() }
+        let current = try runtime()
+        let g = ConnectedGlasses(runtime: current, peer: peer)
+        try await g.connect()
+        await current.confirmSystemAccessory(peer.id)
+        await current.systemAccessoryRemoved(peer.id)
+        let setup = Task {
+            try await current.setUpAccessory(id: peer.id, name: peer.name) { _ in
+                Issue.record("Unexpected iOS confirmation on a replacement link")
+            }
+        }
+        defer { setup.cancel() }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+        while await current.state.connection != .connecting(peer.name), ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        await current.handle(.opened(g.id, peer))
+        await current.handle(.opened(UUID(), peer))
+        #expect(await current.state.connection == .disconnected(peer.name))
+        #expect(await current.state.systemSetup == .authorizationRequired)
+        await #expect(throws: PairingError.authenticationFailed) { try await setup.value }
+    }
+
     @Test(arguments: [true, false])
     func theSystemMustFinishAuthorizationBeforeFeaturesBecomeAvailable(granted: Bool) async throws {
         defer { clean() }

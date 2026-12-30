@@ -257,6 +257,40 @@ struct ConnectionTests {
         #expect(await runtime.state.connection == .unpaired)
     }
 
+    @Test func partialRegistrationRequiresAnExplicitSelectionForEachAttempt() async {
+        let runtime = GlassesRuntime()
+        let partial = Registration(id: peer.id, name: peer.name, address: address, client: address, confirmed: false)
+        await runtime.restore(partial)
+        let issue = await runtime.state.issue
+        await runtime.handle(.failed(peer, "Previous attempt"))
+        #expect(await runtime.state.issue == issue)
+        let stale = UUID()
+        await runtime.handle(.opened(stale, peer))
+        #expect(await runtime.state.connection == .disconnected(peer.name))
+        await runtime.request(.stopScan)
+        var canceled = false
+        for await command in runtime.output {
+            if case .stopScan = command { break }
+            if case .cancel(stale) = command { canceled = true }
+        }
+        #expect(canceled)
+        await runtime.findGlasses()
+        await runtime.handle(.found(peer))
+        await runtime.pair(peer)
+        #expect(await runtime.state.connection == .connecting(peer.name))
+        await runtime.handle(.opened(UUID(), peer))
+        #expect(await runtime.state.connection == .authenticating(peer.name))
+    }
+
+    @Test func repeatingTheSameLinkEventPreservesTheRunningSession() async throws {
+        let glasses = ConnectedGlasses()
+        try await glasses.connect()
+        try await glasses.receive(15, GlassesSettingsTests().status.encoded)
+        await glasses.runtime.handle(.opened(glasses.id, glasses.peer))
+        #expect(await glasses.runtime.state.connection.ready)
+        #expect(await glasses.runtime.state.info.battery == 91)
+    }
+
     @Test func aStaleDisconnectCannotTearDownANewConnection() async {
         let runtime = GlassesRuntime()
         let old = UUID()
