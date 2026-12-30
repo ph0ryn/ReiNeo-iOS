@@ -80,13 +80,15 @@ struct ConnectionView: View {
                     Button("Find Accessory", systemImage: "magnifyingglass") {
                         Task { await model.runtime.pairAccessory() }
                     }
-                    .disabled(!model.connected)
+                    .disabled(!model.state.canFindAccessory)
                     PairingHelpButton()
                 }
             } header: {
                 Text("MFi Accessory")
             } footer: {
-                if model.state.accessory == .notFound {
+                if !model.connected, model.state.canFindAccessory {
+                    Text("You can look for your registered glasses while Bluetooth LE reconnects. Data transfer waits for verification.")
+                } else if model.state.accessory == .notFound {
                     Text(
                         "iOS hasn’t made an MFi accessory available for these glasses. Bluetooth LE remains connected. Use Find Accessory when the glasses are ready to pair."
                     )

@@ -63,6 +63,18 @@ public struct GlassesState: Sendable, Equatable {
     public internal(set) var launcherShortcuts: LauncherShortcuts = .idle
     public internal(set) var pendingChange: DeviceChange?
     public internal(set) var accessory: AccessoryState = .disconnected
+    var bluetoothUnavailable = false
+
+    public var canFindAccessory: Bool {
+        guard !bluetoothUnavailable, discovery == .idle, accessory.canPair, systemSetup != .unavailable,
+            systemSetup.allowsAutomaticConnection
+        else { return false }
+        switch connection {
+        case .unpaired, .connecting, .authenticating: return false
+        case .waiting, .disconnected, .connected: return true
+        }
+    }
+
     public internal(set) var mfiVerified = false
     public internal(set) var retryAt: Date?
     public internal(set) var nearby: [Peer] = []

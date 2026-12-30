@@ -108,6 +108,8 @@ ReiNeo の探索画面では、検索が終わっても検出済みの候補を�
 
 「Connection Details」では Bluetooth LE と MFi の状態を個別に表示する。「Bluetooth Classic ID」は iOS がこのグラスに連携用の識別子を報告したかを示す。MFi はセッションが開くと「Session open」、データを受信して内容を確認すると「Verified」と表示する。MFi が切れても Bluetooth LE が使える間は設定操作を続けられる。「Message Delivery」はグラスが受け取った通信の確認に使う。設定値は変更後に読み直す。
 
+一度登録を済ませたグラスは、Bluetooth LE の再接続待ちでも「Find Accessory」から iOS の MFi 選択画面を開ける。Bluetooth をオフにしたときや、機器へのアクセスを取り消したときは利用できない。選択しただけで通信を確認済みにはしない。
+
 登録済みの機器に「Use iOS Accessory Setup」が表示された場合は、次回の前面起動時に iOS のアクセサリ管理に追加できる。実行中の機能を終了してからアプリを開き直す。予約は移行前に取り消せる。iOS で機器へのアクセスを取り消すと自動接続は停止する。「Find Nearby Glasses」で同じグラスを選び直せば登録情報を引き続き使える。
 
 ### アカウントと音声言語

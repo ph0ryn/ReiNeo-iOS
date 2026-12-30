@@ -20,7 +20,6 @@ public actor GlassesRuntime {
     private var deliveryCheck: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
     private var retryDelay = 2
-    private var bluetoothUnavailable = false
     private(set) var active = false
     var device: DeviceSession?
     var verification: Task<Void, Never>?
@@ -342,8 +341,8 @@ public actor GlassesRuntime {
     }
 
     public func pairAccessory() {
-        guard active, state.connection.ready, state.accessory.canPair else { return }
-        request(.pickAccessory)
+        guard active, selected == nil, let registeredPeer, state.canFindAccessory else { return }
+        request(.pickAccessory(registeredPeer))
     }
 
     func checkAccessory() {
@@ -372,17 +371,17 @@ public actor GlassesRuntime {
             state.connection = .waiting(registration.name)
             log("Waiting for the registered glasses to come into range")
         case .connectionOpportunity(let peerID):
-            guard state.retryAt != nil, !bluetoothUnavailable, registration?.id == peerID,
+            guard state.retryAt != nil, !state.bluetoothUnavailable, registration?.id == peerID,
                 registration?.confirmed == true, device == nil
             else { return }
             reconnect()
         case .available:
-            let wasUnavailable = bluetoothUnavailable
-            bluetoothUnavailable = false
+            let wasUnavailable = state.bluetoothUnavailable
+            state.bluetoothUnavailable = false
             if wasUnavailable && registration?.confirmed == true { reconnect() }
             log("Bluetooth available")
         case .unavailable(let reason):
-            bluetoothUnavailable = true
+            state.bluetoothUnavailable = true
             endConnection()
             report(reason)
         case .found(let peer):
@@ -441,6 +440,9 @@ public actor GlassesRuntime {
             } catch {
                 fail(error.localizedDescription)
             }
+        case .accessoryPickerFailed(let peer, let reason):
+            guard registeredPeer == peer, device == nil, state.canFindAccessory else { return }
+            state.accessory = .unavailable(reason)
         case .accessory(let id, let status):
             guard let device, device.id == id, status != state.accessory else { return }
             if case .connected = state.accessory {
@@ -575,7 +577,7 @@ public actor GlassesRuntime {
     }
 
     private func scheduleRetry() {
-        guard registration?.confirmed == true, !bluetoothUnavailable, state.systemSetup.allowsAutomaticConnection
+        guard registration?.confirmed == true, !state.bluetoothUnavailable, state.systemSetup.allowsAutomaticConnection
         else { return }
         cancelRetry()
         let delay = retryDelay

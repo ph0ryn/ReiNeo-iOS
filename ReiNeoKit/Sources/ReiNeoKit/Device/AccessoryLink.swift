@@ -67,16 +67,22 @@ final class AccessoryLink: NSObject {
         close()
     }
 
-    func pick() {
-        guard let target, !picking, session == nil else { return }
+    func pick(for peer: UUID) {
+        guard watched?.id == peer, !picking, session == nil else { return }
+        let connection = target?.id
         picking = true
         let name = NSPredicate(format: "SELF BEGINSWITH[c] %@", "RayNeo")
         manager.showBluetoothAccessoryPicker(withNameFilter: name) { [weak self] error in
             Task { @MainActor in
                 guard let self else { return }
                 self.picking = false
-                guard self.target?.id == target.id else { return }
-                self.reconcile(pickerMessage: error.flatMap(Self.message))
+                guard self.watched?.id == peer else { return }
+                let message = error.flatMap(Self.message)
+                // The picker can outlive the BLE link. Only monitor() provides a session target.
+                if self.target == nil, let message {
+                    self.events.yield(.accessoryPickerFailed(peer, message))
+                }
+                self.reconcile(pickerMessage: self.target?.id == connection ? message : nil)
             }
         }
     }

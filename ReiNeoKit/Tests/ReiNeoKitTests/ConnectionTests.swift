@@ -4,6 +4,77 @@ import Testing
 @testable import ReiNeoKit
 
 struct ConnectionTests {
+    @Test func pickerCannotRunWhileBluetoothIsOff() async throws {
+        let g = ConnectedGlasses()
+        try await g.connect()
+        await g.runtime.setForeground(true)
+        await g.runtime.handle(.unavailable("Bluetooth is off"))
+        #expect(await !g.runtime.state.canFindAccessory)
+        await g.runtime.handle(.available)
+        await g.runtime.handle(.waiting(g.peer.id))
+        #expect(await g.runtime.state.canFindAccessory)
+    }
+
+    @Test func registeredGlassesCanUseTheSystemPickerWhileBLEIsWaiting() async throws {
+        let g = ConnectedGlasses()
+        try await g.connect()
+        await g.runtime.setForeground(true)
+        await g.runtime.handle(.closed(g.id, "Out of range"))
+        await g.runtime.handle(.waiting(g.peer.id))
+        #expect(await g.runtime.state.connection == .waiting(g.peer.name))
+        await g.runtime.pairAccessory()
+        await g.runtime.request(.stopScan)
+        var picks = 0
+        for await action in g.runtime.output {
+            if case .stopScan = action { break }
+            if case .pickAccessory(let id) = action {
+                #expect(id == g.peer.id)
+                picks += 1
+            }
+        }
+        #expect(picks == 1)
+        #expect(await !g.runtime.state.mfiVerified)
+        #expect(await g.runtime.state.connection == .waiting(g.peer.name))
+        await g.runtime.handle(.accessoryPickerFailed(UUID(), "Unrelated"))
+        #expect(await g.runtime.state.accessory == .disconnected)
+        await g.runtime.handle(.accessoryPickerFailed(g.peer.id, "Not found"))
+        #expect(await g.runtime.state.accessory == .unavailable("Not found"))
+        #expect(await g.runtime.state.connection == .waiting(g.peer.name))
+        await g.runtime.handle(.opened(UUID(), g.peer))
+        #expect(await !g.runtime.state.canFindAccessory)
+        await g.runtime.handle(.accessoryPickerFailed(g.peer.id, "Stale"))
+        #expect(await g.runtime.state.accessory != .unavailable("Stale"))
+    }
+
+    @Test func searchAndRevocationBlockBothThePickerAndItsLateFailure() async throws {
+        let domain = "test.accessory.picker.\(UUID())"
+        defer { UserDefaults.standard.removePersistentDomain(forName: domain) }
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        let g = ConnectedGlasses(runtime: GlassesRuntime(voice: SpeechService().client, defaults: defaults))
+        await g.runtime.setForeground(true)
+        #expect(await !g.runtime.state.canFindAccessory)
+        try await g.connect()
+        await g.runtime.confirmSystemAccessory(g.peer.id)
+        await g.runtime.handle(.closed(g.id, "Out of range"))
+        await g.runtime.handle(.waiting(g.peer.id))
+        #expect(await g.runtime.state.canFindAccessory)
+        await g.runtime.findGlasses()
+        #expect(await !g.runtime.state.canFindAccessory)
+        await g.runtime.pairAccessory()
+        await g.runtime.stopSearching()
+        await g.runtime.systemAccessoryRemoved(g.peer.id)
+        #expect(await !g.runtime.state.canFindAccessory)
+        await g.runtime.pairAccessory()
+        await g.runtime.handle(.accessoryPickerFailed(g.peer.id, "Stale"))
+        #expect(await g.runtime.state.accessory == .disconnected)
+        let end = UUID()
+        await g.runtime.request(.cancel(end))
+        for await action in g.runtime.output {
+            if case .pickAccessory = action { Issue.record("Unavailable accessory picker opened") }
+            if case .cancel(end) = action { break }
+        }
+    }
+
     @Test func foregroundAndRefreshRecheckMFiWithoutASecondBLEConnection() async throws {
         let g = ConnectedGlasses()
         try await g.connect()

@@ -29,6 +29,7 @@ enum LinkEvent: Sendable {
     case input(UUID, DeviceSession.Input)
     case problem(UUID, String)
     case accessory(UUID, AccessoryState)
+    case accessoryPickerFailed(UUID, String)
     case ancs(UUID, Bool)
     case written(UUID, Link, Data, receipt: UInt16? = nil)
     case location(UUID, WalkLocationEvent)
@@ -46,7 +47,7 @@ enum LinkCommand: Sendable {
     case subscribe(UUID)
     case write(UUID, Link, Data, receipt: UInt16? = nil)
     case monitorAccessory(UUID, Peer, String?)
-    case pickAccessory
+    case pickAccessory(UUID)
     case startLocation(UUID), stopLocation(UUID)
     case beginAnswerTime(String), endAnswerTime(String)
 }

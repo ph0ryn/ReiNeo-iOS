@@ -61,7 +61,7 @@ public final class GlassesController {
         case .monitorAccessory(let id, let peer, let serial):
             guard bluetooth.connection == id else { return }
             accessory.monitor(id, peer: peer, serial: serial)
-        case .pickAccessory: accessory.pick()
+        case .pickAccessory(let peer): accessory.pick(for: peer)
         case .beginAnswerTime(let round): beginAnswerTime(round)
         case .endAnswerTime(let round): endAnswerTime(round)
         case .startLocation(let id):
