@@ -127,7 +127,11 @@ struct SettingsView: View {
                 guard !terms.isEmpty else { return true }
                 var index = [group.title ?? "", item.rawValue, item.keywords]
                 switch item {
-                case .voice: index += model.state.account.voiceOptions.map(languageName)
+                case .voice:
+                    index += model.state.account.voiceOptions.map(languageName)
+                    if model.connected, model.info.voiceLanguage != nil {
+                        index += (model.info.voiceLanguageModes ?? []).map(languageName)
+                    }
                 case .language: index += model.info.languages.map(languageName)
                 default: break
                 }

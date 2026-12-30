@@ -130,17 +130,10 @@ struct VoiceLanguageView: View {
                 }
             } footer: {
                 Text(
-                    "This controls speech recognition in ReiNeo. The display language on your glasses is separate.")
-            }
-            Section("Use on This iPhone") {
-                ForEach(account.voiceOptions, id: \.self) { code in
-                    LanguageChoice(languageName(code), selected: account.voiceOverride == code) {
-                        Task { await model.runtime.selectVoice(code) }
-                    }
-                    .accessibilityIdentifier("voice-\(code)")
-                }
+                    "To use a different language for speech recognition, choose one under Use on This iPhone.")
             }
             if model.connected, let current = model.info.voiceLanguage {
+                let options = model.info.voiceLanguageModes ?? account.voiceOptions
                 Section {
                     Picker(
                         "Voice Language",
@@ -148,10 +141,10 @@ struct VoiceLanguageView: View {
                             get: { current },
                             set: { model.apply(.voiceLanguage($0)) })
                     ) {
-                        if !account.voiceOptions.contains(current) {
+                        if !options.contains(current) {
                             Text(languageName(current)).tag(current)
                         }
-                        ForEach(account.voiceOptions, id: \.self) { code in
+                        ForEach(options, id: \.self) { code in
                             Text(languageName(code)).tag(code)
                         }
                     }
@@ -164,7 +157,7 @@ struct VoiceLanguageView: View {
                     Text("On Your Glasses")
                 } footer: {
                     Text(
-                        "This changes the glasses’ own voice setting. The current value stays visible until the glasses confirm the change."
+                        "This setting only affects your glasses. The selected language updates when they confirm the change."
                     )
                 }
             } else if model.connected {
@@ -172,6 +165,14 @@ struct VoiceLanguageView: View {
                     NavigationLink("Glasses Display Language") { GlassesLanguageView() }
                 } footer: {
                     Text("Speech recognition and the display language on your glasses are set separately.")
+                }
+            }
+            Section("Use on This iPhone") {
+                ForEach(account.voiceOptions, id: \.self) { code in
+                    LanguageChoice(languageName(code), selected: account.voiceOverride == code) {
+                        Task { await model.runtime.selectVoice(code) }
+                    }
+                    .accessibilityIdentifier("voice-\(code)")
                 }
             }
             if let error = account.languageIssue {

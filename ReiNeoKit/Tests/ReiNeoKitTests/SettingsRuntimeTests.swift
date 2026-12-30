@@ -18,11 +18,36 @@ struct SettingsRuntimeTests {
         try await glasses.receive(15, general.encoded)
         #expect(await runtime.state.info.assistantEnabled == true)
         #expect(await runtime.state.info.voiceWake == false)
-        #expect(await runtime.state.info.voiceLanguage == nil)
+        #expect(await runtime.state.info.voiceLanguage == "zh-CN")
         #expect(await runtime.state.info.language == "en-US")
         await runtime.handle(.closed(glasses.id, "Disconnected"))
         #expect(await runtime.state.info.voiceWake == nil)
         #expect(await runtime.state.info.assistantEnabled == nil)
+        #expect(await runtime.state.info.voiceLanguage == nil)
+    }
+
+    @Test func aLanguageChangeNeedsItsOwnReadingEvenWhenTheOldValueMatches() async throws {
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        let general = Message(type: 4, text: #"{"generalSettings":{"language":"ja-JP"}}"#)
+        let voice = try Message.command(17, "sync_ai_settings", data: #"{"ai_lang":3,"ai_state":1}"#)
+        try await glasses.receive(15, general.encoded)
+        try await glasses.receive(15, voice.encoded)
+        _ = try await glasses.messages(on: 15)
+        await runtime.change(.voiceLanguage("en-US"))
+        let writes = try await glasses.messages(on: 15).filter { $0.type == 16 }
+        try #require(writes.count == 1)
+        #expect(try writes[0].object().nested("payload")?.integer("mode") == 3)
+        try await glasses.receive(15, general.encoded)
+        let partial = try Message.command(17, "sync_ai_settings", data: #"{"ai_voice_wakeup":0}"#)
+        try await glasses.receive(15, partial.encoded)
+        #expect(await runtime.state.pendingChange == .voiceLanguage("en-US"))
+        #expect(await runtime.state.info.voiceLanguage == "en-US")
+        #expect(await runtime.state.info.assistantEnabled == true)
+        try await glasses.receive(15, voice.encoded)
+        #expect(await runtime.state.pendingChange == nil)
+        #expect(await runtime.state.info.language == "ja-JP")
+        #expect(await runtime.state.info.voiceWake == false)
     }
 
     @Test func onlyAnExplicitSwitchReadingConfirmsTheRequestedVoiceChange() async throws {

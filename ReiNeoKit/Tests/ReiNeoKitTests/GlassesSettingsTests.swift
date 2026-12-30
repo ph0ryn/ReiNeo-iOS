@@ -3,6 +3,30 @@ import Testing
 @testable import ReiNeoKit
 
 struct GlassesSettingsTests {
+    @Test func numericVoiceSettingsUseGlassesModesAndRejectUnmappedAccountLanguages() throws {
+        var info = GlassesInfo()
+        let codes = ["zh-CN", "yue-HK", "en-US", "fr-FR", "de-DE", "es-ES", "it-IT"]
+        for (index, code) in codes.enumerated() {
+            let mode = index + 1
+            let report = try Message.command(17, "sync_ai_settings", data: "{\"ai_lang\":\(mode)}")
+            try info.apply(report)
+            #expect(info.voiceLanguage == code)
+            let request = try DeviceChange.voiceLanguage(code).message(for: info)
+            #expect(request.type == 16)
+            #expect(try request.object()["cmd"] as? String == "set_ai_lang")
+            let payload = try #require(try request.object().nested("payload"))
+            #expect(payload.integer("mode") == mode)
+            #expect(payload.integer("value") == 0)
+            #expect(payload["data"] as? String == "")
+        }
+        #expect(throws: DeviceChange.Issue.unsupported) { try DeviceChange.voiceLanguage("ja-JP").message(for: info) }
+        for value in ["0", "8", "-1", "true", "null"] {
+            try info.apply(try .command(17, "sync_ai_settings", data: "{\"ai_lang\":\(value)}"))
+            #expect(info.voiceLanguage == nil)
+            #expect(throws: DeviceChange.Issue.missing) { try DeviceChange.voiceLanguage("en-US").message(for: info) }
+        }
+    }
+
     @Test func changingAReportedGlassesVoiceDoesNotChangeItsDisplayLanguage() throws {
         var info = GlassesInfo()
         try info.apply(settings)

@@ -49,10 +49,13 @@ public struct GlassesInfo: Sendable, Equatable {
         guard let level = privacy?["led_light"], (1...100).contains(level) else { return nil }
         return level <= 6 ? level : (level * 6 + 99) / 100
     }
-    private var assistant: AssistantSwitches?
+    private var assistant: AssistantSettings?
     public var voiceWake: Bool? { assistant?.voiceWake }
     public var assistantEnabled: Bool? { assistant?.enabled }
-    public private(set) var voiceLanguage: String?
+    public var voiceLanguage: String? { assistant?.language }
+    public var voiceLanguageModes: [String]? {
+        assistant?.usesLanguageModes == true ? AssistantSettings.languages : nil
+    }
     public private(set) var lifeLog: Bool?
     public var caseBattery: Int? { chargingCase.battery }
     public private(set) var apps: [String] = []
@@ -97,7 +100,7 @@ public struct GlassesInfo: Sendable, Equatable {
         case 77:
             try chargingCase.apply(body)
         case 17:
-            if let switches = try AssistantSwitches.sync(body) { assistant = switches }
+            if let update = try AssistantSettings.sync(body, previous: assistant) { assistant = update }
         case 3, 6, 21, 100:
             guard let payload = try body.nested("payload") else { return }
             let cmd = body["cmd"] as? String
@@ -189,11 +192,10 @@ public struct GlassesInfo: Sendable, Equatable {
         privacy = privacyConfig as? [String:Int]
         microphone = privacyConfig?.flag("mic_switch")
         let config = try settings.nested("voiceAssistantConfig")
-        // Some models send the two switches separately, only once at connection.
+        // Some models report assistant settings separately, only once at connection.
         if config != nil || assistant?.independent != true {
-            assistant = config.map(AssistantSwitches.init(general:))
+            assistant = config.map { AssistantSettings(general: $0, previous: assistant) }
         }
-        voiceLanguage = (config?["language"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         if let total = settings.integer("storageTotal"), let used = settings.integer("storageUsed"),
            total > 0, (0...total).contains(used) {
             storage = Storage(total: Int64(total), used: Int64(used))
@@ -220,34 +222,51 @@ public struct GlassesInfo: Sendable, Equatable {
     }
 }
 
-struct AssistantSwitches: Equatable, Sendable {
+struct AssistantSettings: Equatable, Sendable {
+    // ai_lang and set_ai_lang use one-based modes, independent of the account's language list.
+    static let languages = ["zh-CN", "yue-HK", "en-US", "fr-FR", "de-DE", "es-ES", "it-IT"]
     let enabled: Bool?
     let voiceWake: Bool?
+    let language: String?
+    let usesLanguageModes: Bool
     let independent: Bool
 
-    init(general: [String: Any]) {
+    init(general: [String: Any], previous: Self? = nil) {
         enabled = general.flag("enabled")
         voiceWake = general.flag("voiceWakeup")
-        independent = false
+        usesLanguageModes = previous?.usesLanguageModes == true && general["language"] == nil
+        independent = usesLanguageModes
+        language = usesLanguageModes
+            ? previous?.language
+            : (general["language"] as? String).flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    private init(sync: [String: Any]) {
-        enabled = sync.flag("ai_state")
-        voiceWake = sync.flag("ai_voice_wakeup")
+    private init(sync: [String: Any], previous: Self?) {
+        enabled = sync["ai_state"] == nil ? previous?.enabled : sync.flag("ai_state")
+        voiceWake = sync["ai_voice_wakeup"] == nil ? previous?.voiceWake : sync.flag("ai_voice_wakeup")
+        if sync["ai_lang"] != nil {
+            usesLanguageModes = true
+            language = sync.integer("ai_lang").flatMap { mode in
+                (1...Self.languages.count).contains(mode) ? Self.languages[mode - 1] : nil
+            }
+        } else {
+            usesLanguageModes = previous?.usesLanguageModes ?? false
+            language = previous?.language
+        }
         independent = true
     }
 
-    static func sync(_ body: [String: Any]) throws -> Self? {
+    static func sync(_ body: [String: Any], previous: Self? = nil) throws -> Self? {
         guard body["cmd"] as? String == "sync_ai_settings" else { return nil }
         guard let data = try body.nested("payload")?.nested("data") else { throw WireError.malformed }
-        return Self(sync: data)
+        return Self(sync: data, previous: previous)
     }
 
     static func reported(by message: Message) throws -> Self? {
         switch message.type {
         case 4:
             let config = try message.object().nested("generalSettings")?.nested("voiceAssistantConfig")
-            return config.map(Self.init(general:))
+            return config.map { Self(general: $0) }
         case 17:
             return try sync(message.object())
         default:

@@ -119,6 +119,10 @@ public enum DeviceChange: Sendable, Equatable {
             return try .command(16, "set_ai_state", mode: enabled ? 1 : 0)
         case .voiceLanguage(let code):
             guard info.voiceLanguage != nil else { throw Issue.missing }
+            if let modes = info.voiceLanguageModes {
+                guard let index = modes.firstIndex(of: code) else { throw Issue.unsupported }
+                return try .command(16, "set_ai_lang", mode: index + 1)
+            }
             guard !code.isEmpty, code.utf8.count <= 35,
                 code.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") })
             else { throw Issue.unsupported }
@@ -128,8 +132,9 @@ public enum DeviceChange: Sendable, Equatable {
 
     func confirmed(by message: Message, values info: GlassesInfo) -> Bool {
         switch self {
-        case .voiceWake(let value): return (try? AssistantSwitches.reported(by: message))?.voiceWake == value
-        case .assistant(let value): return (try? AssistantSwitches.reported(by: message))?.enabled == value
+        case .voiceWake(let value): return (try? AssistantSettings.reported(by: message))?.voiceWake == value
+        case .assistant(let value): return (try? AssistantSettings.reported(by: message))?.enabled == value
+        case .voiceLanguage(let code): return (try? AssistantSettings.reported(by: message))?.language == code
         case _ where message.type != query: return false
         case .brightness(let level, let auto): return info.automatic == auto && (auto || info.brightness == level)
         case .language(let code): return info.language == code
@@ -148,7 +153,6 @@ public enum DeviceChange: Sendable, Equatable {
         case .microphone(let value): return info.microphone == value
         case .indicator(let level, let auto):
             return info.indicatorAutomatic == auto && (auto || info.indicatorBrightness == level)
-        case .voiceLanguage(let code): return info.voiceLanguage == code
         }
     }
 }
