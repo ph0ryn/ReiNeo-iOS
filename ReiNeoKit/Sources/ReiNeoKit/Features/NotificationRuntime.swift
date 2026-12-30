@@ -54,11 +54,20 @@ extension GlassesRuntime {
     public func sendTestNotification() {
         guard state.connection.ready else { return }
         do {
-            let test = try state.notifications.test()
-            send(21, test.encoded)
+            var channel = state.notifications
+            let test = try channel.test()
+            guard let receipt = send(21, test.encoded) else { return }
+            channel.testReceipt = receipt
+            state.notifications = channel
             log("Sent a test notification")
             publish()
         } catch { report("Couldn’t send the test notification.") }
+    }
+
+    func checkTestDelivery(_ device: DeviceSession) {
+        if let number = state.notifications.testReceipt, !device.awaitsAcknowledgment(number) {
+            state.notifications.finishTestDelivery(number, confirmed: false)
+        }
     }
 
     func receiveNotification(_ message: Message) throws {

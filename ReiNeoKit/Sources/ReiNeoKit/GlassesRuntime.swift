@@ -439,6 +439,7 @@ public actor GlassesRuntime {
             }
             do {
                 for action in try device.accept(input, now: receivedAt) { try apply(action, to: device) }
+                checkTestDelivery(device)
             } catch is DeviceSession.PendingInputOverflow {
                 fail("Too much data arrived before the glasses finished connecting.", retry: selected == nil)
             } catch {
@@ -534,6 +535,8 @@ public actor GlassesRuntime {
             log("Dropped invalid \(link.rawValue) frame (\(error))")
         case .acknowledged(_, let number, 15):
             acknowledgeGuide(number)
+        case .acknowledged(_, let number, 21):
+            state.notifications.finishTestDelivery(number, confirmed: true)
         case .acknowledged(_, let number, 22):
             acknowledgeSchedule(number)
         case .acknowledged(_, let number, 28):
@@ -559,6 +562,7 @@ public actor GlassesRuntime {
         guard let device, device.id == id else { return }
         deliveryCheck = nil
         let count = device.expireRequests(at: .now)
+        checkTestDelivery(device)
         updateDelivery(device)
         if count > 0 {
             log("No transport acknowledgment for \(count) message(s)")

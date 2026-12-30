@@ -22,7 +22,7 @@ struct NotificationsView: View {
 
             Section {
                 LabeledContent("iPhone Permission", value: label(model.state.ancs))
-                LabeledContent("Glasses Service") {
+                LabeledContent("iPhone Alert Forwarding") {
                     if channel.pending != nil { ProgressView() } else { Text(availability) }
                 }
                 Button("Check Availability", systemImage: "arrow.clockwise") {
@@ -39,18 +39,18 @@ struct NotificationsView: View {
                         "If iPhone doesn’t ask when you enable alerts, open Settings › Bluetooth, tap the info button next to your glasses, and turn on Share System Notifications."
                     )
                 } else if channel.availability == false {
-                    Text("iPhone sharing is allowed. Your glasses can’t receive iPhone alerts right now. Check again in a moment.")
+                    Text("Sharing is allowed, but your glasses haven’t connected to the iPhone notification service.")
                 }
             }
 
             Section {
-                Button("Send Test Notification", systemImage: "paperplane") {
+                Button("Send Test to Glasses", systemImage: "paperplane") {
                     Task { await model.runtime.sendTestNotification() }
                 }
                 .disabled(!model.connected)
                 if let delivery = channel.delivery { Text(status(delivery)).foregroundStyle(.secondary) }
             } footer: {
-                Text("This test goes directly to your glasses, even when iPhone sharing is off.")
+                Text("This test goes directly to your glasses, even if iPhone alert forwarding is unavailable.")
             }
         }
         .navigationTitle("Notifications")
@@ -87,7 +87,9 @@ struct NotificationsView: View {
         case .notWorn: "Put on your glasses and try again."
         case .focus: "Focus is limiting notifications."
         case .appBusy: "A glasses app is blocking notifications."
-        case .sent: "Test sent. Look for “Test notification” on your glasses."
+        case .sent: "Waiting for your glasses to confirm receipt…"
+        case .received: "Your glasses received the test. Look for “Test notification” on the display."
+        case .unconfirmed: "Your glasses didn’t confirm receipt. Check the display or try again."
         }
     }
 }

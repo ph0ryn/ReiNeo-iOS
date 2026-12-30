@@ -211,6 +211,69 @@ struct NotificationTests {
         #expect(channel.pending == nil)
     }
 
+    @Test func onlyTheLatestTestReceiptCountsAndItDoesNotEnableForwarding() async throws {
+        let glasses = ConnectedGlasses()
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        await runtime.handle(.ancs(glasses.id, true))
+        await runtime.checkNotifications()
+        try await glasses.receive(21, Message(type: 0x15, object: ["available": false]).encoded)
+        _ = try await glasses.frames(on: 21)
+
+        await runtime.sendTestNotification()
+        let first = try #require(try await glasses.frames(on: 21).first)
+        await runtime.sendTestNotification()
+        let second = try #require(try await glasses.frames(on: 21).first)
+        await glasses.input(.bytes(.ble, try #require(first.acknowledgment).encode()))
+        #expect(await runtime.state.notifications.delivery == .sent)
+        await glasses.input(.bytes(.ble, try #require(second.acknowledgment).encode()))
+        #expect(await runtime.state.notifications.delivery == .received)
+        #expect(await runtime.state.notifications.availability == false)
+        #expect(await runtime.state.ancs == true)
+    }
+
+    @Test func aLateReceiptIsIgnoredButDisplayReportsStillApply() async throws {
+        var glasses = ConnectedGlasses()
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        _ = try await glasses.frames(on: 21)
+        await runtime.sendTestNotification()
+        let test = try #require(try await glasses.frames(on: 21).first)
+        let id = try #require(try Message(decoding: test.payload).object()["notificationUID"] as? String)
+        glasses.inputTime = .now.advanced(by: .seconds(6))
+        await glasses.input(.bytes(.ble, try #require(test.acknowledgment).encode()))
+        #expect(await runtime.state.notifications.delivery == .unconfirmed)
+        try await glasses.receive(21, Message(type: 3, object: ["notificationUID": id, "state": 2]).encoded)
+        #expect(await runtime.state.notifications.delivery == .notWorn)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aDisplayTestWithoutAReceiptStopsWaiting() async throws {
+        let glasses = ConnectedGlasses()
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        await runtime.sendTestNotification()
+        #expect(await runtime.state.notifications.delivery == .sent)
+        for await state in await runtime.updates() where state.notifications.delivery != .sent {
+            #expect(state.notifications.delivery == .unconfirmed)
+            #expect(state.notifications.availability == nil)
+            break
+        }
+    }
+
+    @Test func aReceiptDoesNotReplaceTheGlassesDisplayReport() async throws {
+        let glasses = ConnectedGlasses()
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        _ = try await glasses.frames(on: 21)
+        await runtime.sendTestNotification()
+        let test = try #require(try await glasses.frames(on: 21).first)
+        let id = try #require(try Message(decoding: test.payload).object()["notificationUID"] as? String)
+        try await glasses.receive(21, Message(type: 3, object: ["notificationUID": id, "state": 3]).encoded)
+        await glasses.input(.bytes(.ble, try #require(test.acknowledgment).encode()))
+        #expect(await runtime.state.notifications.delivery == .focus)
+    }
+
     @Test func displayStateOnlyMatchesTheCurrentTestCard() throws {
         var channel = NotificationChannel()
         let at = Date(timeIntervalSince1970: 1_800_000_000)
