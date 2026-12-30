@@ -15,6 +15,7 @@ public struct NotificationChannel: Sendable, Equatable {
     public private(set) var delivery: Delivery?
     public private(set) var reportedSwitch: Bool?
     public private(set) var requested: Bool?
+    var recheckAfterReply = false
     private var testID: String?
     private var sequence = Int.random(in: 1...2_000_000_000)
 
@@ -25,9 +26,11 @@ public struct NotificationChannel: Sendable, Equatable {
 
     mutating func query() throws -> Message {
         let id = next()
+        let message = try Message(type: 0x14, object: ["requestId": id])
+        recheckAfterReply = false
         pending = id
         availability = nil
-        return try Message(type: 0x14, object: ["requestId": id])
+        return message
     }
 
     mutating func timeout(_ id: String) {

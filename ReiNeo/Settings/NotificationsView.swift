@@ -3,11 +3,23 @@ import SwiftUI
 
 struct NotificationsView: View {
     @Environment(GlassesModel.self) private var model
+    @Environment(\.scenePhase) private var scene
     @State private var confirming = false
     private var channel: NotificationChannel { model.state.notifications }
+    private var canCheck: Bool { model.connected && scene == .active }
 
     var body: some View {
         Form {
+            Section {
+                Button("Enable on Glasses") { confirming = true }
+                Button("Disable on Glasses") { Task { await model.runtime.requestNotificationDisplay(false) } }
+            } header: {
+                Text("Display Notifications")
+            } footer: {
+                Text("Disabling alerts on your glasses keeps your iPhone sharing permission unchanged.")
+            }
+            .disabled(!model.connected)
+
             Section {
                 LabeledContent("iPhone Permission", value: label(model.state.ancs))
                 LabeledContent("Glasses Service") {
@@ -20,27 +32,16 @@ struct NotificationsView: View {
             } header: {
                 Text("Notification Sharing")
             } footer: {
-                Text(
-                    "To share iPhone alerts, open Settings › Bluetooth and select the info button next to your glasses. Turn on Share System Notifications if available."
-                )
-            }
-
-            Section {
-                if let requested = channel.requested {
-                    LabeledContent("Last Request", value: requested ? "Enable" : "Disable")
-                } else if let enabled = channel.reportedSwitch {
-                    LabeledContent("Glasses Request", value: enabled ? "Enabled" : "Disabled")
+                if !model.connected {
+                    Text("Connect your glasses to check notification sharing.")
+                } else if model.state.ancs != true {
+                    Text(
+                        "If iPhone doesn’t ask when you enable alerts, open Settings › Bluetooth, tap the info button next to your glasses, and turn on Share System Notifications."
+                    )
+                } else if channel.availability == false {
+                    Text("iPhone sharing is allowed. Your glasses can’t receive iPhone alerts right now. Check again in a moment.")
                 }
-                Button("Enable on Glasses") { confirming = true }
-                Button("Disable on Glasses") { Task { await model.runtime.requestNotificationDisplay(false) } }
-            } header: {
-                Text("Display Notifications")
-            } footer: {
-                Text(
-                    "Your glasses may not report whether a change was applied. Use a test notification to check the display."
-                )
             }
-            .disabled(!model.connected)
 
             Section {
                 Button("Send Test Notification", systemImage: "paperplane") {
@@ -48,15 +49,24 @@ struct NotificationsView: View {
                 }
                 .disabled(!model.connected)
                 if let delivery = channel.delivery { Text(status(delivery)).foregroundStyle(.secondary) }
+            } footer: {
+                Text("This test goes directly to your glasses, even when iPhone sharing is off.")
             }
         }
         .navigationTitle("Notifications")
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: canCheck) {
+            if canCheck { await model.runtime.checkNotifications() }
+        }
         .alert("Display Notifications on Glasses?", isPresented: $confirming) {
             Button("Cancel", role: .cancel) {}
             Button("Enable on Glasses") { Task { await model.runtime.requestNotificationDisplay(true) } }
         } message: {
-            Text("If iPhone sharing is allowed, alerts may appear on your glasses while the phone is locked.")
+            if model.state.ancs == true {
+                Text("Alerts may appear on your glasses while your iPhone is locked.")
+            } else {
+                Text("ReiNeo will ask iPhone to share notifications with your glasses. Alerts may appear even when your iPhone is locked.")
+            }
         }
     }
 

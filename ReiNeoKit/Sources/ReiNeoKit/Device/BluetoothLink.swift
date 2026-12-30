@@ -11,6 +11,7 @@ final class BluetoothLink: NSObject {
 
     private let events: AsyncStream<LinkEvent>.Continuation
     private var central: CBCentralManager?
+    private var notificationSharing: ANCSConnection?
     private var target: Peer?
     private var peripheral: CBPeripheral?
     private var characteristics: [CBUUID: CBCharacteristic] = [:]
@@ -118,7 +119,7 @@ final class BluetoothLink: NSObject {
         connection = id
         let peer = Peer(id: target.id, name: item.name ?? target.name)
         events.yield(.opened(id, peer))
-        events.yield(.ancs(id, item.ancsAuthorized))
+        readANCS(id)
         item.discoverServices([Self.service])
     }
 
@@ -133,6 +134,8 @@ final class BluetoothLink: NSObject {
     }
 
     private func clear() {
+        notificationSharing?.stop()
+        notificationSharing = nil
         peripheral?.delegate = nil
         peripheral = nil
         connection = nil
@@ -161,6 +164,14 @@ final class BluetoothLink: NSObject {
     func read(_ id: UUID) {
         guard connection == id, let pairing = characteristics[Self.pairing] else { return }
         peripheral?.readValue(for: pairing)
+    }
+
+    func readANCS(_ id: UUID, requestPermission: Bool = false) {
+        guard connection == id, let peripheral else { return }
+        if notificationSharing == nil {
+            notificationSharing = ANCSConnection(connection: id, peer: peripheral.identifier, events: events)
+        }
+        notificationSharing?.check(requestPermission: requestPermission)
     }
 
     func bond(_ id: UUID) {
@@ -237,7 +248,7 @@ extension BluetoothLink: @preconcurrency CBCentralManagerDelegate {
                 let id = UUID()
                 connection = id
                 if let target { events.yield(.opened(id, target)) }
-                events.yield(.ancs(id, item.ancsAuthorized))
+                readANCS(id)
                 needsDiscovery = true
             }
         }
@@ -290,7 +301,7 @@ extension BluetoothLink: @preconcurrency CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, didUpdateANCSAuthorizationFor peripheral: CBPeripheral) {
         guard let id = validate(peripheral, nil) else { return }
-        events.yield(.ancs(id, peripheral.ancsAuthorized))
+        readANCS(id)
     }
 }
 

@@ -4,6 +4,171 @@ import Testing
 @testable import ReiNeoKit
 
 struct NotificationTests {
+    private func permissionCommands(_ runtime: GlassesRuntime) async -> (reads: [UUID], requests: [UUID]) {
+        await runtime.request(.stopScan)
+        var reads: [UUID] = []
+        var requests: [UUID] = []
+        for await command in runtime.output {
+            if case .stopScan = command { break }
+            if case .readANCS(let id) = command { reads.append(id) }
+            if case .requestANCS(let id) = command { requests.append(id) }
+        }
+        return (reads, requests)
+    }
+
+    @Test func onlyEnablingDisplayAsksIPhoneForMissingSharingPermission() async throws {
+        let glasses = ConnectedGlasses()
+        let runtime = glasses.runtime
+        try await glasses.connect()
+        await runtime.handle(.ancs(glasses.id, false))
+        await runtime.checkNotifications()
+        await runtime.requestNotificationDisplay(false)
+        #expect(await permissionCommands(runtime).requests.isEmpty)
+
+        await runtime.requestNotificationDisplay(true)
+        #expect(await permissionCommands(runtime).requests == [glasses.id])
+        #expect(await runtime.state.ancs == false)
+        #expect(await runtime.state.connection.ready)
+
+        await runtime.handle(.ancs(glasses.id, true))
+        await runtime.requestNotificationDisplay(true)
+        #expect(await permissionCommands(runtime).requests.isEmpty)
+        await runtime.handle(.closed(glasses.id, "Disconnected"))
+        await runtime.requestNotificationDisplay(true)
+        #expect(await permissionCommands(runtime).requests.isEmpty)
+    }
+
+    @Test func checkingAvailabilityReadsSharingPermissionForTheCurrentConnection() async throws {
+        let glasses = ConnectedGlasses()
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        _ = try await glasses.messages(on: 21)
+        await runtime.checkNotifications()
+        let commands = await permissionCommands(runtime)
+        #expect(commands.reads == [glasses.id])
+        #expect(commands.requests.isEmpty)
+    }
+
+    @Test func aSharingRequestFailureIsReportedOnlyForTheCurrentConnectionAndKeepsItOpen() async throws {
+        let glasses = ConnectedGlasses()
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        await runtime.requestNotificationDisplay(true)
+        #expect(await permissionCommands(runtime).requests == [glasses.id])
+        await runtime.handle(.ancsRequestFailed(UUID(), "Previous connection"))
+        #expect(await runtime.state.issue == nil)
+        await runtime.handle(.ancsRequestFailed(glasses.id, "Sharing unavailable"))
+        #expect(await runtime.state.issue == "Sharing unavailable")
+        #expect(await runtime.state.ancs == nil)
+        #expect(await runtime.state.connection.ready)
+    }
+
+    @Test(arguments: [true, false])
+    func changingDisplayRechecksTheServiceWithoutGrantingPermission(_ enabled: Bool) async throws {
+        let glasses = ConnectedGlasses()
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        await runtime.handle(.ancs(glasses.id, false))
+        await runtime.checkNotifications()
+        let previous = try #require(await runtime.state.notifications.pending)
+        try await glasses.receive(21, Message(type: 0x15, object: ["requestId": previous, "available": false]).encoded)
+        #expect(await runtime.state.notifications.availability == false)
+
+        _ = try await glasses.messages(on: 21)
+        await runtime.requestNotificationDisplay(enabled)
+        let state = await runtime.state
+        #expect(state.notifications.requested == enabled)
+        #expect(state.ancs == false)
+        #expect(state.notifications.availability == nil)
+        let current = try #require(state.notifications.pending)
+        #expect(current != previous)
+        let messages = try await glasses.messages(on: 21)
+        #expect(try messages.contains(NotificationChannel.display(enabled)))
+        #expect(try messages.contains(Message(type: 0x14, object: ["requestId": current])))
+        try await glasses.receive(21, Message(type: 0x15, object: ["requestId": current, "available": true]).encoded)
+        #expect(await runtime.state.notifications.availability == true)
+        #expect(await runtime.state.ancs == false)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aTimedOutCheckDoesNotLoseTheRefreshRequestedByEnable() async throws {
+        let glasses = ConnectedGlasses()
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        await runtime.checkNotifications()
+        let first = try #require(await runtime.state.notifications.pending)
+        await runtime.requestNotificationDisplay(true)
+        for await state in await runtime.updates() where state.notifications.pending != first {
+            let current = try #require(state.notifications.pending)
+            #expect(state.notifications.availability == nil)
+            try await glasses.receive(21, Message(type: 0x15, object: ["requestId": current, "available": false]).encoded)
+            #expect(await runtime.state.notifications.availability == false)
+            #expect(await runtime.state.notifications.pending == nil)
+            break
+        }
+    }
+
+    @Test func permissionChangesInvalidateTheServiceResultOnlyForTheCurrentConnection() async throws {
+        let glasses = ConnectedGlasses()
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        await runtime.handle(.ancs(glasses.id, false))
+        await runtime.checkNotifications()
+        try await glasses.receive(21, Message(type: 0x15, object: ["available": false]).encoded)
+
+        await runtime.handle(.ancs(UUID(), true))
+        await runtime.handle(.ancs(glasses.id, false))
+        #expect(await runtime.state.ancs == false)
+        #expect(await runtime.state.notifications.availability == false)
+        await runtime.handle(.ancs(glasses.id, true))
+        #expect(await runtime.state.ancs == true)
+        #expect(await runtime.state.notifications.availability == nil)
+        try #require(await runtime.state.notifications.pending != nil)
+        try await glasses.receive(21, Message(type: 0x15, object: ["available": true]).encoded)
+        #expect(await runtime.state.notifications.availability == true)
+        #expect(await runtime.state.notifications.requested == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func aRestoredPermissionRechecksAnEarlierServiceResultWithoutAskingAgain(_ available: Bool) async throws {
+        let glasses = ConnectedGlasses()
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        await runtime.checkNotifications()
+        try await glasses.receive(21, Message(type: 0x15, object: ["available": false]).encoded)
+        #expect(await runtime.state.ancs == nil)
+        #expect(await runtime.state.notifications.availability == false)
+
+        await runtime.handle(.ancs(glasses.id, true))
+        #expect(await runtime.state.notifications.availability == nil)
+        try #require(await runtime.state.notifications.pending != nil)
+        #expect(await permissionCommands(runtime).requests.isEmpty)
+        try await glasses.receive(21, Message(type: 0x15, object: ["available": available]).encoded)
+        #expect(await runtime.state.ancs == true)
+        #expect(await runtime.state.notifications.availability == available)
+        #expect(await runtime.state.notifications.pending == nil)
+    }
+
+    @Test func anEarlierReplyWithoutAnIDCannotFinishTheCheckAfterEnable() async throws {
+        let glasses = ConnectedGlasses()
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        await runtime.handle(.ancs(glasses.id, false))
+        await runtime.checkNotifications()
+        let first = try #require(await runtime.state.notifications.pending)
+        await runtime.requestNotificationDisplay(true)
+        await runtime.handle(.ancs(glasses.id, true))
+        try await glasses.receive(21, Message(type: 0x15, object: ["available": false]).encoded)
+        #expect(await runtime.state.notifications.availability == nil)
+        let second = try #require(await runtime.state.notifications.pending)
+        #expect(second != first)
+        try await glasses.receive(21, Message(type: 0x15, object: ["requestId": first, "available": false]).encoded)
+        #expect(await runtime.state.notifications.pending == second)
+        try await glasses.receive(21, Message(type: 0x15, object: ["available": true]).encoded)
+        #expect(await runtime.state.notifications.availability == true)
+        #expect(await runtime.state.notifications.pending == nil)
+    }
+
     @Test func permissionAndAvailabilityBelongToTheCurrentGlassesConnection() async throws {
         let glasses = ConnectedGlasses()
         try await glasses.connect()

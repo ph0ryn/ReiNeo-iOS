@@ -60,6 +60,8 @@ public final class GlassesController {
             guard bluetooth.connection == id else { return }
             bluetooth.cancel(id)
         case .read(let id): bluetooth.read(id)
+        case .readANCS(let id): bluetooth.readANCS(id)
+        case .requestANCS(let id): bluetooth.readANCS(id, requestPermission: true)
         case .bond(let id): bluetooth.bond(id)
         case .subscribe(let id): bluetooth.subscribe(id)
         case .write(let id, .ble, let bytes, _): bluetooth.write(bytes, id: id)

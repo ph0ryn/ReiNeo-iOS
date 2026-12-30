@@ -2,18 +2,31 @@ import Foundation
 
 extension GlassesRuntime {
     public func checkNotifications() {
-        guard let device, device.isReady, state.notifications.pending == nil else { return }
+        guard let device, device.isReady else { return }
+        request(.readANCS(device.id))
+        checkNotificationService()
+        publish()
+    }
+
+    func checkNotificationService() {
+        guard let device, device.isReady else { return }
+        // Some glasses omit requestId. Finish the outstanding read before starting another.
+        guard state.notifications.pending == nil else {
+            state.notifications.recheckAfterReply = true
+            return
+        }
         do {
             let query = try state.notifications.query()
             guard let id = state.notifications.pending else { return }
             let connection = device.id
-            send(21, query.encoded)
-            notificationCheck?.cancel()
+            guard send(21, query.encoded) != nil else {
+                state.notifications.timeout(id)
+                return
+            }
             notificationCheck = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(6)) } catch { return }
                 await self?.notificationTimeout(id, connection: connection)
             }
-            publish()
         } catch { report("Couldn’t check notification sharing.") }
     }
 
@@ -21,16 +34,20 @@ extension GlassesRuntime {
         guard device?.id == connection, state.notifications.pending == id else { return }
         state.notifications.timeout(id)
         log("No notification service response")
+        if state.notifications.recheckAfterReply { checkNotificationService() }
         publish()
     }
 
     public func requestNotificationDisplay(_ enabled: Bool) {
-        guard state.connection.ready else { return }
+        guard let device, device.isReady else { return }
         do {
-            let message = try state.notifications.requestDisplay(enabled)
-            send(21, message.encoded)
+            var channel = state.notifications
+            let message = try channel.requestDisplay(enabled)
+            guard send(21, message.encoded) != nil else { return }
+            state.notifications = channel
             log("Requested notification display \(enabled ? "on" : "off")")
-            publish()
+            if enabled, state.ancs != true { request(.requestANCS(device.id)) }
+            checkNotifications()
         } catch { report("Couldn’t change notification display.") }
     }
 
@@ -46,6 +63,8 @@ extension GlassesRuntime {
 
     func receiveNotification(_ message: Message) throws {
         try state.notifications.accept(message)
-        if state.notifications.pending == nil { notificationCheck?.cancel() }
+        guard state.notifications.pending == nil else { return }
+        notificationCheck?.cancel()
+        if state.notifications.recheckAfterReply { checkNotificationService() }
     }
 }

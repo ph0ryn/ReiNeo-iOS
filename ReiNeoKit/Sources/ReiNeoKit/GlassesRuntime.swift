@@ -464,7 +464,17 @@ public actor GlassesRuntime {
             log("MFi: \(status)")
             if case .connected = status { send(6, Data(#"{"type":1}"#.utf8), on: .mfi) }
         case .ancs(let id, let allowed):
-            if device?.id == id { state.ancs = allowed }
+            guard device?.id == id else { return }
+            let previous = state.ancs
+            state.ancs = allowed
+            if previous != allowed,
+                previous != nil || state.notifications.pending != nil || state.notifications.availability != nil
+            {
+                checkNotificationService()
+            }
+        case .ancsRequestFailed(let id, let issue):
+            guard device?.id == id else { return }
+            report(issue)
         case .written(let id, let link, let bytes, let receipt):
             guard device?.id == id else { return }
             if state.mac.enabled { record(.bytes(id, link, .written, bytes, .now)) }
