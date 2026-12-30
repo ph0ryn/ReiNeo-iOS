@@ -79,6 +79,8 @@ struct LauncherCard: View {
     let present: (LauncherSheet) -> Void
 
     private var state: GlassesState { model.state }
+    private var isTranslating: Bool { state.speech.translation?.settings.captionsOnly == false }
+    private var controls: SessionControls? { app.id.controls(in: state) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -106,7 +108,6 @@ struct LauncherCard: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("app-open-\(app.name)")
             actions
-                .disabled(!model.connected)
                 .font(.subheadline.weight(.semibold))
                 .frame(maxWidth: .infinity, minHeight: 44)
         }
@@ -145,8 +146,8 @@ struct LauncherCard: View {
     }
 
     @ViewBuilder private var actions: some View {
-        switch app.id.controls(in: state) {
-        case .busy(let reason):
+        switch controls {
+        case .busy(let reason) where !isTranslating:
             Text(reason).font(.footnote).foregroundStyle(.secondary)
         case .blocked(let reason) where model.connected:
             NavigationLink(value: app.id) {
@@ -206,11 +207,13 @@ struct LauncherCard: View {
     private func action(
         _ title: String, _ icon: String, label: String? = nil, perform: @escaping () -> Void
     ) -> some View {
-        Button(action: perform) {
+        let enabled = model.connected && controls?.blocker == nil
+        return Button(action: perform) {
             Label(title, systemImage: icon).frame(maxWidth: .infinity, minHeight: 28)
         }
         .buttonStyle(.glass)
-        .foregroundStyle(model.connected ? app.color : .secondary)
+        .disabled(!enabled)
+        .foregroundStyle(enabled ? app.color : .secondary)
         .accessibilityLabel(label ?? "\(title) \(app.name)")
         .accessibilityIdentifier("app-action-\(app.name)")
     }
