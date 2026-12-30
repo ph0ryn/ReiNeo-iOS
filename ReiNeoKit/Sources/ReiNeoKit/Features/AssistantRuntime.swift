@@ -1,6 +1,11 @@
 import Foundation
 
 final class AssistantSession {
+    enum PendingAnswer {
+        case cloud
+        case delivery(UInt16)
+    }
+
     let link: Link
     let audio: AudioSession
     let shared: Bool
@@ -9,6 +14,7 @@ final class AssistantSession {
     var recording = false
     var heardSpeech = false
     var listening = true
+    var pendingAnswer: PendingAnswer?
     var timer: Task<Void, Never>?
 
     init(link: Link, audio: AudioSession, shared: Bool, language: String) {
@@ -60,6 +66,7 @@ extension GlassesRuntime {
         case .exit: endAssistant(reason: nil)
         case .next:
             guard let assistant, state.speech.assistant?.phase == .complete else { return }
+            releaseAnswerTime(assistant)
             assistant.round = UUID().compact
             assistant.listening = true
             assistant.heardSpeech = false
@@ -112,6 +119,9 @@ extension GlassesRuntime {
 
     private func finishQuestion(_ session: AssistantSession) {
         guard session.listening else { return }
+        // Stopping the microphone can also stop the Bluetooth events keeping iOS awake.
+        session.pendingAnswer = .cloud
+        request(.beginAnswerTime(session.round))
         session.listening = false
         audio?.stopListening(session.audio)
         if session.recording {
@@ -122,6 +132,27 @@ extension GlassesRuntime {
         sendSpeech(13, on: session.link, try AssistantWire.control(9, 3))
         state.speech.assistant?.phase = .thinking
         assistantTimeout(session, after: .seconds(45))
+    }
+
+    private func releaseAnswerTime(_ session: AssistantSession) {
+        guard session.pendingAnswer != nil else { return }
+        session.pendingAnswer = nil
+        request(.endAnswerTime(session.round))
+    }
+
+    func checkAnswerDelivery(_ device: DeviceSession) {
+        guard let assistant, case .delivery(let number) = assistant.pendingAnswer,
+            !device.awaitsAcknowledgment(number)
+        else { return }
+        releaseAnswerTime(assistant)
+    }
+
+    func answerTimeExpired(_ round: String) {
+        guard let assistant, assistant.round == round, let pending = assistant.pendingAnswer else { return }
+        // UIKit has already ended the task. A completed answer may still get its transport ACK.
+        assistant.pendingAnswer = nil
+        guard !active, case .cloud = pending else { return }
+        failVoice(assistant.audio, "Background time ran out before the assistant could finish. Ask again.")
     }
 
     func assistantEvent(_ event: VoiceEvent, _ key: AudioSession) {
@@ -171,7 +202,12 @@ extension GlassesRuntime {
                 try AssistantWire.answer(
                     sid: key.id.compact, round: round, question: question, text: text, final: final))
             if final {
-                sendSpeech(13, on: link, try Message(type: 12, object: [:]))
+                let end = sendSpeech(13, on: link, try Message(type: 12, object: [:]))
+                if let number = end, session.pendingAnswer != nil {
+                    session.pendingAnswer = .delivery(number)
+                } else {
+                    releaseAnswerTime(session)
+                }
                 let now = Date()
                 archive {
                     try await $0.saveAnswer(
@@ -190,6 +226,7 @@ extension GlassesRuntime {
 
     func endAssistant(reason: Int?, error: String? = nil) {
         guard let session = assistant else { return }
+        releaseAnswerTime(session)
         self.assistant = nil
         cancelVoice(.assistant)
         session.timer?.cancel()

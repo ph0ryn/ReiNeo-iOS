@@ -43,6 +43,10 @@ extension GlassesRuntime {
         state.speech.preferences.allowTranslation = allow
         state.speech.preferences.allowAssistant = allow
     }
+
+    fileprivate func advanceDeliveryTimeout() {
+        _ = device?.expireRequests(at: .now.advanced(by: .seconds(6)))
+    }
 }
 
 struct SpeechRuntimeTests {
@@ -150,6 +154,130 @@ struct SpeechRuntimeTests {
         try Message(
             type: 14, object: ["sid": sid, "stream_revision": 1, "seq": number], data: Data([UInt8(number)])
         ).encoded
+    }
+
+    private struct AnswerTime: Equatable {
+        var began: [String] = []
+        var ended: [String] = []
+        var isEmpty: Bool { began.isEmpty && ended.isEmpty }
+    }
+
+    private func answerTime(_ g: ConnectedGlasses) async -> AnswerTime {
+        await g.runtime.request(.stopScan)
+        var changes = AnswerTime()
+        for await command in g.runtime.output {
+            if case .stopScan = command { break }
+            if case .beginAnswerTime(let round) = command { changes.began.append(round) }
+            if case .endAnswerTime(let round) = command { changes.ended.append(round) }
+        }
+        return changes
+    }
+
+    @Test(arguments: [true, false])
+    func backgroundTimeEndsWithTheFinalAcknowledgmentOrItsTimeout(acknowledge: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let g = try await setup()
+        try await g.receive(13, solo.encoded)
+        let ai = try await service.call(0)
+        await ai.emit(.ready)
+        #expect(await answerTime(g).isEmpty)
+        await ai.emit(.speechEnded)
+        await ai.emit(.transcript("Two plus two?", final: true))
+        await ai.emit(.thinking)
+        await ai.emit(.answer("Four", final: false))
+        let requests = await answerTime(g)
+        try #require(requests.began.count == 1 && requests.ended.isEmpty)
+        let round = requests.began[0]
+        await ai.emit(.answer(".", final: true))
+        let frames = try await g.frames(on: 13)
+        let answer = try #require(frames.first)
+        let end = try #require(frames.last)
+        #expect(try Message(decoding: end.payload).type == 12)
+        await g.runtime.handle(.input(g.id, .bytes(.ble, try #require(answer.acknowledgment).encode())))
+        #expect(await answerTime(g).isEmpty)
+        if acknowledge {
+            await g.runtime.handle(.input(g.id, .bytes(.ble, try #require(end.acknowledgment).encode())))
+        } else {
+            await g.runtime.advanceDeliveryTimeout()
+            try await g.receive(15, settings.encoded)
+            #expect(await g.runtime.state.delivery.unconfirmed > 0)
+        }
+        #expect(await answerTime(g) == AnswerTime(ended: [round]))
+        #expect(await g.runtime.state.speech.assistant?.phase == .complete)
+        await g.runtime.stopAssistant()
+        #expect(await answerTime(g).isEmpty)
+        #expect(try await g.runtime.conversations().first?.entries.first?.output == "Four.")
+    }
+
+    @Test func returningToTheForegroundBeforeExpirationStillDeliversTheAnswerOnce() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let g = try await setup()
+        try await g.receive(13, solo.encoded)
+        let ai = try await service.call(0)
+        await ai.emit(.ready)
+        await ai.emit(.transcript("Two?", final: true))
+        let round = try #require(await answerTime(g).began.first)
+        await g.runtime.setForeground(true)
+        await g.runtime.handle(.answerTimeExpired(round))
+        await ai.emit(.answer("Two.", final: true))
+        let frames = try await g.frames(on: 13)
+        let end = try #require(frames.last)
+        await g.runtime.handle(.input(g.id, .bytes(.ble, try #require(end.acknowledgment).encode())))
+        #expect(await answerTime(g).isEmpty)
+        #expect(await g.runtime.state.speech.assistant?.phase == .complete)
+        await g.runtime.stopAssistant()
+        #expect(try await g.runtime.conversations().first?.entries.first?.output == "Two.")
+    }
+
+    @Test func anExpiredAnswerCannotStopTranslationOrANewQuestion() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let g = try await setup()
+        try await g.receive(19, start.encoded)
+        let translation = try await service.call(0)
+        await translation.emit(.ready)
+        try await g.receive(13, wake.encoded)
+        let first = try await service.call(1)
+        await first.emit(.ready)
+        await first.emit(.transcript("One", final: true))
+        let oldRound = try #require(await answerTime(g).began.first)
+        await first.emit(.answer("1", final: true))
+        try await g.receive(13, Message(type: 11, text: "{}").encoded)
+        #expect(await answerTime(g) == AnswerTime(ended: [oldRound]))
+        let next = try await service.call(2)
+        await next.emit(.ready)
+        await next.emit(.thinking)
+        let newRound = try #require(await answerTime(g).began.first)
+        #expect(newRound != oldRound)
+        await g.runtime.handle(.answerTimeExpired(oldRound))
+        #expect(await g.runtime.state.speech.assistant?.phase == .thinking)
+        await g.runtime.handle(.answerTimeExpired(newRound))
+        #expect(await g.runtime.state.speech.assistant == nil)
+        #expect(await g.runtime.state.speech.issue != nil)
+        #expect(await g.runtime.state.speech.translation?.phase == .live)
+        try await g.receive(19, sample(8))
+        var feed = translation.feed.makeAsyncIterator()
+        #expect(try await feed.next() == Data([8]))
+        await g.runtime.stopTranslation()
+        #expect(try await g.runtime.conversations().first?.entries.first?.output == "1")
+    }
+
+    @Test(arguments: [true, false])
+    func aCancelledAnswerReleasesBackgroundTime(disconnect: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let g = try await setup()
+        try await g.receive(13, solo.encoded)
+        let ai = try await service.call(0)
+        await ai.emit(.ready)
+        await ai.emit(.responding)
+        let round = try #require(await answerTime(g).began.first)
+        if disconnect {
+            await g.runtime.handle(.closed(g.id, "Disconnected"))
+        } else {
+            await g.runtime.stopAssistant()
+        }
+        #expect(await answerTime(g) == AnswerTime(ended: [round]))
+        await ai.emit(.answer("Too late", final: true))
+        #expect(await g.runtime.state.speech.assistant == nil)
     }
 
     @Test func backgroundSharedQuestionOnlyGetsLiveFramesAndDoesNotBreakTheTranslationHistory() async throws {

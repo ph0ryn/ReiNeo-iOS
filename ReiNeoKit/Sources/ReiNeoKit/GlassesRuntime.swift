@@ -359,6 +359,8 @@ public actor GlassesRuntime {
             if previous != state { publish() }
         }
         switch event {
+        case .answerTimeExpired(let round):
+            answerTimeExpired(round)
         case .location(let id, let update):
             receiveLocation(update, id: id)
         case .waiting(let id):
@@ -522,6 +524,7 @@ public actor GlassesRuntime {
 
     private func updateDelivery(_ session: DeviceSession) {
         state.delivery = session.delivery
+        checkAnswerDelivery(session)
         guard deliveryCheck == nil, let due = session.nextDeadline else { return }
         let id = session.id
         deliveryCheck = Task { [weak self] in

@@ -159,12 +159,16 @@ extension GlassesRuntime {
         return capabilities
     }
 
-    func sendSpeech(_ bus: UInt8, on link: Link, _ packet: @autoclosure () throws -> Message) {
+    @discardableResult
+    func sendSpeech(_ bus: UInt8, on link: Link, _ packet: @autoclosure () throws -> Message) -> UInt16? {
         do {
             let bytes = try packet().encoded
             guard bytes.count <= 65531 else { throw WireError.tooLarge }
-            send(bus, bytes, on: link)
-        } catch { speechIssue("Couldn’t send a speech update to the glasses.") }
+            return send(bus, bytes, on: link)
+        } catch {
+            speechIssue("Couldn’t send a speech update to the glasses.")
+            return nil
+        }
     }
 
     func startVoice(_ plan: VoicePlan, for session: AudioSession, attempt: Int = 0, feed detached: AudioFeed? = nil)

@@ -60,6 +60,7 @@ final class DeviceSession {
     }
     private var requests: [UInt16: Request] = [:]
     private(set) var delivery = DeliveryReport()
+    func awaitsAcknowledgment(_ number: UInt16) -> Bool { requests[number] != nil }
     var nextDeadline: ContinuousClock.Instant? { requests.values.map(\.deadline).min() }
 
     init(id: UUID = UUID(), peer: Peer, saved: Registration?, selected: Bool, identity: AppIdentity? = nil,
