@@ -69,7 +69,23 @@ struct CloudTests {
         let data = try #require(requests[1].httpBody)
         let login = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect(login["password"] as? String == "900150983cd24fb0d6963f7d28e17f72")
-        #expect(login["email"] as? String == "a@example.net")
+        let lookup = try #require(JSONSerialization.jsonObject(with: route) as? [String: Any])
+        for payload in [lookup, login] {
+            #expect(payload["loginName"] as? String == "a@example.net")
+            #expect(payload["bindName"] as? String == "a@example.net")
+            #expect(payload["type"] as? Int == 2)
+            #expect(payload["bindType"] as? Int == 2)
+            #expect(payload["sendType"] as? Int == 2)
+            #expect(payload["runtimeType"] as? String == "email")
+            #expect(payload["email"] == nil)
+            #expect(payload["account"] == nil)
+        }
+        let device = try #require(requests[1].value(forHTTPHeaderField: "deviceId"))
+        #expect(login["deviceId"] as? String == device)
+        #expect(login["deviceModel"] as? String == "iPhone")
+        #expect(login["language"] as? String == "en")
+        #expect((login["systemVersion"] as? String)?.first?.isNumber == true)
+        #expect(login["countryCode"] as? String == Locale.current.region?.identifier)
         #expect(await cloud.email == "a@example.net")
     }
 
@@ -105,6 +121,17 @@ struct CloudTests {
                         .utf8)
             })
         await #expect(throws: CloudError.routeFailed) {
+            try await cloud.login(email: "a@example.net", password: "abc")
+        }
+        #expect(await cloud.email == nil)
+    }
+
+    @Test func routingServiceErrorNeverSendsAPasswordOrReportsBadCredentials() async {
+        let cloud = RayNeoCloud(client: credentials) { request in
+            #expect(request.url?.host == "global-account.rayneo.com")
+            return Data(#"{"data":null,"errorCode":"InternalError","message":"Service internal error."}"#.utf8)
+        }
+        await #expect(throws: CloudError.serviceUnavailable) {
             try await cloud.login(email: "a@example.net", password: "abc")
         }
         #expect(await cloud.email == nil)

@@ -74,7 +74,11 @@ actor RayNeoCloud {
         signingIn = true
         let id = generation
         defer { signingIn = false }
-        let routeBody = try JSONSerialization.data(withJSONObject: ["account": email, "type": 2])
+        let emailFields: [String: Any] = [
+            "loginName": email, "bindName": email, "type": 2, "bindType": 2,
+            "sendType": 2, "runtimeType": "email",
+        ]
+        let routeBody = try JSONSerialization.data(withJSONObject: emailFields, options: [.sortedKeys])
         let routeURL = URL(string: "https://global-account.rayneo.com/route/account")!
         let route = try await transport(signer().request(url: routeURL, post: routeBody))
         guard id == generation else { throw CloudError.cancelled }
@@ -86,12 +90,17 @@ actor RayNeoCloud {
         let origin = try APIOrigin(domain)
         // The service requires this legacy digest over HTTPS. Neither representation is persisted.
         let digest = Insecure.MD5.hash(data: Data(password.utf8)).map { String(format: "%02x", $0) }.joined()
-        let fields: [String: Any] = [
-            "email": email, "password": digest, "type": 2, "bindType": 2,
-            "sendType": 2, "runtimeType": "email",
-        ]
+        let loginSigner = try signer()
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        var fields = emailFields
+        fields["password"] = digest
+        fields["deviceId"] = loginSigner.deviceCode
+        fields["deviceModel"] = "iPhone"
+        fields["countryCode"] = Locale.current.region?.identifier
+        fields["language"] = "en"
+        fields["systemVersion"] = "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"
         let body = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
-        let request = try signer().request(url: origin.base.appending(path: "identify/login"), post: body)
+        let request = loginSigner.request(url: origin.base.appending(path: "identify/login"), post: body)
         let response = try await transport(request)
         guard id == generation else { throw CloudError.cancelled }
         try Task.checkCancellation()

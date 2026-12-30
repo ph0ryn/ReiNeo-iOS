@@ -15,7 +15,7 @@ enum CloudError: LocalizedError, Equatable {
         case .loginFailed: "RayNeo didn’t accept this sign-in. Check your email and password."
         case .signInRequired: "Sign in to your RayNeo account to continue."
         case .invalidResponse: "RayNeo returned an unexpected response."
-        case .serviceUnavailable: "Couldn’t reach RayNeo. Check your internet connection and try again."
+        case .serviceUnavailable: "RayNeo is unavailable. Check your connection or try again later."
         case .cancelled: "The account has changed. Try again."
         case .busy: "A sign-in is already in progress."
         }
@@ -59,6 +59,7 @@ struct CloudClient: Sendable, Codable {
 struct CloudSigner {
     let client: CloudClient
     let deviceID: String
+    var deviceCode: String { "prod_" + deviceID }
     let timestamp: String
     let nonce: String
 
@@ -98,7 +99,7 @@ struct CloudSigner {
         var headers = [
             "env": "prod", "platform": "ios",
             "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0",
-            "requestId": UUID().uuidString, "deviceId": "prod_" + deviceID,
+            "requestId": UUID().uuidString, "deviceId": deviceCode,
             "time-zone": TimeZone.current.identifier,
         ]
         if route {
