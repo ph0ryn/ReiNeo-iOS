@@ -38,14 +38,13 @@ struct RelayProtocolTests {
         #expect(session.accept(old, active: id, mfi: false) == .expired)
     }
 
-    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
-    func authenticatedLoopbackCarriesCommandsAndReceipts(matchingKeys: Bool) async throws {
+    private func loopback(
+        onConnect: @escaping @Sendable (NWConnection) -> Void
+    ) async throws -> (NWListener, NWEndpoint.Port) {
         let params = RelaySocket.parameters(key: key)
         params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
         let listener = try NWListener(using: params)
-        defer { listener.cancel() }
         let (ports, ready) = AsyncThrowingStream<NWEndpoint.Port, Error>.makeStream()
-        let (inbound, connections) = AsyncStream<NWConnection>.makeStream()
         listener.stateUpdateHandler = { status in
             switch status {
             case .ready:
@@ -57,11 +56,51 @@ struct RelayProtocolTests {
             default: break
             }
         }
-        listener.newConnectionHandler = { con in connections.yield(con) }
+        listener.newConnectionHandler = onConnect
         listener.start(queue: .global())
         var iterator = ports.makeAsyncIterator()
         let item = try await iterator.next()
-        let port = try #require(item)
+        return try (listener, #require(item))
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func splitFramesSurviveControlChangesOnlyWhileForwardingStaysOn(continuous: Bool) async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appending(path: "trace.sqlite")
+        let (listener, port) = try await loopback { $0.cancel() }
+        defer { listener.cancel() }
+        let runtime = GlassesRuntime()
+        let agent = RelayAgent(runtime: runtime, file: file) { config in
+            RelaySocket(NWConnection(host: .ipv4(.loopback), port: port, using: RelaySocket.parameters(key: config.key)))
+        }
+        let config = try RelayConfig(address: "100.82.7.8", port: 34938, key: key)
+        let id = UUID()
+        let frame = try Frame(number: 4, bus: 15, payload: GlassesSettingsTests().status.encoded).encode()
+        let (inputs, writer) = AsyncStream<RelayInput>.makeStream()
+        writer.yield(.configure(UUID(), .init(config: config, control: false, logs: true)))
+        writer.yield(.glasses(id, false))
+        writer.yield(.bytes(id, .ble, .received, frame.prefix(4), .now))
+        if !continuous { writer.yield(.configure(UUID(), .init(config: config, control: false, logs: false))) }
+        writer.yield(.configure(UUID(), .init(config: config, control: true, logs: true)))
+        writer.yield(.bytes(id, .ble, .received, Data(frame.dropFirst(4)), .now))
+        writer.finish()
+        await agent.process(inputs)
+        let records = try TraceJournal(file: file).pending(limit: 10)
+        #expect(!records.isEmpty)
+        if continuous {
+            #expect(records.compactMap(\.bytes).reduce(Data(), +) == frame)
+            #expect(records.map(\.kind) == [.received, .received])
+        } else {
+            #expect(records.allSatisfy { $0.kind == .omitted && $0.bytes == nil })
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func authenticatedLoopbackCarriesCommandsAndReceipts(matchingKeys: Bool) async throws {
+        let (inbound, connections) = AsyncStream<NWConnection>.makeStream()
+        let (listener, port) = try await loopback { connections.yield($0) }
+        defer { listener.cancel() }
         let clientKey = matchingKeys ? key : Data(repeating: 0xdd, count: 32)
         let client = RelaySocket(
             NWConnection(host: .ipv4(.loopback), port: port, using: RelaySocket.parameters(key: clientKey)))

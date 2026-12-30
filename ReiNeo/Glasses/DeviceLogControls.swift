@@ -46,7 +46,7 @@ struct DeviceLogControls: View {
         } footer: {
             if model.state.mac.logs {
                 Text(
-                    "This may take a few minutes. Readable logs will be saved for your Mac. Private and unrecognized data is excluded."
+                    "Keep Forward Logs on for the same Mac throughout the download. Private and unrecognized data is excluded."
                 )
             } else {
                 Text(

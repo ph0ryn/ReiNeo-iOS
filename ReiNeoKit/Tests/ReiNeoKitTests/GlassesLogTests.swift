@@ -4,6 +4,10 @@ import Testing
 @testable import ReiNeoKit
 
 extension GlassesRuntime {
+    fileprivate func captureRelayInputs(_ writer: AsyncStream<RelayInput>.Continuation) {
+        recorder = writer
+    }
+
     fileprivate var logWindow: (id: UUID, expires: ContinuousClock.Instant)? {
         guard let logJob else { return nil }
         return (logJob.id, logJob.expires)
@@ -163,6 +167,55 @@ struct GlassesLogTests {
         let first = Transfer.Chunk(id: id, number: 0, offset: 0, size: 4096)
         #expect(try await transferReplies(.ble) == [.ack(id), .request(first)])
         await runtime.cancelGlassesLogs()
+    }
+
+    enum Change: CaseIterable { case allowControl, revokeControl, pauseLogs, rePair, changePort, forget, enableLate }
+
+    @Test(.timeLimit(.minutes(1)), arguments: Change.allCases)
+    func onlyContinuousPermissionForTheSameMacIncludesTheDownload(_ change: Change) async throws {
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        let (stream, writer) = AsyncStream<RelayInput>.makeStream()
+        await runtime.captureRelayInputs(writer)
+        let config = try RelayConfig(address: "100.82.7.8", port: 34938, key: Data(0..<32))
+        var prefs = RelayPreferences(config: config, control: change == .revokeControl, logs: change != .enableLate)
+        let old = await runtime.applyMac(prefs)
+        let data = LogArchiveTests().tar("ap.log", Data("Boot OK\npassword=\nnot-for-export\n".utf8))
+        let report = Transfer.Info(id: id, name: "data", size: UInt64(data.count), md5: data.fileChecksum, bus: 11)
+        await runtime.collectGlassesLogs()
+        try await offer(report)
+        try await prepared(id: id)
+        switch change {
+        case .allowControl, .revokeControl: prefs.control.toggle()
+        case .pauseLogs: await runtime.applyMac(.init(config: config, control: false, logs: false))
+        case .forget: await runtime.applyMac(nil)
+        case .rePair, .changePort:
+            let new = try RelayConfig(
+                address: config.address, port: change == .changePort ? 34939 : config.port,
+                key: change == .rePair ? Data(1...32) : config.key)
+            prefs = .init(config: new, control: false, logs: true)
+        case .enableLate: prefs.logs = true
+        }
+        await runtime.applyMac(prefs)
+        let command = RelayCommand(connection: glasses.id, link: .ble, bytes: try RelayCommand.status())
+        #expect(await runtime.performRemote(command, generation: old) == .stale)
+        let end = Transfer.Chunk(id: id, number: 1, offset: 0, size: UInt32(data.count))
+        try await glasses.receive(17, Transfer.data(end, data).encoded())
+        for await state in await runtime.updates() where !state.glassesLogs.isBusy {
+            #expect(state.glassesLogs == .verified(bytes: data.count, included: 1, excluded: 1))
+            break
+        }
+        writer.finish()
+        var downloaded: [TraceRecord] = []
+        for await item in stream {
+            if case .deviceLogs(let records) = item { downloaded += records }
+        }
+        if change == .allowControl || change == .revokeControl {
+            #expect(downloaded.map(\.kind) == [.deviceLog, .omitted])
+            #expect(downloaded.compactMap(\.bytes) == [Data("Boot OK\n".utf8)])
+        } else {
+            #expect(downloaded.isEmpty)
+        }
     }
 
     @Test(.timeLimit(.minutes(1)))

@@ -17,6 +17,10 @@ struct RelayPreferences: Codable, Sendable {
     let config: RelayConfig
     var control: Bool
     var logs: Bool
+
+    func continuesLogging(from previous: Self?) -> Bool {
+        logs && previous?.logs == true && previous?.config == config
+    }
 }
 
 enum RelayInput: Sendable {
@@ -103,6 +107,9 @@ extension GlassesRuntime {
     }
 
     @discardableResult func applyMac(_ prefs: RelayPreferences?) -> UUID {
+        if prefs?.continuesLogging(from: macPreferences) != true {
+            logJob?.revokeForwarding()
+        }
         macPreferences = prefs
         macGeneration = UUID()
         state.mac.address = prefs?.config.address

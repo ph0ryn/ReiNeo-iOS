@@ -17,7 +17,7 @@ public enum GlassesLogs: Sendable, Equatable {
 /// Owned solely by GlassesRuntime. The two setup messages can cross in transit.
 final class GlassesLogJob {
     let id = UUID()
-    let forwarding: UUID?
+    private(set) var forwarding: Bool
     var transferID: String?
     var offer: Transfer.Info?
     var link: Link = .ble
@@ -29,7 +29,11 @@ final class GlassesLogJob {
     var timeout: Task<Void, Never>?
     var inspection: Task<Void, Never>?
 
-    init(forwarding: UUID?) { self.forwarding = forwarding }
+    init(forwarding: Bool) { self.forwarding = forwarding }
+
+    // Re-enabling logs only applies to future downloads.
+    func revokeForwarding() { forwarding = false }
+
     deinit {
         timeout?.cancel()
         inspection?.cancel()
@@ -46,7 +50,7 @@ extension GlassesRuntime {
         }
         do {
             let start = try Message.command(16, "start_log_task")
-            let job = GlassesLogJob(forwarding: state.mac.logs ? macGeneration : nil)
+            let job = GlassesLogJob(forwarding: state.mac.logs)
             logJob = job
             state.glassesLogs = .preparing
             log("Requested glasses diagnostics")
@@ -232,7 +236,7 @@ extension GlassesRuntime {
 
     private func completeInspection(_ id: UUID, connection: UUID, count: Int, records: [TraceRecord]) {
         guard let job = logJob, job.id == id, device?.id == connection else { return }
-        if state.mac.logs, macGeneration == job.forwarding { record(.deviceLogs(records)) }
+        if state.mac.logs, job.forwarding { record(.deviceLogs(records)) }
         let included = records.filter { $0.kind == .deviceLog }.count
         finishGlassesLogs(.verified(bytes: count, included: included, excluded: records.count - included))
     }

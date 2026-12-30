@@ -15,6 +15,7 @@ actor RelayAgent {
     private var captures: [Route: TraceCapture] = [:]
     private var window = ReplyWindow()
     private let storeURL: URL
+    private let makeSocket: @Sendable (RelayConfig) -> RelaySocket
     private var journal: TraceJournal?
     private var storageIssue: String?
     private var lastStats: ContinuousClock.Instant?
@@ -31,8 +32,12 @@ actor RelayAgent {
     private var receipts: [UUID] = []
     private var receiptDeadline: Date?
 
-    init(runtime: GlassesRuntime, file: URL? = nil) {
+    init(
+        runtime: GlassesRuntime, file: URL? = nil,
+        makeSocket: @escaping @Sendable (RelayConfig) -> RelaySocket = RelaySocket.init(config:)
+    ) {
         self.runtime = runtime
+        self.makeSocket = makeSocket
         storeURL = file ?? LocalStorage.Category.logs.directory.appending(path: "trace.sqlite")
     }
 
@@ -42,7 +47,7 @@ actor RelayAgent {
             switch input {
             case .configure(let id, let new):
                 disconnect()
-                finishCapture()
+                if new?.continuesLogging(from: prefs) != true { finishCapture() }
                 generation = id
                 prefs = new
                 retryDelay = 1
@@ -187,7 +192,7 @@ actor RelayAgent {
             return
         }
         guard socket == nil else { return }
-        let peer = RelaySocket(config: prefs.config)
+        let peer = makeSocket(prefs.config)
         socket = peer
         status = .connecting
         let (messages, writer) = AsyncStream<RelayMessage>.makeStream(bufferingPolicy: .bufferingOldest(256))
