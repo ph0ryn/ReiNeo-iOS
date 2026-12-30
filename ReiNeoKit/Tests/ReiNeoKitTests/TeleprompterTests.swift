@@ -263,6 +263,26 @@ struct TeleprompterTests {
         #expect(await g.runtime.state.prompt.phase == .playing)
     }
 
+    @Test func manualMoveReadsTheDisplayedPositionAndStillAcceptsMovesFromGlasses() async throws {
+        let g = ConnectedGlasses()
+        try await g.connect()
+        try await transfer(g)
+        _ = try await g.messages(on: 20)
+        await g.runtime.moveScript(forward: true)
+        let request = try #require(try await g.messages(on: 20).first { $0.type == 8 })
+        var echo = try request.object()
+        echo["action"] = 2
+        echo["code"] = 1
+        try await g.receive(20, Message(type: 8, object: echo).encoded)
+        #expect(try await g.messages(on: 20).map(\.type) == [10])
+        try await g.receive(20, playing(for: script).encoded)
+        #expect(await g.runtime.state.prompt.position == .start)
+
+        try await g.receive(20, request.encoded)
+        #expect(await g.runtime.state.prompt.position == PromptPosition(page: 14, highlight: 14))
+        #expect(try await g.messages(on: 20).isEmpty)
+    }
+
     @Test func confirmedManualScriptUsesNoInputAndDoesNotResumeAfterDisconnect() async throws {
         let g = ConnectedGlasses()
         try await g.connect()

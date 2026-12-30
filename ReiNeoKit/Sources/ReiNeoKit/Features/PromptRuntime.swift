@@ -95,6 +95,11 @@ extension GlassesRuntime {
             state.prompt.phase == .playing || state.prompt.phase == .paused,
             (0...session.reader.length).contains(page), (0...session.reader.length).contains(highlight)
         {
+            // A manual move can echo the requested offsets even when the displayed page stays put.
+            if session.mode == .manual, values.integer("action") == 2 {
+                send(20, try PromptWire.query().encoded, on: link)
+                return
+            }
             let position = PromptPosition(page: page, highlight: highlight)
             if state.prompt.position != position {
                 state.prompt.position = position
