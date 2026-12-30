@@ -13,15 +13,21 @@ final class AccessoryStreams: NSObject, @preconcurrency StreamDelegate {
 
     private let input: InputStream
     private let output: OutputStream
+    private let writeTimeout: Duration
     private let report: (Event) -> Void
     private var queue = WriteQueue()
+    private var stallCheck: Task<Void, Never>?
     private var opened: Set<ObjectIdentifier> = []
     private var active = false
     var isOpen: Bool { opened.count == 2 }
 
-    init(input: InputStream, output: OutputStream, report: @escaping (Event) -> Void) {
+    init(
+        input: InputStream, output: OutputStream, writeTimeout: Duration = .seconds(8),
+        report: @escaping (Event) -> Void
+    ) {
         self.input = input
         self.output = output
+        self.writeTimeout = writeTimeout
         self.report = report
     }
 
@@ -37,6 +43,8 @@ final class AccessoryStreams: NSObject, @preconcurrency StreamDelegate {
     func close() {
         guard active else { return }
         active = false
+        stallCheck?.cancel()
+        stallCheck = nil
         opened.removeAll()
         queue = WriteQueue()
         for stream: Stream in [input, output] {
@@ -60,8 +68,9 @@ final class AccessoryStreams: NSObject, @preconcurrency StreamDelegate {
         flush()
     }
 
-    private func flush() {
+    private func flush(checkingForStall: Bool = false) {
         guard isOpen else { return }
+        var progressed = false
         while output.hasSpaceAvailable, let bytes = queue.prefix(16_384) {
             let size = bytes.withUnsafeBytes { buffer -> Int in
                 guard let base = buffer.bindMemory(to: UInt8.self).baseAddress else { return 0 }
@@ -71,9 +80,26 @@ final class AccessoryStreams: NSObject, @preconcurrency StreamDelegate {
                 fail("The MFi write failed.")
                 return
             }
-            if size == 0 { return }
+            if size == 0 { break }
+            progressed = true
             let receipt = queue.consume(size)
             report(.written(Data(bytes.prefix(size)), receipt))
+        }
+        if progressed {
+            stallCheck?.cancel()
+            stallCheck = nil
+        }
+        guard !queue.isEmpty else { return }
+        if checkingForStall && !progressed {
+            fail("MFi stopped accepting data.")
+            return
+        }
+        guard stallCheck == nil else { return }
+        stallCheck = Task { [weak self, writeTimeout] in
+            do { try await Task.sleep(for: writeTimeout) } catch { return }
+            // After background suspension, the stream may already be writable.
+            guard !Task.isCancelled else { return }
+            self?.flush(checkingForStall: true)
         }
     }
 

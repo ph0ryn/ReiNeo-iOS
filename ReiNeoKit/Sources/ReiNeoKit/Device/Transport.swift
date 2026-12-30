@@ -57,6 +57,7 @@ enum LinkCommand: Sendable {
 struct WriteQueue {
     private var frames: [(bytes: Data, receipt: UInt16?)] = []
     private var count = 0
+    var isEmpty: Bool { frames.isEmpty }
 
     mutating func append(_ bytes: Data, receipt: UInt16? = nil) throws {
         guard !bytes.isEmpty else { throw WireError.malformed }

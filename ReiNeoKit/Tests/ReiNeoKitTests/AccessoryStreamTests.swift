@@ -27,6 +27,58 @@ struct AccessoryStreamTests {
         #expect(events == 0)
     }
 
+    @Test func anUnresponsiveWriterFailsOnceEvenIfInputAndEnqueuesContinue() async throws {
+        let sender = try pipe()
+        let receiver = try pipe()
+        var written = 0
+        var read = 0
+        var receipts: [UInt16] = []
+        var failures: [String] = []
+        let pair = AccessoryStreams(
+            input: sender.input, output: receiver.output, writeTimeout: .milliseconds(200)
+        ) { event in
+            switch event {
+            case .ready: break
+            case .received(let bytes): read += bytes.count
+            case .written(let bytes, let receipt):
+                written += bytes.count
+                if let receipt { receipts.append(receipt) }
+            case .failed(let reason): failures.append(reason)
+            }
+        }
+        for stream: Stream in [sender.output, receiver.input] {
+            stream.schedule(in: .main, forMode: .common)
+            stream.open()
+        }
+        defer {
+            pair.close()
+            for stream: Stream in [sender.output, receiver.input] {
+                stream.remove(from: .main, forMode: .common)
+                stream.close()
+            }
+        }
+        pair.open()
+        // Buffer a byte before either open callback. Test input even if the run loop
+        // delivers the first writable event late during a concurrent test run.
+        try #require(sender.output.write([1], maxLength: 1) == 1)
+        pair.write(Data(repeating: 0, count: 1024), receipt: 11)
+        let limit = ContinuousClock.now + .seconds(3)
+        while failures.isEmpty {
+            try #require(ContinuousClock.now < limit)
+            if pair.isOpen {
+                pair.write(Data([9]), receipt: 12)
+                _ = sender.output.write([1], maxLength: 1)
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(read > 0)
+        #expect(written == 256)
+        #expect(receipts.isEmpty)
+        #expect(!pair.isOpen)
+        pair.stream(receiver.output, handle: [.hasSpaceAvailable, .endEncountered])
+        #expect(failures == ["MFi stopped accepting data."])
+    }
+
     @Test func boundedStreamsMoveBytesInBothDirectionsAndCompleteReceiptsAtFrameBoundaries() async throws {
         let fromGlasses = try pipe()
         let toGlasses = try pipe()
@@ -35,7 +87,9 @@ struct AccessoryStreamTests {
         var sent = Data()
         var receipts: [Int: UInt16] = [:]
         var stopped = 0
-        let streams = AccessoryStreams(input: fromGlasses.input, output: toGlasses.output) { event in
+        let streams = AccessoryStreams(
+            input: fromGlasses.input, output: toGlasses.output, writeTimeout: .milliseconds(500)
+        ) { event in
             switch event {
             case .ready: opened += 1
             case .received(let bytes):
@@ -86,6 +140,7 @@ struct AccessoryStreamTests {
         #expect(sent == first + second)
         #expect(read == sent)
         #expect(receipts == [615: 91, 1035: 92])
+        try await Task.sleep(for: .milliseconds(550))
         #expect(opened == 1 && stopped == 0)
 
         fromGlasses.output.close()
