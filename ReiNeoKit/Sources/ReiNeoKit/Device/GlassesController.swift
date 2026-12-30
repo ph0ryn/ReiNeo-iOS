@@ -14,7 +14,10 @@ public final class GlassesController {
 
     public init() {}
 
-    public func start(allowMigration: Bool = false, onSystemAccess: @escaping @MainActor () -> Void) {
+    public func start(
+        allowMigration: @escaping @MainActor () -> Bool,
+        onSystemAccess: @escaping @MainActor () -> Void
+    ) {
         guard receiving == nil else { return }
         writing = Task { [weak self, runtime] in
             for await command in runtime.output {
@@ -23,7 +26,9 @@ public final class GlassesController {
             }
         }
         receiving = Task { [weak self, runtime, stream = events.stream] in
-            await runtime.start(allowMigration: allowMigration)
+            // During didFinishLaunching, scene-based apps always report background.
+            // Sample the initial scene here without waiting for a view or an active state.
+            await runtime.start(allowMigration: allowMigration())
             if await runtime.state.systemSetup == .managed { onSystemAccess() }
             for await event in stream {
                 if case .closed(let id, _) = event { self?.accessory.stop(id) }

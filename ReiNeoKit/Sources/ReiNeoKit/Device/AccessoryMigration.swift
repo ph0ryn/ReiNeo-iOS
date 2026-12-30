@@ -33,13 +33,12 @@ extension GlassesRuntime {
             state.systemSetup = .managed
         } else if defaults.string(forKey: Self.pendingMigration) == saved.id.uuidString {
             if allowMigration {
-                defaults.removeObject(forKey: Self.pendingMigration)
                 state.systemSetup = .presenting(.init(id: saved.id, name: saved.name))
                 state.connection = .disconnected(saved.name)
-                // A background-only launch might never present a SwiftUI scene.
+                // The initial foreground scene may go away before it becomes active.
                 migrationDeadline = Task { [weak self] in
                     do { try await Task.sleep(for: .seconds(8)) } catch { return }
-                    await self?.completeAccessoryMigration(id: saved.id, authorized: false)
+                    await self?.deferAccessoryMigration(id: saved.id)
                 }
                 publish()
             } else {
@@ -64,16 +63,26 @@ extension GlassesRuntime {
     }
 
     public func beginAccessoryMigration(id: UUID) -> Bool {
-        guard case .presenting(let peer) = state.systemSetup, peer.id == id else { return false }
+        guard !Task.isCancelled, migrationDeadline != nil, case .presenting(let peer) = state.systemSetup,
+            peer.id == id else { return false }
         migrationDeadline?.cancel()
         migrationDeadline = nil
         return true
+    }
+
+    private func deferAccessoryMigration(id: UUID) {
+        guard !Task.isCancelled, migrationDeadline != nil, case .presenting(let peer) = state.systemSetup,
+            peer.id == id else { return }
+        migrationDeadline = nil
+        state.systemSetup = .scheduled
+        reconnect()
     }
 
     public func completeAccessoryMigration(id: UUID, authorized: Bool) {
         guard !Task.isCancelled, case .presenting(let peer) = state.systemSetup, peer.id == id else { return }
         migrationDeadline?.cancel()
         migrationDeadline = nil
+        defaults.removeObject(forKey: Self.pendingMigration)
         state.systemSetup = .available
         if authorized { confirmSystemAccessory(id) }
         reconnect()

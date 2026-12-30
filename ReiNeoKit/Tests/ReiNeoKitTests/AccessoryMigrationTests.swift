@@ -83,6 +83,25 @@ struct AccessoryMigrationTests {
         #expect(await connections(next) == [peer])
     }
 
+    @Test func aLaunchThatNeverReachesThePickerDoesNotConsumeTheSetupRequest() async throws {
+        defer { clean() }
+        try await request()
+        let interrupted = try runtime()
+        await interrupted.restore(record, allowMigration: true)
+        #expect(await interrupted.state.systemSetup == .presenting(peer))
+        let relaunch = try runtime()
+        await relaunch.restore(record, allowMigration: true)
+        #expect(await relaunch.state.systemSetup == .presenting(peer))
+        #expect(await connections(relaunch).isEmpty)
+        #expect(await relaunch.beginAccessoryMigration(id: peer.id))
+        #expect(await !relaunch.beginAccessoryMigration(id: peer.id))
+        await relaunch.completeAccessoryMigration(id: peer.id, authorized: false)
+        #expect(await connections(relaunch) == [peer])
+        let next = try runtime()
+        await next.restore(record, allowMigration: true)
+        #expect(await next.state.systemSetup == .available)
+    }
+
     @Test func aBackgroundLaunchAlwaysRestoresImmediatelyAndKeepsTheRequestForLater() async throws {
         defer { clean() }
         try await request()

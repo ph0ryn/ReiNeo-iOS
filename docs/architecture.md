@@ -163,7 +163,7 @@ flowchart LR
 
 初回の機器選択はアプリターゲットの `GlassesSetup` が担当する。[AccessorySetupKit](https://developer.apple.com/documentation/accessorysetupkit/discovering-and-configuring-accessories) の選択結果をランタイムに渡し、登録の照合後に Bluetooth Classic への引き継ぎを iOS に要求する。既に Bluetooth 利用を許可している端末では、Core Bluetooth での探索も選べる。
 
-既に登録済みの機器は、利用者が移行を選んだときに限って [ASMigrationDisplayItem](https://developer.apple.com/documentation/accessorysetupkit/asmigrationdisplayitem) を単独で提示する。iOS は移行前に `CBCentralManager` を初期化すると選択画面を表示できない。次の前面起動時に限り接続開始を保留し、選択の完了、取消、提示の失敗で接続に戻る。バックグラウンド起動では予約を維持して接続を先に復元する。
+既に登録済みの機器は、利用者が移行を選んだときに限って [ASMigrationDisplayItem](https://developer.apple.com/documentation/accessorysetupkit/asmigrationdisplayitem) を単独で提示する。iOS は移行前に `CBCentralManager` を初期化すると選択画面を表示できない。[シーンを使うアプリの初期状態](https://developer.apple.com/documentation/uikit/uiapplication/applicationstate)は前面起動でもバックグラウンドになる。アプリの起動処理を抜けた後、受信タスクの開始時に前面かどうかを判定する。前面なら選択の完了、取消、提示失敗まで接続開始を保留する。前面に出る前に中断された場合は予約を残す。バックグラウンド起動では予約を維持して接続を先に復元する。
 
 iOS の管理対象になった機器は、起動時に許可済みの一覧と照合し、実行中も削除を監視する。許可を取り消した機器の登録は Keychain に残し、通信を止める。再認可には同じ機器の選択と登録先の照合が必要になる。
 

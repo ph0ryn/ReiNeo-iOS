@@ -24,8 +24,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(
         _ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
-        let foregroundLaunch = application.applicationState != .background
-        controller.start(allowMigration: foregroundLaunch, onSystemAccess: setup.observeAccess)
+        controller.start(
+            allowMigration: { application.applicationState != .background },
+            onSystemAccess: setup.observeAccess)
         return true
     }
 }
