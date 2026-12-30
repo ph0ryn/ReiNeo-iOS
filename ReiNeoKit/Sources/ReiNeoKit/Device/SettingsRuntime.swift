@@ -87,11 +87,11 @@ extension GlassesRuntime {
         }
         resumeVerifiedAnswers()
         if message.type == 4 { drainWakes() }
-        if let change = state.pendingChange, message.type == change.query {
+        if let change = state.pendingChange {
             if change.confirmed(by: message, values: updated) {
                 finishVerification()
                 log("Setting confirmed by glasses")
-            } else if awaitingCurrentSettings, let id = device?.id {
+            } else if awaitingCurrentSettings, message.type == change.query, let id = device?.id {
                 awaitingCurrentSettings = false
                 do {
                     let request = try change.message(for: updated)

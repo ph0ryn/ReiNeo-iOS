@@ -112,8 +112,10 @@ public enum DeviceChange: Sendable, Equatable {
             }
             return try .command(5, "privacy_config", data: Message.json(settings))
         case .voiceWake(let enabled):
+            guard info.voiceWake != nil else { throw Issue.missing }
             return try .command(16, "set_ai_voice_wakeup", mode: enabled ? 1 : 0)
         case .assistant(let enabled):
+            guard info.assistantEnabled != nil else { throw Issue.missing }
             return try .command(16, "set_ai_state", mode: enabled ? 1 : 0)
         case .voiceLanguage(let code):
             guard info.voiceLanguage != nil else { throw Issue.missing }
@@ -125,8 +127,10 @@ public enum DeviceChange: Sendable, Equatable {
     }
 
     func confirmed(by message: Message, values info: GlassesInfo) -> Bool {
-        guard message.type == query else { return false }
         switch self {
+        case .voiceWake(let value): return (try? AssistantSwitches.reported(by: message))?.voiceWake == value
+        case .assistant(let value): return (try? AssistantSwitches.reported(by: message))?.enabled == value
+        case _ where message.type != query: return false
         case .brightness(let level, let auto): return info.automatic == auto && (auto || info.brightness == level)
         case .language(let code): return info.language == code
         case .displayHeight(let value): return info.height == value
@@ -144,8 +148,6 @@ public enum DeviceChange: Sendable, Equatable {
         case .microphone(let value): return info.microphone == value
         case .indicator(let level, let auto):
             return info.indicatorAutomatic == auto && (auto || info.indicatorBrightness == level)
-        case .voiceWake(let value): return info.voiceWake == value
-        case .assistant(let value): return info.assistantEnabled == value
         case .voiceLanguage(let code): return info.voiceLanguage == code
         }
     }

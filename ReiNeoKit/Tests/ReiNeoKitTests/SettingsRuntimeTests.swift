@@ -7,6 +7,66 @@ struct SettingsRuntimeTests {
     let glasses = ConnectedGlasses()
     let samples = GlassesSettingsTests()
 
+    @Test func independentAssistantSettingsSurviveGeneralRefreshButNotDisconnect() async throws {
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        let general = Message(type: 4, text: #"{"generalSettings":{"language":"en-US"}}"#)
+        let voice = try Message.command(
+            17, "sync_ai_settings",
+            data: #"{"ai_state":1,"ai_voice_wakeup":0,"ai_switch_state":0,"ai_lang":1}"#)
+        try await glasses.receive(15, voice.encoded)
+        try await glasses.receive(15, general.encoded)
+        #expect(await runtime.state.info.assistantEnabled == true)
+        #expect(await runtime.state.info.voiceWake == false)
+        #expect(await runtime.state.info.voiceLanguage == nil)
+        #expect(await runtime.state.info.language == "en-US")
+        await runtime.handle(.closed(glasses.id, "Disconnected"))
+        #expect(await runtime.state.info.voiceWake == nil)
+        #expect(await runtime.state.info.assistantEnabled == nil)
+    }
+
+    @Test func onlyAnExplicitSwitchReadingConfirmsTheRequestedVoiceChange() async throws {
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        try await glasses.receive(15, samples.settings.encoded)
+        _ = try await glasses.messages(on: 15)
+        await runtime.change(.voiceWake(true))
+        let writes = try await glasses.messages(on: 15).filter { $0.type == 16 }
+        try #require(writes.count == 1)
+        #expect(try writes[0].object()["cmd"] as? String == "set_ai_voice_wakeup")
+        let reply = Message(
+            type: 17,
+            text: #"{"cmd":"sync_ai_settings","payload":{"data":{"ai_state":1,"ai_voice_wakeup":1}}}"#)
+        let unrelated = try Message.command(17, "another_setting", data: #"{"ai_voice_wakeup":1}"#)
+        try await glasses.receive(15, unrelated.encoded)
+        #expect(await runtime.state.pendingChange == .voiceWake(true))
+        try await glasses.receive(15, reply.encoded)
+        #expect(await runtime.state.info.voiceWake == true)
+        #expect(await runtime.state.pendingChange == nil)
+        let general = Message(type: 4, text: #"{"generalSettings":{}}"#)
+        await runtime.change(.assistant(true))
+        try await glasses.receive(15, general.encoded)
+        try await glasses.receive(15, unrelated.encoded)
+        #expect(await runtime.state.pendingChange == .assistant(true))
+        try await glasses.receive(15, reply.encoded)
+        #expect(await runtime.state.pendingChange == nil)
+        #expect(await runtime.state.info.assistantEnabled == true)
+    }
+
+    @Test func aSwitchMustBeReportedToBeWritable() throws {
+        var info = GlassesInfo()
+        try info.apply(Message(type: 4, text: #"{"generalSettings":{}}"#))
+        #expect(throws: DeviceChange.Issue.self) { try DeviceChange.voiceWake(true).message(for: info) }
+        #expect(throws: DeviceChange.Issue.self) { try DeviceChange.assistant(true).message(for: info) }
+        try info.apply(try .command(17, "sync_ai_settings", data: #"{"ai_state":"0","ai_voice_wakeup":2}"#))
+        #expect(info.assistantEnabled == false)
+        #expect(info.voiceWake == nil)
+        #expect(throws: DeviceChange.Issue.self) { try DeviceChange.voiceWake(true).message(for: info) }
+        let request = try DeviceChange.assistant(true).message(for: info)
+        #expect(try request.object().nested("payload")?.integer("mode") == 1)
+        #expect(try request.object().nested("payload")?.integer("value") == 0)
+    }
+
     @Test func aHeightEditKeepsTheLatestDistanceFromTheGlasses() async throws {
         try await glasses.connect()
         try await glasses.receive(15, samples.settings.encoded)

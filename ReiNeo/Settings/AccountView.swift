@@ -171,9 +171,7 @@ struct VoiceLanguageView: View {
                 Section {
                     NavigationLink("Glasses Display Language") { GlassesLanguageView() }
                 } footer: {
-                    Text(
-                        "Your glasses don’t report a separate voice language. Choose a language above for speech recognition."
-                    )
+                    Text("Speech recognition and the display language on your glasses are set separately.")
                 }
             }
             if let error = account.languageIssue {
