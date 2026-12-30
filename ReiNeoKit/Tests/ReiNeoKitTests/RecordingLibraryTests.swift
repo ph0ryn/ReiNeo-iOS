@@ -48,19 +48,21 @@ struct RecordingLibraryTests {
         #expect(try await library.list() == items)
     }
 
-    @Test func droppingTheProducerFinalizesTheDraft() async throws {
+    @Test(.timeLimit(.minutes(1)))
+    func droppingTheProducerFinalizesTheDraft() async throws {
         let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let library = RecordingLibrary(directory: root)
+        let result: Task<SavedRecording?, Error>
         do {
             let capture = try await library.begin(kind: .recording)
             try capture.append(OpusBatch(opusSilence))
+            result = capture.result
         }
-        let until = ContinuousClock.now.advanced(by: .milliseconds(500))
-        while try await library.list().isEmpty, ContinuousClock.now < until {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        #expect(try await library.list().first?.complete == false)
+        let entry = try #require(try await result.value)
+        #expect(!entry.complete)
+        #expect(entry.duration == 0.02)
+        #expect(try await library.list() == [entry])
     }
 
     @Test func validatesOpusBeforeAcceptingABatch() throws {
