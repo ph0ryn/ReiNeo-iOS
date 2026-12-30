@@ -201,6 +201,8 @@ iOS の管理対象になった機器は、起動時に許可済みの一覧と�
 
 [iOS による再起動](https://developer.apple.com/documentation/technotes/tn3115-bluetooth-state-restoration-app-relaunch-rules)では、画面の生成を待たずにランタイムが復元イベントを受け取る。復元された機器に対して新しい `DeviceSession` を作り、機器の照合、再認証、設定値の再取得を行う。音声の購読と未送信の音声は復元対象に含めない。
 
+接続直後、機器の設定やアカウントの復元を待つ開始要求は機能ごとに 1 件、最長 5 秒だけ保持する。MFi から届いた開始要求が BLE にも届いた場合、同じ要求なら BLE で続行する。待ち時間は延ばさず、開始は 1 回に限る。MFi だけで受けた要求はその経路が切れたら破棄する。
+
 [アプリのサスペンド中は通常のネットワーク通信も停止する](https://developer.apple.com/forums/thread/799259)。Bluetooth の復元だけではクラウド接続の状態を判断できないため、各機能のセッションがクラウド接続を個別に管理し、復帰時に再確認する。
 
 グラスの音声が途切れると、アプリを起こしていた Bluetooth 通知も止まることがある。`GlassesRuntime` は有効な入力が終わってからの処理を `SpeechCompletion` で区別する。`GlassesController` はそれぞれに [iOS のバックグラウンド実行時間](https://developer.apple.com/documentation/uikit/extending-your-app-s-background-execution-time)を申請する。処理を並行しても[実行時間はアプリ全体で共有する](https://developer.apple.com/forums/thread/85066)。

@@ -522,6 +522,9 @@ public actor GlassesRuntime {
             updateDelivery(session)
         case .deliver(let link, let frame):
             dispatch(frame, on: link)
+        case .alsoReceivedOnBLE(let frame):
+            // Only redirect work still waiting for device reports. Never execute a duplicate.
+            if let index = wakes.firstIndex(where: { $0.frame == frame }) { wakes[index].link = .ble }
         case .invalid(let link, let error):
             log("Dropped invalid \(link.rawValue) frame (\(error))")
         case .acknowledged(_, let number, 15):
@@ -677,7 +680,7 @@ public actor GlassesRuntime {
     private func dispatch(_ frame: Frame, on link: Link) {
         do {
             let payload = try Payload(bus: frame.bus, bytes: frame.payload)
-            if case .message(let bus, let message) = payload, try holdWake(bus, message, on: link) {
+            if case .message(_, let message) = payload, try holdWake(frame, message, on: link) {
                 if link == .mfi { state.mfiVerified = true }
                 return
             }

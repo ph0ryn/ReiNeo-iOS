@@ -31,6 +31,7 @@ final class DeviceSession {
         case bond, subscribe, readStatus, needsAuthorization, ready
         case write(Link, Data)
         case deliver(Link, Frame)
+        case alsoReceivedOnBLE(Frame)
         case invalid(Link, WireError)
         case acknowledged(Link, UInt16, UInt8)
     }
@@ -51,7 +52,7 @@ final class DeviceSession {
     private var next: UInt16 = 0
     var lastNumber: UInt16 { next }
     private var waiting: [(link: Link, frame: Frame, received: ContinuousClock.Instant)] = []
-    private var recent: [Frame] = []
+    private var recent: [(link: Link, frame: Frame)] = []
     private struct Request {
         let link: Link
         let bus: UInt8
@@ -94,7 +95,7 @@ final class DeviceSession {
 
     func reset(_ link: Link) {
         decoders[link] = nil
-        for item in waiting where item.link == link { recent.removeAll { $0 == item.frame } }
+        for item in waiting where item.link == link { recent.removeAll { $0.frame == item.frame } }
         waiting.removeAll { $0.link == link }
         dropRequests { $0.link == link }
     }
@@ -215,13 +216,18 @@ final class DeviceSession {
         var actions: [Action] = []
         if let ack = frame.acknowledgment {
             actions.append(.write(link, try ack.encode()))
-            if recent.contains(frame) {
-                if link == .ble, let index = waiting.firstIndex(where: { $0.frame == frame }) {
-                    waiting[index].link = link
+            if let duplicate = recent.firstIndex(where: { $0.frame == frame }) {
+                if link == .ble, recent[duplicate].link == .mfi {
+                    recent[duplicate].link = .ble
+                    if let index = waiting.firstIndex(where: { $0.frame == frame }) {
+                        waiting[index].link = .ble
+                    } else if isReady {
+                        actions.append(.alsoReceivedOnBLE(frame))
+                    }
                 }
                 return actions
             }
-            recent.append(frame)
+            recent.append((link, frame))
             if recent.count > 32 { recent.removeFirst() }
         }
         if frame.bus == 16 && link == .ble && step == .authenticating {

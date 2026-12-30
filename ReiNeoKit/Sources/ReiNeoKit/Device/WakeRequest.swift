@@ -5,12 +5,13 @@ struct WakeRequest {
     let feature: AudioFeature
     private(set) var captionsOnly = false
     let id: String?
-    let link: Link
+    var link: Link
+    let frame: Frame
     let message: Message
     let deadline: ContinuousClock.Instant
 
-    init?(_ bus: UInt8, _ message: Message, link: Link) throws {
-        switch (bus, message.type) {
+    init?(_ frame: Frame, _ message: Message, link: Link) throws {
+        switch (frame.bus, message.type) {
         case (19, 1):
             guard case .start(let sid, let only) = try CaptionEvent(message) else { return nil }
             captionsOnly = only
@@ -35,6 +36,7 @@ struct WakeRequest {
         default: return nil
         }
         guard message.data.isEmpty, message.text.utf8.count <= 16384 else { throw WireError.malformed }
+        self.frame = frame
         self.message = message
         self.link = link
         self.deadline = .now.advanced(by: .seconds(5))
@@ -42,9 +44,9 @@ struct WakeRequest {
 }
 
 extension GlassesRuntime {
-    func holdWake(_ bus: UInt8, _ message: Message, on link: Link) throws -> Bool {
+    func holdWake(_ frame: Frame, _ message: Message, on link: Link) throws -> Bool {
         if !wakes.isEmpty {
-            switch (bus, message.type) {
+            switch (frame.bus, message.type) {
             case (13, 8): cancelWake(.assistant)
             case (13, 165): cancelWake(.lifeLog)
             case (14, 4), (14, 8):
@@ -64,11 +66,15 @@ extension GlassesRuntime {
         }
         guard message.type == 1 || message.type == 161, audio != nil,
             !state.info.hasSettings || !state.info.hasCapabilities || restoringAccount,
-            let request = try WakeRequest(bus, message, link: link), needsReports(request)
+            let request = try WakeRequest(frame, message, link: link), needsReports(request)
         else { return false }
         // One short-lived start per feature. Never enqueue audio or extend a deadline on a retransmission.
-        if let current = wakes.first(where: { $0.feature == request.feature }) {
-            if current.id != request.id { try declineWake(request) }
+        if let index = wakes.firstIndex(where: { $0.feature == request.feature }) {
+            if link == .ble, wakes[index].message == message {
+                wakes[index].link = .ble
+            } else if wakes[index].id != request.id {
+                try declineWake(request)
+            }
             return true
         }
         wakes.append(request)

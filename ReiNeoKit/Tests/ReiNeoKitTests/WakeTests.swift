@@ -151,6 +151,45 @@ struct WakeTests {
         #expect(await speech.service.calls.isEmpty)
     }
 
+    @Test(arguments: [true, false])
+    func aRepeatedWakeCanFinishOnBLEWhenMFiDropsDuringSetup(needsAck: Bool) async throws {
+        let g = try await begin()
+        try await g.authenticate()
+        await g.runtime.handle(.accessory(g.id, .connected("fixture")))
+        let request = Frame(number: 77, bus: 19, payload: speech.start.encoded, needsAck: needsAck)
+        let bytes = try request.encode()
+        await g.runtime.handle(.input(g.id, .bytes(.mfi, bytes)))
+        let deadline = try #require(await g.runtime.wakes.first?.deadline)
+        await g.runtime.handle(.input(g.id, .bytes(.ble, bytes)))
+        #expect(await g.runtime.wakes.count == 1)
+        #expect(await g.runtime.wakes.first?.deadline == deadline)
+        #expect(await speech.service.calls.isEmpty)
+        await g.runtime.handle(.accessory(g.id, .disconnected))
+        try await g.receive(6, support.encoded())
+        try await g.receive(15, speech.settings.encoded)
+        try #require(await g.runtime.state.speech.translation?.id == "s")
+        let call = try await speech.service.call(0)
+        await call.emit(.ready)
+        #expect(try await g.messages(on: 19).filter { $0.type == 2 }.count == 1)
+        await g.runtime.handle(.input(g.id, .bytes(.ble, bytes)))
+        #expect(await speech.service.calls.count == 1)
+        await g.runtime.stopTranslation()
+    }
+
+    @Test func differentRequestsCannotTakeOverAnotherLinksPendingStart() async throws {
+        let g = try await begin()
+        try await g.authenticate()
+        await g.runtime.handle(.accessory(g.id, .connected("fixture")))
+        try await g.receive(19, speech.start.encoded, on: .mfi)
+        let changed = Message(type: 1, text: #"{"sid":"s","trigger":2,"mode":2}"#)
+        try await g.receive(19, changed.encoded)
+        await g.runtime.handle(.accessory(g.id, .disconnected))
+        try await g.receive(6, support.encoded())
+        try await g.receive(15, speech.settings.encoded)
+        #expect(await g.runtime.state.speech.translation == nil)
+        #expect(await speech.service.calls.isEmpty)
+    }
+
     @Test func lossOfOneLinkDropsOnlyItsPendingStartsAndStaleAudioIsNeverForwarded() async throws {
         let g = try await begin()
         try await g.authenticate()
