@@ -77,7 +77,7 @@ private enum Setting: String {
         case .dashboard: "widgets world clock time zone"
         case .motion: "double tap long press scroll head angle raise to wake"
         case .language: "display menu"
-        case .privacy: "privacy assistant LED indicator light brightness"
+        case .privacy: "privacy assistant LED indicator light brightness wake word wakeword"
         case .notifications: "alerts apps sharing ANCS"
         case .focus: "do not disturb automatic schedule quiet hours"
         case .mac: "tailscale logs remote control"
@@ -133,6 +133,9 @@ struct SettingsView: View {
                         index += (model.info.voiceLanguageModes ?? []).map(languageName)
                     }
                 case .language: index += model.info.languages.map(languageName)
+                case .privacy where model.connected && model.info.wakeWord != nil:
+                    index += WakeWord.allCases.map(\.label)
+                    index += ["OK RayNeo", "小雷小雷"]
                 default: break
                 }
                 let text = index.joined(separator: " ")
@@ -299,6 +302,15 @@ struct SettingToggle: View {
     }
 }
 
+private extension WakeWord {
+    var label: String {
+        switch self {
+        case .xiaoLei: "Xiao Lei Xiao Lei"
+        case .rayNeo: "Hey RayNeo"
+        }
+    }
+}
+
 struct PrivacyView: View {
     @Environment(GlassesModel.self) private var model
     var body: some View {
@@ -338,10 +350,28 @@ struct PrivacyView: View {
                 } else {
                     LabeledContent("Voice Wake", value: "Not reported")
                 }
+                if let word = model.info.wakeWord {
+                    Picker(
+                        "Wake Word",
+                        selection: Binding(get: { word }, set: { model.apply(.wakeWord($0)) })
+                    ) {
+                        ForEach(WakeWord.allCases, id: \.self) { word in
+                            Text(word.label).tag(word)
+                        }
+                    }
+                    .pickerStyle(.navigationLink)
+                }
                 NavigationLink("Voice Language") { VoiceLanguageView() }
             } footer: {
                 if model.info.voiceWake == nil {
                     Text("These glasses haven’t reported a voice wake setting.")
+                } else if let word = model.info.wakeWord {
+                    switch word {
+                    case .rayNeo:
+                        Text("With Voice Wake on, say “Hey RayNeo” or “OK RayNeo” to start the assistant.")
+                    case .xiaoLei:
+                        Text("With Voice Wake on, say “Xiao Lei Xiao Lei” (小雷小雷) in Mandarin to start the assistant.")
+                    }
                 }
             }
         }

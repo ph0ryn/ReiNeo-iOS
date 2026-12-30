@@ -3,6 +3,24 @@ import Testing
 @testable import ReiNeoKit
 
 struct GlassesSettingsTests {
+    @Test func aWakeWordNeedsAKnownModeAndIsIndependentOfTheVoiceSwitch() throws {
+        var info = GlassesInfo()
+        let change = DeviceChange.wakeWord(.rayNeo)
+        #expect(throws: DeviceChange.Issue.missing) { try change.message(for: info) }
+        let current = Message(type: 4, text:
+            #"{"generalSettings":{"voiceAssistantConfig":{"wakeupWord":2,"voiceWakeup":0}}}"#)
+        try info.apply(current)
+        #expect(change.confirmed(by: current, values: info))
+        #expect(try change.message(for: info).object().nested("payload")?.integer("mode") == 2)
+        for mode in ["0", "3", "true", "null"] {
+            let report = try Message.command(17, "sync_ai_settings", data: "{\"ai_wakeup_word\":\(mode)}")
+            try info.apply(report)
+            #expect(info.wakeWord == nil)
+            #expect(!change.confirmed(by: report, values: info))
+            #expect(throws: DeviceChange.Issue.missing) { try change.message(for: info) }
+        }
+    }
+
     @Test func numericVoiceSettingsUseGlassesModesAndRejectUnmappedAccountLanguages() throws {
         var info = GlassesInfo()
         let codes = ["zh-CN", "yue-HK", "en-US", "fr-FR", "de-DE", "es-ES", "it-IT"]

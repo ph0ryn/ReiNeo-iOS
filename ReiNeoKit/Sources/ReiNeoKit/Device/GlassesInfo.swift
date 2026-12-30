@@ -1,5 +1,10 @@
 import Foundation
 
+public enum WakeWord: Int, CaseIterable, Sendable {
+    case xiaoLei = 1
+    case rayNeo = 2
+}
+
 public struct GlassesInfo: Sendable, Equatable {
     func supports(_ name: String, minimum: [UInt32]) -> Bool {
         guard let value = capabilities[name] else { return false }
@@ -51,6 +56,7 @@ public struct GlassesInfo: Sendable, Equatable {
     }
     private var assistant: AssistantSettings?
     public var voiceWake: Bool? { assistant?.voiceWake }
+    public var wakeWord: WakeWord? { assistant?.wakeWord }
     public var assistantEnabled: Bool? { assistant?.enabled }
     public var voiceLanguage: String? { assistant?.language }
     public var voiceLanguageModes: [String]? {
@@ -227,6 +233,7 @@ struct AssistantSettings: Equatable, Sendable {
     static let languages = ["zh-CN", "yue-HK", "en-US", "fr-FR", "de-DE", "es-ES", "it-IT"]
     let enabled: Bool?
     let voiceWake: Bool?
+    let wakeWord: WakeWord?
     let language: String?
     let usesLanguageModes: Bool
     let independent: Bool
@@ -234,8 +241,10 @@ struct AssistantSettings: Equatable, Sendable {
     init(general: [String: Any], previous: Self? = nil) {
         enabled = general.flag("enabled")
         voiceWake = general.flag("voiceWakeup")
+        let keepWord = previous?.independent == true && previous?.wakeWord != nil && general["wakeupWord"] == nil
+        wakeWord = keepWord ? previous?.wakeWord : general.integer("wakeupWord").flatMap(WakeWord.init)
         usesLanguageModes = previous?.usesLanguageModes == true && general["language"] == nil
-        independent = usesLanguageModes
+        independent = usesLanguageModes || keepWord
         language = usesLanguageModes
             ? previous?.language
             : (general["language"] as? String).flatMap { $0.isEmpty ? nil : $0 }
@@ -244,6 +253,8 @@ struct AssistantSettings: Equatable, Sendable {
     private init(sync: [String: Any], previous: Self?) {
         enabled = sync["ai_state"] == nil ? previous?.enabled : sync.flag("ai_state")
         voiceWake = sync["ai_voice_wakeup"] == nil ? previous?.voiceWake : sync.flag("ai_voice_wakeup")
+        wakeWord = sync["ai_wakeup_word"] == nil
+            ? previous?.wakeWord : sync.integer("ai_wakeup_word").flatMap(WakeWord.init)
         if sync["ai_lang"] != nil {
             usesLanguageModes = true
             language = sync.integer("ai_lang").flatMap { mode in

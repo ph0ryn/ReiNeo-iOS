@@ -7,6 +7,36 @@ struct SettingsRuntimeTests {
     let glasses = ConnectedGlasses()
     let samples = GlassesSettingsTests()
 
+    @Test func changingTheWakeWordNeverEnablesVoiceWakeAndRequiresItsOwnReply() async throws {
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        let settings = Message(type: 4, text: #"{"generalSettings":{"language":"en-US"}}"#)
+        let voice = try Message.command(
+            17, "sync_ai_settings", data: #"{"ai_wakeup_word":2,"ai_voice_wakeup":0,"ai_lang":3}"#)
+        try await glasses.receive(15, voice.encoded)
+        try await glasses.receive(15, settings.encoded)
+        #expect(await runtime.state.info.wakeWord == .rayNeo)
+        _ = try await glasses.messages(on: 15)
+        await runtime.change(.wakeWord(.xiaoLei))
+        let writes = try await glasses.messages(on: 15).filter { $0.type == 16 }
+        try #require(writes.count == 1)
+        #expect(try writes[0].object()["cmd"] as? String == "set_ai_wakeup_word")
+        let payload = try #require(try writes[0].object().nested("payload"))
+        #expect(payload.integer("mode") == 1)
+        #expect(payload.integer("value") == 0)
+        #expect(payload["data"] as? String == "")
+        let partial = try Message.command(17, "sync_ai_settings", data: #"{"ai_voice_wakeup":0}"#)
+        try await glasses.receive(15, partial.encoded)
+        #expect(await runtime.state.pendingChange == .wakeWord(.xiaoLei))
+        #expect(await runtime.state.info.wakeWord == .rayNeo)
+        let applied = try Message.command(17, "sync_ai_settings", data: #"{"ai_wakeup_word":1}"#)
+        try await glasses.receive(15, applied.encoded)
+        #expect(await runtime.state.pendingChange == nil)
+        #expect(await runtime.state.info.wakeWord == .xiaoLei)
+        #expect(await runtime.state.info.voiceWake == false)
+        #expect(await runtime.state.info.voiceLanguage == "en-US")
+    }
+
     @Test func independentAssistantSettingsSurviveGeneralRefreshButNotDisconnect() async throws {
         try await glasses.connect()
         let runtime = glasses.runtime

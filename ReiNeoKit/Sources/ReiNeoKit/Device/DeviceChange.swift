@@ -6,6 +6,7 @@ public enum DeviceChange: Sendable, Equatable {
     case doubleTap(Int), longPress(Int), naturalScroll(Bool)
     case raiseToWake(Bool), wakeAngle(Int), crownWake(Int), headGestures(Bool)
     case focus(Bool), microphone(Bool), voiceWake(Bool), assistant(Bool), voiceLanguage(String)
+    case wakeWord(WakeWord)
     case focusSchedule(FocusSchedule, replacing: FocusSchedule)
     case indicator(Int, automatic: Bool)
 
@@ -36,7 +37,7 @@ public enum DeviceChange: Sendable, Equatable {
         case .displayHeight, .displayDistance, .doubleTap, .longPress, .naturalScroll,
             .raiseToWake, .wakeAngle, .crownWake, .headGestures, .focus, .focusSchedule,
             .microphone, .indicator: true
-        case .brightness, .language, .autoLock, .voiceWake, .assistant, .voiceLanguage: false
+        case .brightness, .language, .autoLock, .voiceWake, .wakeWord, .assistant, .voiceLanguage: false
         }
     }
 
@@ -114,6 +115,9 @@ public enum DeviceChange: Sendable, Equatable {
         case .voiceWake(let enabled):
             guard info.voiceWake != nil else { throw Issue.missing }
             return try .command(16, "set_ai_voice_wakeup", mode: enabled ? 1 : 0)
+        case .wakeWord(let word):
+            guard info.wakeWord != nil else { throw Issue.missing }
+            return try .command(16, "set_ai_wakeup_word", mode: word.rawValue)
         case .assistant(let enabled):
             guard info.assistantEnabled != nil else { throw Issue.missing }
             return try .command(16, "set_ai_state", mode: enabled ? 1 : 0)
@@ -133,6 +137,7 @@ public enum DeviceChange: Sendable, Equatable {
     func confirmed(by message: Message, values info: GlassesInfo) -> Bool {
         switch self {
         case .voiceWake(let value): return (try? AssistantSettings.reported(by: message))?.voiceWake == value
+        case .wakeWord(let word): return (try? AssistantSettings.reported(by: message))?.wakeWord == word
         case .assistant(let value): return (try? AssistantSettings.reported(by: message))?.enabled == value
         case .voiceLanguage(let code): return (try? AssistantSettings.reported(by: message))?.language == code
         case _ where message.type != query: return false
