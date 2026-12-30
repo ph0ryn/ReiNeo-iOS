@@ -67,7 +67,7 @@ extension GlassesRuntime {
 
     private func stopLogTransfer() {
         guard let id = logJob?.receiver?.file.id else { return }
-        do { send(17, try Transfer.cancel(id, "cancelled").encoded()) } catch {
+        do { try sendTransfer(.cancel(id, "cancelled")) } catch {
             log("Couldn’t cancel the glasses transfer")
         }
     }
@@ -117,8 +117,8 @@ extension GlassesRuntime {
         let receiver = try FileReceiver(offer)
         job.receiver = receiver
         state.glassesLogs = .receiving(0, Int(offer.size))
-        send(17, try Transfer.ack(offer.id).encoded())
-        send(17, try receiver.next.encoded())
+        try sendTransfer(.ack(offer.id))
+        try sendTransfer(receiver.next)
         logDeadline(job, seconds: 120)
         log("Started downloading \(offer.size) bytes of glasses diagnostics")
     }
@@ -139,7 +139,7 @@ extension GlassesRuntime {
                 guard let reply = try job.receiver?.receive(part, bytes: bytes), let receiver = job.receiver else {
                     return
                 }
-                send(17, try reply.encoded())
+                try sendTransfer(reply)
                 if receiver.completion != nil {
                     guard let data = receiver.verified else {
                         finishGlassesLogs(.failed("Diagnostic file checksum mismatch."))

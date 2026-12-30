@@ -15,6 +15,8 @@ struct GlassesLogTests {
         try await prepared(id: id)
         let end = Transfer.Chunk(id: id, number: 1, offset: 0, size: UInt32(data.count))
         try await glasses.receive(17, Transfer.data(end, data).encoded())
+        let replies = try await glasses.frames(on: 17)
+        #expect(replies.map(\.needsAck) == [false, false, false])
         let states = await runtime.updates()
         for await state in states where !state.glassesLogs.isBusy {
             #expect(state.glassesLogs == .verified(bytes: data.count, included: 1, excluded: 1))
@@ -22,6 +24,17 @@ struct GlassesLogTests {
             #expect(!state.diagnostics.contains { $0.message.contains("abc") })
             break
         }
+    }
+
+    @Test func cancellingTheDownloadOnlyUsesTheTransferProtocol() async throws {
+        try await glasses.connect()
+        await glasses.runtime.collectGlassesLogs()
+        try await prepared(id: id)
+        try await offer(file)
+        await glasses.runtime.cancelGlassesLogs()
+        let frames = try await glasses.frames(on: 17)
+        #expect(frames.map(\.needsAck) == [false, false, false])
+        #expect(await glasses.runtime.state.glassesLogs == .idle)
     }
 
     let glasses = ConnectedGlasses()

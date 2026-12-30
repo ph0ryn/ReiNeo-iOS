@@ -634,6 +634,11 @@ public actor GlassesRuntime {
         notifyMac()
     }
 
+    // File offers, ranges and completion have their own receipts. The glasses do not send frame ACKs.
+    func sendTransfer(_ packet: Transfer, on link: Link = .ble) throws {
+        send(17, try packet.encoded(), on: link, needsAck: false)
+    }
+
     @discardableResult
     func send(
         _ bus: UInt8, _ payload: Data, on link: Link = .ble, needsAck: Bool = true,
