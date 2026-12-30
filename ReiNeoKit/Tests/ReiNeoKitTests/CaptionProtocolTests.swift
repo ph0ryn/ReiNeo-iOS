@@ -101,11 +101,21 @@ struct CaptionProtocolTests {
         #expect(throws: WireError.self) { try AssistantEvent(Message(type: 1, object: ["rc": 7, "mode": 4])) }
         let data = Data(repeating: 9, count: 480)
         #expect(try AssistantEvent(Message(type: 3, data: data)) == .audio(data))
-        let answer = try AssistantWire.answer(
-            sid: sid, round: "1", question: "How far?", text: "19 km", final: true)
-        #expect(answer.type == 32)
-        #expect(try answer.object()["sub"] as? String == "workflow")
-        #expect(try answer.object().nested("answer")?["isFinal"] as? Bool == true)
         #expect(try AssistantWire.asr("test", final: true).object()["final"] as? Bool == true)
+    }
+
+    @Test(arguments: [false, true])
+    func assistantRoutesBothAnswerDeltasAndTheFinalMessageToChat(final: Bool) throws {
+        let text = final ? "" : "5"
+        let answer = try AssistantWire.answer(
+            sid: sid, round: "1", question: "2 + 3?", text: text, final: final)
+        let body = try answer.object()
+        #expect(answer.type == 32)
+        #expect(body["sub"] as? String == "workflow")
+        #expect(body["domain"] as? String == "chat")
+        #expect(body["intent"] as? String == "chat")
+        let content = try #require(try body.nested("answer"))
+        #expect(content["text"] as? String == text)
+        #expect(content["isFinal"] as? Bool == final)
     }
 }

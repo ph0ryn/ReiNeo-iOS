@@ -47,7 +47,7 @@ enum AssistantWire {
         let body: [String: Any] = [
             "sid": sid, "round": round, "uuid": UUID().uuidString.lowercased(),
             "sub": "workflow", "vendor": "TongYi", "timestamp": Int(Date.now.timeIntervalSince1970),
-            "query": question, "domain": "", "intent": "", "offline": false,
+            "query": question, "domain": "chat", "intent": "chat", "offline": false,
             "answer": ["text": text, "isFinal": final],
         ]
         let message = try Message(type: 32, object: body)
