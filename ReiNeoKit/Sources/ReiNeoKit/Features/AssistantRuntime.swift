@@ -3,20 +3,85 @@ import Foundation
 final class AssistantSession {
     let link: Link
     let audio: AudioSession
-    let shared: Bool
-    let language: String
-    var round = UUID().compact
-    var recording = false
-    var heardSpeech = false
-    var listening = true
-    var timer: Task<Void, Never>?
+    private(set) var live: LiveAssistant
+    private(set) var round = UUID().compact
+    private var heardSpeech = false
+    private let timeout = SessionDeadline()
+    private let expire: @Sendable (String) async -> Void
 
-    init(link: Link, audio: AudioSession, shared: Bool, language: String) {
+    var recording: Bool { !live.shared && live.phase == .listening }
+    var silent: Bool { live.phase == .listening && !heardSpeech }
+
+    init(
+        link: Link, audio: AudioSession, shared: Bool, language: String,
+        expire: @escaping @Sendable (String) async -> Void
+    ) {
         self.link = link
         self.audio = audio
-        self.shared = shared
-        self.language = language
+        self.expire = expire
+        live = LiveAssistant(shared: shared, language: language)
+        watch(for: .seconds(30))
     }
+
+    private func watch(for delay: Duration) {
+        timeout.arm(after: delay) { [expire, round] in await expire(round) }
+    }
+
+    func nextQuestion() -> String? {
+        guard live.phase == .complete else { return nil }
+        let previous = round
+        round = UUID().compact
+        heardSpeech = false
+        live = LiveAssistant(shared: live.shared, language: live.language)
+        watch(for: .seconds(30))
+        return previous
+    }
+
+    func reconnect() { live.phase = .reconnecting }
+
+    func listen() {
+        live.phase = .listening
+        watch(for: .seconds(10))
+    }
+
+    func beginSpeech() -> Bool {
+        guard silent else { return false }
+        heardSpeech = true
+        watch(for: .seconds(90))
+        return true
+    }
+
+    func updateQuestion(_ text: String) -> Bool {
+        guard text.utf8.count <= 8192 else { return false }
+        live.question = text
+        return true
+    }
+
+    func finishQuestion() -> Bool {
+        guard live.phase == .listening else { return false }
+        live.phase = .thinking
+        watch(for: .seconds(45))
+        return true
+    }
+
+    func beginAnswer() -> Bool {
+        guard live.phase == .thinking else { return false }
+        live.phase = .responding
+        return true
+    }
+
+    func appendAnswer(_ text: String) -> Bool {
+        guard live.answer.utf8.count + text.utf8.count <= 32768 else { return false }
+        live.answer += text
+        return true
+    }
+
+    func complete() {
+        live.phase = .complete
+        watch(for: .seconds(60))
+    }
+
+    func close() { timeout.cancel() }
 }
 
 extension GlassesRuntime {
@@ -45,7 +110,8 @@ extension GlassesRuntime {
                 guard !start.duplicate else { return }
                 replacedAudio(start.ended)
                 let session = AssistantSession(
-                    link: link, audio: start.session, shared: source != nil, language: language)
+                    link: link, audio: start.session, shared: source != nil, language: language
+                ) { [weak self] round in await self?.expireAssistant(round) }
                 assistant = session
                 startQuestion(session)
             } catch {
@@ -55,15 +121,12 @@ extension GlassesRuntime {
                         : "That microphone input is no longer available.", on: link)
             }
         case .audio(let bytes):
-            guard let assistant, assistant.recording, !assistant.shared else { return }
+            guard let assistant, assistant.recording else { return }
             forwardAudio(bytes, from: assistant.audio)
         case .exit: endAssistant(reason: nil)
         case .next:
-            guard let assistant, state.speech.assistant?.phase == .complete else { return }
-            endCompletion(.assistant(assistant.round))
-            assistant.round = UUID().compact
-            assistant.listening = true
-            assistant.heardSpeech = false
+            guard let assistant, let previous = assistant.nextQuestion() else { return }
+            endCompletion(.assistant(previous))
             audio?.listen(assistant.audio)
             startQuestion(assistant)
         }
@@ -76,26 +139,16 @@ extension GlassesRuntime {
 
     private func startQuestion(_ session: AssistantSession) {
         state.speech.issue = nil
-        state.speech.assistant = LiveAssistant(shared: session.shared, language: session.language)
+        state.speech.assistant = session.live
         sendSpeech(13, on: session.link, try AssistantWire.control(53, 1))
-        startVoice(.assistant(session.language), for: session.audio)
-        assistantTimeout(session, after: .seconds(30))
-    }
-
-    private func assistantTimeout(_ session: AssistantSession, after duration: Duration) {
-        session.timer?.cancel()
-        let round = session.round
-        session.timer = Task { [weak self] in
-            do { try await Task.sleep(for: duration) } catch { return }
-            await self?.expireAssistant(round)
-        }
+        startVoice(.assistant(session.live.language), for: session.audio)
     }
 
     private func expireAssistant(_ round: String) {
         guard !Task.isCancelled, let assistant, assistant.round == round else { return }
-        if state.speech.assistant?.phase == .complete {
+        if assistant.live.phase == .complete {
             endAssistant(reason: 1)
-        } else if assistant.listening && !assistant.heardSpeech && state.speech.assistant?.phase == .listening {
+        } else if assistant.silent {
             endAssistant(reason: 12)
             speechIssue("The assistant didn’t hear a question.")
         } else {
@@ -105,69 +158,57 @@ extension GlassesRuntime {
     }
 
     private func heardSpeech(_ session: AssistantSession) {
-        guard !session.heardSpeech, session.listening else { return }
-        session.heardSpeech = true
+        guard session.beginSpeech() else { return }
         sendSpeech(13, on: session.link, try AssistantWire.control(4, 1))
-        assistantTimeout(session, after: .seconds(90))
     }
 
     private func finishQuestion(_ session: AssistantSession) {
-        guard session.listening else { return }
+        guard session.finishQuestion() else { return }
         // Stopping the microphone can also stop the Bluetooth events keeping iOS awake.
         beginCompletion(.assistant(session.round))
-        session.listening = false
         audio?.stopListening(session.audio)
-        if session.recording {
+        if !session.live.shared {
             sendSpeech(13, on: session.link, try AssistantWire.control(2, 2))
-            session.recording = false
         }
         sendSpeech(13, on: session.link, try AssistantWire.control(4, 2))
         sendSpeech(13, on: session.link, try AssistantWire.control(9, 3))
-        state.speech.assistant?.phase = .thinking
-        assistantTimeout(session, after: .seconds(45))
+    }
+
+    private func beginAnswer(_ session: AssistantSession) {
+        finishQuestion(session)
+        if session.beginAnswer() { sendSpeech(13, on: session.link, try AssistantWire.control(9, 2)) }
     }
 
     func assistantEvent(_ event: VoiceEvent, _ key: AudioSession) {
         guard let session = assistant, key == session.audio else { return }
+        defer { state.speech.assistant = assistant?.live }
         let link = session.link
         switch event {
         case .ready:
-            if !session.shared {
-                session.recording = true
+            session.listen()
+            if session.recording {
                 sendSpeech(13, on: link, try AssistantWire.control(2, 1))
             }
             sendSpeech(13, on: link, try AssistantWire.control(9, 4))
-            state.speech.assistant?.phase = .listening
-            assistantTimeout(session, after: .seconds(10))
         case .speechBegan: heardSpeech(session)
         case .speechEnded, .thinking: finishQuestion(session)
         case .transcript(let text, let final):
             guard !text.isEmpty else { return }
-            guard text.utf8.count <= 8192 else {
+            guard session.updateQuestion(text) else {
                 failVoice(key, "The question was too long.")
                 return
             }
             heardSpeech(session)
-            state.speech.assistant?.question = text
             sendSpeech(13, on: link, try AssistantWire.asr(text, final: final))
             if final { finishQuestion(session) }
-        case .responding:
-            finishQuestion(session)
-            state.speech.assistant?.phase = .responding
-            sendSpeech(13, on: link, try AssistantWire.control(9, 2))
+        case .responding: beginAnswer(session)
         case .answer(let text, let final):
-            finishQuestion(session)
-            if state.speech.assistant?.phase != .responding {
-                sendSpeech(13, on: link, try AssistantWire.control(9, 2))
-            }
-            let question = state.speech.assistant?.question ?? ""
-            let answer = (state.speech.assistant?.answer ?? "") + text
-            guard answer.utf8.count <= 32768 else {
+            beginAnswer(session)
+            guard session.appendAnswer(text) else {
                 failVoice(key, "The answer was too long.")
                 return
             }
-            state.speech.assistant?.answer = answer
-            state.speech.assistant?.phase = .responding
+            let question = session.live.question
             let round = session.round
             sendSpeech(
                 13, on: link,
@@ -177,13 +218,13 @@ extension GlassesRuntime {
                 let end = sendSpeech(13, on: link, try Message(type: 12, object: [:]))
                 endCompletion(.assistant(session.round), after: end)
                 let now = Date()
+                let answer = session.live.answer
                 archive {
                     try await $0.saveAnswer(
                         question: question, answer: answer, session: key.id, round: round, at: now)
                 }
-                state.speech.assistant?.phase = .complete
+                session.complete()
                 cancelVoice(.assistant)
-                assistantTimeout(session, after: .seconds(60))
             }
         case .finished: endAssistant(reason: 1)
         case .caption, .dictation, .hint, .pong: break
@@ -197,7 +238,7 @@ extension GlassesRuntime {
         endCompletion(.assistant(session.round))
         self.assistant = nil
         cancelVoice(.assistant)
-        session.timer?.cancel()
+        session.close()
         if let reason {
             if session.recording { sendSpeech(13, on: session.link, try AssistantWire.control(2, 2)) }
             sendSpeech(13, on: session.link, try AssistantWire.exit(reason, error: error))

@@ -105,7 +105,9 @@ struct ToDoEdit {
 
     func check(_ list: [ToDo], schedule: [ScheduledItem]) -> Check {
         let current = list.first { $0.id == item.id }
-        if let sent = draft.sent, let current, sent.item.matchesSavedFields(current), item.matchesSavedFields(current) {
+        if let sent = draft.sent, let current, sent.item.matchesSavedFields(current),
+            item.matchesSavedFields(current)
+        {
             return .confirmed
         }
         guard current == draft.item else { return .conflict }
@@ -134,17 +136,13 @@ final class ToDoSync {
     }
     let operation: Operation
     var reader = ToDoReader()
-    private var deadline: Task<Void, Never>?
+    private let deadline = SessionDeadline()
 
     init(operation: Operation) { self.operation = operation }
 
     func armDeadline(in runtime: GlassesRuntime) {
-        deadline?.cancel()
-        deadline = Task { [weak runtime] in
-            do { try await Task.sleep(for: .seconds(6)) } catch { return }
+        deadline.arm(after: .seconds(6)) { [weak runtime] in
             await runtime?.expireToDos()
         }
     }
-
-    deinit { deadline?.cancel() }
 }

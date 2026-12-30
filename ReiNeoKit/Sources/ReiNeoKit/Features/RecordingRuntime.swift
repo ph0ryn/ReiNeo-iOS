@@ -29,7 +29,7 @@ final class RecordingSession {
     var sink: RecordingSink?
     var display: RecordingPage?
     var meter: RecordingMeter?
-    private var timeout: Task<Void, Never>?
+    private let timeout = SessionDeadline()
     var lastProgress = ContinuousClock.now
     var deadline: ContinuousClock.Instant { lastProgress.advanced(by: .seconds(10)) }
     var samples = 0
@@ -42,30 +42,22 @@ final class RecordingSession {
     }
 
     func enter(_ phase: RecordingState.Phase, in runtime: GlassesRuntime) {
-        cancelTimeout()
+        timeout.cancel()
         guard phase != .paused else { return }
         lastProgress = .now
         scheduleCheck(phase, in: runtime)
     }
 
     func scheduleCheck(_ phase: RecordingState.Phase, in runtime: GlassesRuntime) {
-        timeout = Task { [weak runtime, deadline, audio] in
-            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+        timeout.arm(at: deadline) { [weak runtime, audio] in
             await runtime?.checkRecordingProgress(audio, phase, at: .now)
         }
     }
 
-    func cancelTimeout() {
-        timeout?.cancel()
-        timeout = nil
-    }
-
     func finish(complete: Bool) {
-        cancelTimeout()
+        timeout.cancel()
         sink?.finish(complete: complete)
     }
-
-    deinit { timeout?.cancel() }
 }
 
 extension GlassesRuntime {
@@ -228,7 +220,9 @@ extension GlassesRuntime {
         publish()
     }
 
-    func checkRecordingProgress(_ id: AudioSession, _ phase: RecordingState.Phase, at now: ContinuousClock.Instant) {
+    func checkRecordingProgress(
+        _ id: AudioSession, _ phase: RecordingState.Phase, at now: ContinuousClock.Instant
+    ) {
         guard !Task.isCancelled, let recording, recording.audio == id, state.recording.phase == phase else {
             return
         }
@@ -242,12 +236,16 @@ extension GlassesRuntime {
 
     // A packet or a stop can reach the actor before a delayed timer after suspension.
     private func interruptIfStalled(_ session: RecordingSession, notify: Bool = true) -> Bool {
-        guard state.recording.phase == .recording, ContinuousClock.now >= session.deadline else { return false }
+        guard state.recording.phase == .recording, ContinuousClock.now >= session.deadline else {
+            return false
+        }
         recordingTimedOut(session, .recording, notify: notify)
         return true
     }
 
-    private func recordingTimedOut(_ recording: RecordingSession, _ phase: RecordingState.Phase, notify: Bool = true) {
+    private func recordingTimedOut(
+        _ recording: RecordingSession, _ phase: RecordingState.Phase, notify: Bool = true
+    ) {
         if phase == .preparing, recording.fromGlasses {
             sendSpeech(14, on: recording.link, try recording.request.message(result: 27))
         } else if notify, phase != .stopping && phase != .preparing {

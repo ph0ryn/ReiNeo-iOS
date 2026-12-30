@@ -8,12 +8,10 @@ extension GlassesRuntime {
     func recordingRequestForTest() -> RecordingStart? { recording?.request }
     func delayRecordingTimer() throws {
         let session = try #require(recording)
-        session.cancelTimeout()
         session.lastProgress = .now.advanced(by: .seconds(-11))
     }
     func checkRecordingIdleTime(_ duration: Duration) throws {
         let session = try #require(recording)
-        session.cancelTimeout()
         checkRecordingProgress(session.audio, .recording, at: session.lastProgress.advanced(by: duration))
     }
 }

@@ -118,17 +118,12 @@ extension GlassesRuntime {
             }
             return
         }
-        let previous = session.settings
-        if let response = try session.controls.receive(message.type, body, sid: sid, settings: &session.settings) {
-            sendSpeech(19, on: link, response)
-        }
-        guard previous != session.settings else { return }
-        state.speech.translation?.settings = session.settings
-        guard state.speech.translation?.phase != .paused, !session.endAfterAssistant else { return }
+        let change = try session.apply(message.type, body)
+        if let response = change.response { sendSpeech(19, on: link, response) }
+        state.speech.translation = session.live
+        guard change.restart else { return }
         audio?.stopListening(audioSession)
         audio?.listen(audioSession)
-        state.speech.translation?.phase = .connecting
-        state.speech.translation?.line = nil
         startVoice(.translation(session.settings), for: audioSession)
     }
 }

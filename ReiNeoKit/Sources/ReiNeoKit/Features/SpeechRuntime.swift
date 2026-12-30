@@ -213,9 +213,11 @@ extension GlassesRuntime {
             } else if session.feature == .answers {
                 state.answers.phase = .reconnecting
             } else if session.feature == .captions {
-                state.speech.translation?.phase = .reconnecting
+                captions?.reconnect()
+                state.speech.translation = captions?.live
             } else {
-                state.speech.assistant?.phase = .reconnecting
+                assistant?.reconnect()
+                state.speech.assistant = assistant?.live
             }
             startVoice(job.plan, for: session, attempt: attempt)
             publish()
@@ -247,8 +249,8 @@ extension GlassesRuntime {
                 // The glasses are still streaming. Keep the input until the assistant has finished.
                 audio?.stopListening(session)
                 cancelVoice(.captions)
-                state.speech.translation?.phase = .unavailable
-                captions?.endAfterAssistant = true
+                captions?.loseService()
+                state.speech.translation = captions?.live
             } else {
                 endTranslation(reason: 7)
             }

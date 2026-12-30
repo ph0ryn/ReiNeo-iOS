@@ -1,0 +1,25 @@
+import Foundation
+
+/// One outstanding timeout per session. The callback also checks cancellation on the runtime actor.
+final class SessionDeadline {
+    private var task: Task<Void, Never>?
+
+    func arm(after delay: Duration, fire: @escaping @Sendable () async -> Void) {
+        arm(at: .now.advanced(by: delay), fire: fire)
+    }
+
+    func arm(at end: ContinuousClock.Instant, fire: @escaping @Sendable () async -> Void) {
+        task?.cancel()
+        task = Task {
+            do { try await Task.sleep(until: end, clock: .continuous) } catch { return }
+            await fire()
+        }
+    }
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+    }
+
+    deinit { task?.cancel() }
+}

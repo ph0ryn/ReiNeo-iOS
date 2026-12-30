@@ -279,6 +279,40 @@ struct SpeechRuntimeTests {
         #expect(try await g.runtime.conversations().first?.entries.first?.output == "Two.")
     }
 
+    @Test func repeatedSpeechAndResponseSignalsAdvanceEachQuestionOnlyOnce() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let g = try await setup()
+        try await g.receive(13, solo.encoded)
+        let ai = try await service.call(0)
+        await ai.emit(.ready)
+        await ai.emit(.speechBegan)
+        await ai.emit(.transcript("Ready?", final: false))
+        await ai.emit(.speechEnded)
+        await ai.emit(.transcript("Ready?", final: true))
+        await ai.emit(.thinking)
+        await ai.emit(.responding)
+        await ai.emit(.responding)
+        await ai.emit(.answer("Ye", final: false))
+        await ai.emit(.answer("s", final: true))
+        let output = try await g.messages(on: 13)
+        for signal in [(2, 1), (4, 1), (4, 2), (2, 2), (9, 2), (9, 3)] {
+            let expected = try AssistantWire.control(UInt32(signal.0), signal.1)
+            #expect(output.filter { $0 == expected }.count == 1)
+        }
+        #expect(await g.runtime.state.speech.assistant?.phase == .complete)
+        #expect(await g.runtime.state.speech.assistant?.answer == "Yes")
+        try await g.receive(13, Message(type: 11, text: "{}").encoded)
+        let next = try await service.call(1)
+        await next.emit(.ready)
+        await ai.emit(.answer("Old", final: true))
+        #expect(await g.runtime.state.speech.assistant?.question == "")
+        #expect(await g.runtime.state.speech.assistant?.answer == "")
+        #expect(await g.runtime.state.speech.assistant?.phase == .listening)
+        await g.runtime.stopAssistant()
+        let history = try await g.runtime.conversations()
+        #expect(history.first?.entries.map(\.output) == ["Yes"])
+    }
+
     @Test func anExpiredAnswerCannotStopTranslationOrANewQuestion() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let g = try await setup()

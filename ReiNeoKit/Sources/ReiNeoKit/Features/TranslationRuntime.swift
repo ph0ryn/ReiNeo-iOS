@@ -2,22 +2,97 @@ import Foundation
 
 final class TranslationSession {
     let link: Link
-    var settings: CaptionSettings
-    var controls = CaptionControls()
-    var stream: CaptionStream
-    var audio: AudioSession?
-    var timeout: Task<Void, Never>?
-    var flushed = false
-    var userPaused = false
-    var endAfterAssistant = false
-    var streamIndex = 0
-    var id: String { stream.sid }
+    private(set) var live: LiveTranslation
+    private(set) var audio: AudioSession?
+    private var stream: CaptionStream
+    private var controls = CaptionControls()
+    private let timeout = SessionDeadline()
+    private var flushed = false
+    private var userPaused = false
+    private var streamIndex = 0
+
+    var id: String { live.id }
+    var settings: CaptionSettings { live.settings }
+    var packetCount: Int { stream.packetCount }
+    var endAfterAssistant: Bool { live.phase == .unavailable }
 
     init(id: String, settings: CaptionSettings, link: Link) {
         stream = CaptionStream(sid: id)
-        self.settings = settings
+        live = LiveTranslation(id: id, settings: settings, phase: .waitingForGlasses)
         self.link = link
     }
+
+    func waitForGlasses(in runtime: GlassesRuntime) {
+        timeout.arm(after: .seconds(10)) { [weak runtime, id] in
+            await runtime?.translationStartExpired(id)
+        }
+    }
+
+    func shouldRefreshCapabilities(_ code: Int) -> Bool {
+        guard code == 42, !flushed else { return false }
+        flushed = true
+        return true
+    }
+
+    func activate(_ session: AudioSession) {
+        timeout.cancel()
+        audio = session
+        live.phase = .connecting
+    }
+
+    func serviceReady() {
+        streamIndex += 1
+        live.phase = .live
+    }
+
+    func reconnect() { live.phase = .reconnecting }
+    func loseService() { live.phase = .unavailable }
+    func accept(_ event: CaptionEvent) -> Data? { stream.accept(event) }
+
+    func render(_ incoming: CaptionLine) throws -> (CaptionLine, Message)? {
+        let complete = incoming.isComplete(captionsOnly: settings.captionsOnly)
+        guard settings.interimText || complete else { return nil }
+        // A new service connection can restart round numbering in the same glasses session.
+        guard !incoming.round.isEmpty else { throw VoiceFailure.badReply }
+        let line = CaptionLine(
+            round: "\(streamIndex)-\(incoming.round)", original: incoming.original,
+            translation: settings.captionsOnly ? "" : incoming.translation, final: complete,
+            label: incoming.label)
+        guard
+            let message = try stream.render(
+                line, bilingual: settings.bilingual, captionsOnly: settings.captionsOnly)
+        else { return nil }
+        live.line = line
+        return (line, message)
+    }
+
+    func apply(_ type: UInt32, _ fields: [String: Any]) throws -> (response: Message?, restart: Bool) {
+        let previous = settings
+        let response = try controls.receive(type, fields, sid: id, settings: &live.settings)
+        guard previous != settings, live.phase != .paused, !endAfterAssistant else {
+            return (response, false)
+        }
+        live.phase = .connecting
+        live.line = nil
+        return (response, true)
+    }
+
+    func pause(fromPhone: Bool) -> AudioSession? {
+        guard let audio, live.phase != .paused, !endAfterAssistant else { return nil }
+        userPaused = fromPhone
+        live.phase = .paused
+        return audio
+    }
+
+    func resume(fromPhone: Bool) -> AudioSession? {
+        guard let audio, live.phase == .paused, fromPhone || !userPaused else { return nil }
+        userPaused = false
+        live.phase = .connecting
+        live.line = nil
+        return audio
+    }
+
+    func close() { timeout.cancel() }
 }
 
 extension GlassesInfo {
@@ -97,24 +172,18 @@ extension GlassesRuntime {
             id: UUID().compact, settings: settings, link: state.mfiVerified ? .mfi : .ble)
         captions = session
         state.speech.issue = nil
-        state.speech.translation = LiveTranslation(id: session.id, settings: settings, phase: .waitingForGlasses)
+        state.speech.translation = session.live
         requestTranslation(session)
         publish()
     }
 
     private func requestTranslation(_ session: TranslationSession) {
-        let id = session.id
-        let settings = session.settings
-        sendSpeech(19, on: session.link, try CaptionWire.start(id, settings: settings))
-        session.timeout?.cancel()
-        session.timeout = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(10)) } catch { return }
-            await self?.translationStartExpired(id)
-        }
+        sendSpeech(19, on: session.link, try CaptionWire.start(session.id, settings: session.settings))
+        session.waitForGlasses(in: self)
     }
 
-    private func translationStartExpired(_ id: String) {
-        guard captions?.id == id, captions?.audio == nil else { return }
+    fileprivate func translationStartExpired(_ id: String) {
+        guard !Task.isCancelled, captions?.id == id, captions?.audio == nil else { return }
         endTranslation(reason: 2)
         speechIssue("The glasses didn’t confirm the start of the session.")
     }
@@ -158,8 +227,7 @@ extension GlassesRuntime {
             sendSpeech(19, on: link, try CaptionWire.startResponse(id, code: 1, settings: settings))
         case .result(let id, let code):
             guard let session = captions, session.audio == nil, session.id == id else { return }
-            if code == 42 && !session.flushed {
-                session.flushed = true
+            if session.shouldRefreshCapabilities(code) {
                 announceCapabilities()
                 requestTranslation(session)
                 return
@@ -179,12 +247,12 @@ extension GlassesRuntime {
         case .pause(let id):
             if captions?.id == id { pauseTranslation(fromPhone: false) }
         case .resume(let id):
-            if captions?.id == id, captions?.userPaused == false { resumeTranslation(fromPhone: false) }
+            if captions?.id == id { resumeTranslation(fromPhone: false) }
         case .stop(let id):
             if captions?.id == id { endTranslation(reason: nil) }
         case .audio:
             guard let session = captions, let owner = session.audio,
-                let packet = session.stream.accept(event)
+                let packet = session.accept(event)
             else { return }
             forwardAudio(packet, from: owner)
         case .ignored: break
@@ -196,13 +264,11 @@ extension GlassesRuntime {
         do {
             let start = try audio.start(.captions)
             replacedAudio(start.ended)
-            session.timeout?.cancel()
-            session.audio = start.session
+            session.activate(start.session)
             lastCaptionPackets = nil
             captions = session
             state.speech.issue = nil
-            state.speech.translation = LiveTranslation(
-                id: session.id, settings: session.settings, phase: .connecting)
+            state.speech.translation = session.live
             startVoice(.translation(session.settings), for: start.session)
             return true
         } catch { return false }
@@ -212,26 +278,15 @@ extension GlassesRuntime {
         guard let captions, session == captions.audio else { return }
         switch event {
         case .ready:
-            captions.streamIndex += 1
-            state.speech.translation?.phase = .live
+            captions.serviceReady()
+            state.speech.translation = captions.live
         case .finished: endTranslation(reason: 2)
         case .caption(let incoming):
             let settings = captions.settings
-            let complete = incoming.isComplete(captionsOnly: settings.captionsOnly)
-            guard settings.interimText || complete else { return }
             do {
-                // A new service connection can restart round numbering in the same glasses session.
-                guard !incoming.round.isEmpty else { throw VoiceFailure.badReply }
-                let line = CaptionLine(
-                    round: "\(captions.streamIndex)-\(incoming.round)", original: incoming.original,
-                    translation: settings.captionsOnly ? "" : incoming.translation, final: complete,
-                    label: incoming.label)
-                guard
-                    let message = try captions.stream.render(
-                        line, bilingual: settings.bilingual, captionsOnly: settings.captionsOnly)
-                else { return }
+                guard let (line, message) = try captions.render(incoming) else { return }
                 sendSpeech(19, on: captions.link, message)
-                state.speech.translation?.line = line
+                state.speech.translation = captions.live
                 if line.final {
                     let now = Date()
                     archive { try await $0.saveCaption(line, to: session.id, settings: settings, at: now) }
@@ -246,25 +301,18 @@ extension GlassesRuntime {
     public func stopTranslation() { endTranslation(reason: 2) }
 
     func pauseTranslation(fromPhone: Bool) {
-        guard let captions, let session = captions.audio, !captions.endAfterAssistant,
-            state.speech.translation?.phase != .paused
-        else { return }
-        captions.userPaused = fromPhone
+        guard let captions, let session = captions.pause(fromPhone: fromPhone) else { return }
+        state.speech.translation = captions.live
         pauseAudioSource(session)
         cancelVoice(.captions)
-        state.speech.translation?.phase = .paused
         if fromPhone { sendSpeech(19, on: captions.link, try CaptionWire.control(captions.id, reason: 8)) }
         publish()
     }
 
     private func resumeTranslation(fromPhone: Bool) {
-        guard let captions, let session = captions.audio, !captions.endAfterAssistant,
-            state.speech.translation?.phase == .paused
-        else { return }
-        captions.userPaused = false
+        guard let captions, let session = captions.resume(fromPhone: fromPhone) else { return }
         audio?.resume(session)
-        state.speech.translation?.phase = .connecting
-        state.speech.translation?.line = nil
+        state.speech.translation = captions.live
         if fromPhone { sendSpeech(19, on: captions.link, try CaptionWire.control(captions.id, reason: 9)) }
         startVoice(.translation(captions.settings), for: session)
         publish()
@@ -273,10 +321,10 @@ extension GlassesRuntime {
     func endTranslation(reason: Int?) {
         guard let session = captions else { return }
         self.captions = nil
-        session.timeout?.cancel()
+        session.close()
         cancelVoice(.captions)
         if let owner = session.audio {
-            lastCaptionPackets = (session.id, session.stream.packetCount)
+            lastCaptionPackets = (session.id, session.packetCount)
             releaseAudioSource(owner, silentOn: reason == nil ? session.link : nil)
         }
         if let reason { sendSpeech(19, on: session.link, try CaptionWire.control(session.id, reason: reason)) }
