@@ -35,6 +35,23 @@ struct CloudTests {
         voice: .init(appId: "voiceClient", appKey: "voiceKey")
     )
 
+    @Test func clientConfigurationComesFromTheAppBundleAndIsNotRequiredForOfflineBuilds() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".bundle")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appending(path: "cloud-client.json")
+        try JSONEncoder().encode(credentials).write(to: url)
+        let bundle = try #require(Bundle(url: root))
+        let client = try #require(try CloudClient.bundled(in: bundle))
+        #expect(client.voice.appId == credentials.voice.appId)
+        try Data("{}".utf8).write(to: url)
+        #expect(throws: CloudError.invalidClient) { try CloudClient.bundled(in: bundle) }
+        let empty = root.appending(path: "empty.bundle")
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: false)
+        let offline = try #require(Bundle(url: empty))
+        #expect(try CloudClient.bundled(in: offline) == nil)
+    }
+
     @Test func productionAPIOriginRejectsUntrustedRedirectsAndCredentials() throws {
         for value in [
             "http://xr-api-eu-p.rayneo.com", "https://xr-api-eu-p.rayneo.com.example.org",

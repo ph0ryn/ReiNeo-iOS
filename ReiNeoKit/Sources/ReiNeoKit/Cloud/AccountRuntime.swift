@@ -37,12 +37,6 @@ extension GlassesRuntime {
         }
     }
 
-    public func importClient(_ bytes: Data) async throws {
-        try await cloud.install(bytes)
-        state.account.configured = true
-        publish()
-    }
-
     public func login(email: String, password: String) async throws {
         try await cloud.login(email: email, password: password)
         revokeCloudPermissions()

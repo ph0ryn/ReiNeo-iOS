@@ -6,9 +6,10 @@ iOS 26 以降の iPhone に対応する。動作確認には Xcode 27.3 と Swif
 
 1. `ReiNeo.xcodeproj` を Xcode で開く。スキームは `ReiNeo` を選ぶ。
 2. 実機に入れるときは、Xcode に登録した Personal Team の ID を `Config/Local.xcconfig` に設定する。必要に応じて一意の Bundle ID を同じファイルで指定する。既存の登録を使う端末では Bundle ID と署名チームを維持する。変更すると以前のアプリの Keychain 項目を読めなくなる場合がある。
-3. iPhone でデベロッパモードを有効にして接続し、実行先に選んで Run する。通常の操作に Mac は必要ない。開発用の署名が期限を迎えたら同じ設定で再ビルドする。
+3. 海外版の音声サービスを使う場合は、ビルド前にアプリ共通の設定を `ReiNeo/cloud-client.json` に置く。`account`、`api`、`voice` の各項目に `appId` と `appKey` を指定する。Xcode がアプリに同梱するため、アプリ本体から読み取れる。ユーザーのメールアドレス、パスワード、トークンは含めない。同梱しなくてもグラスの登録とオフラインの操作はできる。
+4. iPhone でデベロッパモードを有効にして接続し、実行先に選んで Run する。通常の操作に Mac は必要ない。開発用の署名が期限を迎えたら同じ設定で再ビルドする。
 
-`Config/Local.xcconfig` の記入例は次のとおり。ファイルは Git の管理対象に含めない。
+`Config/Local.xcconfig` の記入例は次のとおり。このファイルと `ReiNeo/cloud-client.json` は Git の管理対象に含めない。
 
 ```xcconfig
 DEVELOPMENT_TEAM = YOUR_TEAM_ID
@@ -33,7 +34,7 @@ xcodebuild -project ReiNeo.xcodeproj -scheme ReiNeo \
 ## iPhone の初期設定
 
 1. 「Glasses」→「Find Nearby Glasses」でグラスを選ぶ。iOS のペアリングが求められたら表示された機器を確認する。登録済みの場合はグラスを開いて「Connection Details」で接続を確認する。
-2. アカウントを利用する場合は「Settings」→「RayNeo Account」を開く。クライアント設定が未登録なら「Import Client Configuration」から利用権限のある JSON を読み込む。`account`、`api`、`voice` の各項目に空でない `appId` と `appKey` が必要。実値をソース、ビルド設定、ログに含めない。
+2. 「Settings」→「RayNeo Account」を開く。クライアント設定が同梱されていない旨の表示がある場合は、[ビルドと署名](#ビルドと署名)の手順で設定を追加してビルドし直す。
 3. メールアドレスとパスワードでログインし、「Voice Language」で認識言語を選ぶ。グラスからの起動は「Live Translation」「Live Captions」「AI Assistant」「Conversation Assist」「Live Rewind」で個別に許可する。録音と Life Log の許可は各機能の画面で確認する。
 4. 設定変更後はグラスからの読み戻しを待つ。確認できない場合は「Refresh」で状態を取得し直し、意図した値か確認する。
 

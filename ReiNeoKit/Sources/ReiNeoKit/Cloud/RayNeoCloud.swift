@@ -34,15 +34,8 @@ actor RayNeoCloud {
         } else {
             try vault.save(installation, for: .installation)
         }
-        #if DEBUG
-        let file = URL.cachesDirectory.appending(path: "cloud-client.json")
-        if FileManager.default.fileExists(atPath: file.path) {
-            let bytes = try Data(contentsOf: file)
-            try install(bytes)
-            try FileManager.default.removeItem(at: file)
-        }
-        #endif
-        client = try vault.read(.cloudClient, as: CloudClient.self)
+        client = try CloudClient.bundled()
+        guard client != nil else { return }
         guard let saved = try vault.read(.account, as: CloudAccount.self) else { return }
         _ = try APIOrigin(saved.domain)
         guard saved.refreshExpiry > .now else {
@@ -50,12 +43,6 @@ actor RayNeoCloud {
             return
         }
         account = saved
-    }
-
-    func install(_ bytes: Data) throws {
-        let keys = try CloudClient.decode(bytes)
-        try vault?.save(keys, for: .cloudClient)
-        client = keys
     }
 
     private func signer(region: String? = nil) throws -> CloudSigner {

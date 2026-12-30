@@ -8,7 +8,7 @@ enum CloudError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .invalidClient: "The RayNeo client configuration is incomplete."
-        case .notProvisioned: "Add the RayNeo client configuration before signing in."
+        case .notProvisioned: "This build doesn’t include the RayNeo client configuration."
         case .untrustedOrigin: "The account service returned an unrecognized server."
         case .invalidCredentials: "Enter your email address and password."
         case .routeFailed: "RayNeo couldn’t locate your account region."
@@ -51,6 +51,11 @@ struct CloudClient: Sendable, Codable {
     let account: Key
     let api: Key
     let voice: Key
+
+    static func bundled(in bundle: Bundle = .main) throws -> CloudClient? {
+        guard let url = bundle.url(forResource: "cloud-client", withExtension: "json") else { return nil }
+        return try decode(Data(contentsOf: url))
+    }
 
     static func decode(_ data: Data) throws -> CloudClient {
         guard data.count <= 16384, let keys = try? JSONDecoder().decode(Self.self, from: data),

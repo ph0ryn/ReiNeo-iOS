@@ -1,6 +1,5 @@
 import ReiNeoKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct AccountView: View {
     @Environment(GlassesModel.self) private var model
@@ -8,7 +7,6 @@ struct AccountView: View {
     @State private var password = ""
     @State private var errorText: String?
     @State private var submitting = false
-    @State private var importing = false
     @State private var confirmLogout = false
     @FocusState private var field: Field?
     private enum Field { case email, password }
@@ -65,9 +63,12 @@ struct AccountView: View {
                 }
                 if !model.state.account.configured {
                     Section {
-                        Button("Import Client Configuration", systemImage: "doc.badge.plus") { importing = true }
-                    } footer: {
-                        Text("Choose your RayNeo client JSON file to enable sign-in on this iPhone.")
+                        Label(
+                            "This build doesn’t include a RayNeo client. Offline features are still available.",
+                            systemImage: "info.circle"
+                        )
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -78,20 +79,6 @@ struct AccountView: View {
         .navigationTitle("RayNeo Account")
         .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.interactively)
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
-            Task {
-                do {
-                    let url = try result.get()
-                    let accessed = url.startAccessingSecurityScopedResource()
-                    defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                    let bytes = try Data(contentsOf: url)
-                    try await model.runtime.importClient(bytes)
-                    errorText = nil
-                } catch {
-                    errorText = "Couldn’t import the configuration. Check the JSON file and try again."
-                }
-            }
-        }
         .confirmationDialog("Sign Out of RayNeo?", isPresented: $confirmLogout, titleVisibility: .visible) {
             Button("Sign Out", role: .destructive) {
                 Task {

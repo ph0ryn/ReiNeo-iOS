@@ -364,6 +364,7 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(international).firstMatch.exists)
         XCTAssertFalse(app.buttons["sign-in"].isEnabled)
         XCTAssertFalse(app.buttons["Sign in with Apple"].exists)
+        XCTAssertFalse(app.buttons["Import Client Configuration"].exists)
     }
 
     func testSearchDistinguishesVoiceTranslationAndGlassesLanguage() {
