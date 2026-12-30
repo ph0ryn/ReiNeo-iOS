@@ -20,6 +20,8 @@ public struct DeliveryReport: Sendable, Equatable {
 
 /// All mutable state is confined to GlassesRuntime. A reconnect always creates a new session.
 final class DeviceSession {
+    struct PendingInputOverflow: Error {}
+
     enum Input: Sendable {
         case status(Data)
         case bonded, subscribed
@@ -53,6 +55,8 @@ final class DeviceSession {
     private var next: UInt16 = 0
     var lastNumber: UInt16 { next }
     private typealias EarlyFrame = (link: Link, frame: Frame, received: ContinuousClock.Instant)
+    private static let pendingLifetime: Duration = .seconds(5)
+    private static let pendingLimit = 128
     private var waiting: [EarlyFrame] = []
     private var earlyRewind = (count: 0, bytes: 0)
     private var rejectedRewind: EarlyFrame?
@@ -92,10 +96,10 @@ final class DeviceSession {
     private func activate(now: ContinuousClock.Instant) -> [Action] {
         step = .ready
         var actions: [Action] = [.ready]
-        for item in waiting where now - item.received < .seconds(5) {
+        for item in waiting where now - item.received < Self.pendingLifetime {
             actions.append(.deliver(item.link, item.frame))
         }
-        if let rejectedRewind, now - rejectedRewind.received < .seconds(5) {
+        if let rejectedRewind, now - rejectedRewind.received < Self.pendingLifetime {
             actions.append(.rewindOverflow(rejectedRewind.link, rejectedRewind.frame))
         }
         waiting.removeAll()
@@ -283,8 +287,10 @@ final class DeviceSession {
             }
             earlyRewind.count += 1
             earlyRewind.bytes += size
-        } else {
-            guard waiting.count - earlyRewind.count < 128 else { throw WireError.tooLarge }
+        } else if waiting.count - earlyRewind.count >= Self.pendingLimit {
+            // Dropping a fresh stop while retaining its start could restart the microphone.
+            waiting.removeAll { $0.frame.bus != 29 && item.received - $0.received >= Self.pendingLifetime }
+            guard waiting.count - earlyRewind.count < Self.pendingLimit else { throw PendingInputOverflow() }
         }
         waiting.append(item)
     }

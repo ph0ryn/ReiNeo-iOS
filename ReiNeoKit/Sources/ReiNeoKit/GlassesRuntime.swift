@@ -436,8 +436,7 @@ public actor GlassesRuntime {
             if registration?.confirmed == true { reconnect() }
         case .problem(let id, let issue):
             guard device?.id == id else { return }
-            fail(issue)
-            scheduleRetry()
+            fail(issue, retry: true)
         case .input(let id, let input):
             guard let device, device.id == id else { return }
             if case .bytes(.mfi, _) = input {
@@ -448,6 +447,8 @@ public actor GlassesRuntime {
             }
             do {
                 for action in try device.accept(input) { try apply(action, to: device) }
+            } catch is DeviceSession.PendingInputOverflow {
+                fail("Too much data arrived before the glasses finished connecting.", retry: selected == nil)
             } catch {
                 fail(error.localizedDescription)
             }
@@ -575,14 +576,13 @@ public actor GlassesRuntime {
 
     private func expire(_ id: UUID) {
         guard !Task.isCancelled, device?.id == id, device?.isReady != true else { return }
-        fail("The glasses didn’t finish connecting. Check that they’re powered on and nearby.")
-        scheduleRetry()
-        publish()
+        fail("The glasses didn’t finish connecting. Check that they’re powered on and nearby.", retry: true)
     }
 
-    private func fail(_ reason: String) {
+    private func fail(_ reason: String, retry: Bool = false) {
         if let device { request(.cancel(device.id)) }
         endConnection()
+        if retry { scheduleRetry() }
         report(reason)
     }
 

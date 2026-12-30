@@ -180,6 +180,43 @@ struct ConnectionTests {
         #expect(await g.runtime.state.mfiVerified)
     }
 
+    @Test func overflowingTheRestoredInputQueueRetriesWithoutReplayingOldReports() async throws {
+        let g = ConnectedGlasses()
+        try await g.open()
+        await g.runtime.handle(.accessory(g.id, .connected("test")))
+        let report = GlassesSettingsTests().status.encoded
+        for _ in 0..<128 { try await g.receive(15, report, on: .mfi) }
+        #expect(await g.runtime.state.connection == .authenticating(g.peer.name))
+        try await g.receive(15, report)
+        await g.runtime.handle(.closed(g.id, "Pending disconnect"))
+        #expect(await g.runtime.state.connection == .disconnected(g.peer.name))
+        #expect(await g.runtime.state.retryAt != nil)
+
+        await g.runtime.handle(.connectionOpportunity(g.peer.id))
+        #expect(await g.runtime.state.connection == .connecting(g.peer.name))
+        let next = ConnectedGlasses(runtime: g.runtime, peer: g.peer)
+        await g.runtime.handle(.opened(next.id, next.peer))
+        try await next.authenticate()
+        #expect(await g.runtime.state.info.battery == nil)
+        try await next.receive(15, report)
+        #expect(await g.runtime.state.info.battery == 91)
+    }
+
+    @Test func anOverflowDuringAnExplicitSelectionDoesNotRetryWithoutTheUser() async throws {
+        let g = ConnectedGlasses()
+        try await g.open()
+        await g.runtime.handle(.closed(g.id, "Disconnected"))
+        await g.runtime.findGlasses()
+        await g.runtime.handle(.found(g.peer))
+        await g.runtime.pair(g.peer)
+        let selection = ConnectedGlasses(runtime: g.runtime, peer: g.peer)
+        await g.runtime.handle(.opened(selection.id, g.peer))
+        try #require(await g.runtime.state.connection == .authenticating(g.peer.name))
+        for _ in 0..<129 { try await selection.receive(15, Data()) }
+        #expect(await g.runtime.state.connection == .disconnected(g.peer.name))
+        #expect(await g.runtime.state.retryAt == nil)
+    }
+
     @Test func malformedMFiMessagesDoNotCountAsVerifiedTraffic() async throws {
         let g = ConnectedGlasses()
         try await g.connect()

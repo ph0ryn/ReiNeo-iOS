@@ -121,6 +121,28 @@ struct DeviceSessionTests {
         #expect(try session.accept(.bytes(.mfi, request.encode())) == [.write(.mfi, try ack.encode())])
     }
 
+    @Test func expiredReportsFreeSpaceWithoutDiscardingFreshRewindOrControlFrames() throws {
+        let saved = Registration(id: peer.id, name: peer.name, address: address, client: client, confirmed: true)
+        let session = DeviceSession(peer: peer, saved: saved, selected: false)
+        let status = address + [2] + client
+        let now = ContinuousClock.now
+        _ = try session.accept(.status(status))
+        _ = try session.accept(.subscribed)
+        let old = try Frame(number: 1, bus: 15, payload: Data()).encode()
+        for _ in 0..<127 { _ = try session.accept(.bytes(.ble, old), now: now - .seconds(5)) }
+        let first = Frame(number: 2, bus: 15, payload: Data([1]))
+        let clip = Frame(number: 3, bus: 29, payload: Data([2]))
+        let last = Frame(number: 4, bus: 19, payload: Data([3]))
+        for frame in [first, clip, last] {
+            #expect(try session.accept(.bytes(.ble, frame.encode()), now: now).isEmpty)
+        }
+        let identity = TLV(0x11, TLV(17, address).encoded)
+        _ = try session.accept(.bytes(.ble, Frame(number: 5, bus: 16, payload: identity.encoded).encode()))
+        _ = try session.accept(.bytes(.ble, confirmation(client)))
+        let delivered = try session.accept(.status(status), now: now)
+        #expect(delivered == [.ready, .deliver(.ble, first), .deliver(.ble, clip), .deliver(.ble, last)])
+    }
+
     @Test func linksDoNotSharePartialFramesOrReceiveAcknowledgmentsForEachOther() throws {
         let session = DeviceSession(peer: peer, saved: nil, selected: true)
         let frame = Frame(number: 1, bus: 6, payload: Data("{}".utf8), needsAck: true)

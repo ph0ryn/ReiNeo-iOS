@@ -201,7 +201,9 @@ iOS の管理対象になった機器は、起動時に許可済みの一覧と�
 
 未登録のグラスでは、新しく発行したクライアント識別子をボンディング前に Keychain に仮保存する。グラスが提示した機器情報、認証応答、登録先の再読み出しを確認してから登録を確定する。システムが追加の認可を求める場合は [finishAuthorization](https://developer.apple.com/documentation/accessorysetupkit/asaccessorysession/finishauthorization(for:settings:completionhandler:)) の成功も待つ。待機中の接続は機能、MFi、Mac に渡さない。拒否や途中終了後は、保存済みの登録を残して再選択を求める。
 
-接続の復元直後は、認証が済むまで通常の機能メッセージを最大 128 件保留する。Live Rewind は設定通知の受信を妨げないよう別に数え、最大 1,024 件、メッセージ全体の合計で 2 MiB までとする。上限を超えた区間は丸ごと破棄し、認証後にエラーを 1 回だけ返す。認証時に受信から 5 秒以上経ったものは配信しない。認証に失敗した場合は保留分をすべて破棄する。
+接続の復元直後は、認証が済むまで通常の機能メッセージを最大 128 件保留する。受信から 5 秒以上経ったメッセージは配信せず、満杯のときは先に取り除く。それでも収まらない場合は、開始と停止の片方だけを実行しないように接続ごと破棄する。登録済みのグラスを自動復元中なら、時間を置いて接続し直す。認証の拒否では再試行しない。
+
+Live Rewind は設定通知の受信を妨げないよう別に数え、最大 1,024 件、メッセージ全体の合計で 2 MiB までとする。上限を超えた区間は丸ごと破棄し、認証後にエラーを 1 回だけ返す。認証時に受信から 5 秒以上経ったものは配信しない。認証に失敗した場合は保留分をすべて破棄する。
 
 グラスとの接続には Core Bluetooth の[バックグラウンド実行](https://developer.apple.com/documentation/xcode/configuring-background-execution-modes)と[状態復元](https://developer.apple.com/documentation/corebluetooth/central-manager-state-restoration-options)を使う。セントラルマネージャーには起動をまたいで同じ復元用識別子を指定する。
 
