@@ -160,4 +160,22 @@ struct LifeLogRuntimeTests {
         #expect(try await samples.next() == nil)
         #expect(await g.runtime.state.lifeLog.phase == .idle)
     }
+
+    @Test func aJournalEntryCannotBeDeletedUntilItsLastTranscriptArrives() async throws {
+        defer { try? FileManager.default.removeItem(at: speech.folder) }
+        let g = try await speech.setup()
+        await g.runtime.testLifeLogPermission()
+        try await g.receive(13, wake.encoded)
+        let log = try await speech.service.call(0)
+        await log.emit(.ready)
+        await log.emit(.dictation(round: "1", text: "First", final: true))
+        let id = try #require(try await g.runtime.conversations().first?.id)
+        try await g.receive(13, Message(type: 165, text: #"{"rc":1}"#).encoded)
+        await #expect(throws: HistoryError.stillActive) { try await g.runtime.deleteConversation(id) }
+        await log.emit(.dictation(round: "2", text: "Last", final: true))
+        await log.emit(.finished)
+        #expect(try await g.runtime.conversations().first?.entries.map(\.input) == ["First", "Last"])
+        try await g.runtime.deleteConversation(id)
+        #expect(try await g.runtime.conversations().isEmpty)
+    }
 }

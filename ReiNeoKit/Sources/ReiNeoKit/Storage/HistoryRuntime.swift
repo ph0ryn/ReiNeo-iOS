@@ -52,6 +52,7 @@ extension GlassesRuntime {
     }
 
     private func isLiveConversation(_ id: UUID) -> Bool {
-        AudioFeature.allCases.contains { audio?.current($0)?.id == id }
+        // A Life Log entry can still receive final text after releasing its microphone.
+        lifeLog?.audio.id == id || AudioFeature.allCases.contains { audio?.current($0)?.id == id }
     }
 }
