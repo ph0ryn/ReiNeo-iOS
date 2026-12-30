@@ -72,7 +72,7 @@ enum LifeLogWire {
 
     static func switchError(_ code: Int) -> String {
         switch code {
-        case 1: "Allow microphone access on your glasses."
+        case 1: "Turn on the glasses microphone for Life Log."
         case 2: "Open the temples before turning on Life Log."
         case 3: "Charge your glasses before turning on Life Log."
         default: "The glasses couldn’t change Life Log (code \(code))."

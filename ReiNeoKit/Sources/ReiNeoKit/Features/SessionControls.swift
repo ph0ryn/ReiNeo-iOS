@@ -14,7 +14,7 @@ extension GlassesState {
     private func microphoneControls(for feature: AudioFeature) -> SessionControls {
         do {
             _ = try AudioPolicy.decide(
-                feature, owner: microphoneOwner, sharing: nil, available: false, permitted: true,
+                feature, owner: microphoneOwner, sharing: nil, available: false,
                 interrupted: microphoneInterrupted, approved: nil)
             return .start
         } catch .confirm {

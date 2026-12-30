@@ -51,7 +51,6 @@ extension GlassesRuntime {
 
     private func resetCloudAudio() {
         wakes.removeAll { $0.feature != .recording }
-        if state.lifeLog.permitted { allowLifeLog(false) }
         stopCloudSpeech()
     }
 

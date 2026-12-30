@@ -57,12 +57,11 @@ extension GlassesRuntime {
         switch message.type {
         case 161:
             guard lifeLog == nil, let audio else { return }
-            if let reason = lifeLogBlocker {
+            if let reason = state.lifeLogBlocker {
                 declineLifeLog(on: link, reason: reason)
                 return
             }
-            guard state.info.lifeLog != false, state.lifeLog.pending != false, let language = state.account.voice
-            else {
+            guard !state.lifeLogSwitchedOff, let language = state.account.voice else {
                 declineLifeLog(on: link, reason: "Turn on Life Log on your glasses.")
                 return
             }
@@ -124,7 +123,7 @@ extension GlassesRuntime {
         switch event {
         case .ready:
             guard lifeLog.phase == .connecting else { return }
-            if let reason = lifeLogBlocker {
+            if let reason = state.lifeLogBlocker {
                 endLifeLog(notify: true)
                 lifeLogIssue(reason)
                 return
@@ -150,7 +149,10 @@ extension GlassesRuntime {
         }
     }
 
-    public func stopLifeLog() { endLifeLog(notify: true) }
+    public func stopLifeLog() {
+        cancelWake(.lifeLog)
+        endLifeLog(notify: true)
+    }
 
     func endLifeLog(notify: Bool, waitForHistory: Bool = false) {
         guard let session = lifeLog else { return }

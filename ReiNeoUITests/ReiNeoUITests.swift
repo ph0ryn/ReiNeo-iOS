@@ -186,7 +186,7 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Japanese (Japan)"].waitForExistence(timeout: 3))
     }
 
-    func testLifeLogIsReadableOfflineAndCannotArmWithoutAnAccountAndGlasses() {
+    func testLifeLogShowsTheJournalAndSignInOffline() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
@@ -196,8 +196,8 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertTrue(lifeLog.waitForExistence(timeout: 3))
         lifeLog.tap()
         XCTAssertTrue(app.navigationBars["Life Log"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.switches["life-log-permission"].exists)
-        XCTAssertFalse(app.switches["life-log-permission"].isEnabled)
+        XCTAssertFalse(app.switches.firstMatch.exists)
+        XCTAssertTrue(app.buttons["Sign In to RayNeo"].exists)
         XCTAssertTrue(app.staticTexts["No Entries"].waitForExistence(timeout: 3))
     }
 

@@ -3,7 +3,7 @@ import Testing
 
 @testable import ReiNeoKit
 
-struct AudioPermissionTests {
+struct SpeechAccountTests {
     private let suite = "ReiNeoTests." + UUID().uuidString
 
     private func makeRuntime(service: SpeechService = SpeechService()) throws -> GlassesRuntime {
@@ -34,7 +34,8 @@ struct AudioPermissionTests {
 
     @Test func signingOutStopsCloudAudioAndKeepsLocalRecordingAndLanguageChoices() async throws {
         defer { removePreferences() }
-        let runtime = try makeRuntime()
+        let service = SpeechService()
+        let runtime = try makeRuntime(service: service)
         let g = ConnectedGlasses(runtime: runtime)
         try await g.connect()
         await runtime.configureSpeechFixture(history: .temporaryDirectory)
@@ -42,8 +43,10 @@ struct AudioPermissionTests {
         var choices = SpeechPreferences()
         choices.translation = CaptionSettings(source: "de-DE", target: "fr-FR")
         await runtime.updateSpeech(choices)
-        await runtime.allowLifeLog(true)
-        #expect(await runtime.state.lifeLog.permitted)
+        try await g.receive(13, Message(type: 161).encoded)
+        let lifeLog = try await service.call(0)
+        await lifeLog.emit(.ready)
+        #expect(await runtime.state.lifeLog.phase == .transcribing)
         #expect(await runtime.speechCapabilities["app.aisubtitle.segment"] != nil)
         #expect(await runtime.speechCapabilities["app.conversationassist.main"] != nil)
         try await runtime.logout()
@@ -52,11 +55,15 @@ struct AudioPermissionTests {
         #expect(await runtime.speechCapabilities.isEmpty)
         #expect(signedOut.translationControls(captionsOnly: false).blocker != nil)
         #expect(signedOut.answerControls.blocker != nil)
-        #expect(!signedOut.lifeLog.permitted)
+        #expect(!lifeLog.feed.isOpen)
+        #expect(signedOut.lifeLog.phase == .idle)
         #expect(signedOut.recordingControls == .start)
         #expect(signedOut.speech.preferences.translation.source == "de-DE")
         await runtime.restoreSpeech()
         #expect(await runtime.state.speech.preferences == signedOut.speech.preferences)
+        try await g.receive(13, Message(type: 161).encoded)
+        #expect(await runtime.state.lifeLog.phase == .idle)
+        #expect(await runtime.state.lifeLog.issue?.contains("Sign in") == true)
     }
 
     @Test func losingTheCloudSessionRevokesOnlyCloudFeaturesWhileConnected() async throws {
@@ -121,7 +128,7 @@ struct AudioPermissionTests {
         #expect(await runtime.state.connection.ready)
     }
 
-    @Test func onlyLifeLogAuthorizationIsSpecificToTheRegisteredGlasses() async throws {
+    @Test func switchingGlassesKeepsLanguageSettingsAndWaitsForANewRequest() async throws {
         defer { removePreferences() }
         let runtime = try makeRuntime()
         let g = ConnectedGlasses(runtime: runtime)
@@ -130,18 +137,22 @@ struct AudioPermissionTests {
         var choices = SpeechPreferences()
         choices.translation = CaptionSettings(source: "de-DE", target: "fr-FR")
         await runtime.updateSpeech(choices)
-        await runtime.allowLifeLog(true)
-        for same in [true, false] {
-            let next = try makeRuntime()
-            let saved = Registration(
-                id: same ? g.peer.id : UUID(), name: g.peer.name, address: Data(count: 6), client: Data(count: 6),
-                confirmed: true)
-            await next.restore(saved)
-            await next.restoreSpeech()
-            let restored = await next.state
-            #expect(restored.lifeLog.permitted == same)
-            #expect(restored.speech.preferences == choices)
-            #expect(await next.speechCapabilities.isEmpty)
-        }
+        let next = try makeRuntime()
+        let replacement = ConnectedGlasses(runtime: next)
+        try await replacement.connect()
+        await next.restoreSpeech()
+        #expect(await next.state.speech.preferences == choices)
+        #expect(await next.speechCapabilities.isEmpty)
+        await next.configureSpeechFixture(history: .temporaryDirectory)
+        try await replacement.receive(15, SpeechRuntimeTests().settings.encoded)
+        #expect(await next.state.lifeLog.phase == .idle)
+        await next.selectVoice(nil)
+        try await replacement.receive(13, Message(type: 161).encoded)
+        #expect(await next.state.lifeLog.issue?.contains("voice language") == true)
+        await next.selectVoice("ja-JP")
+        #expect(await next.state.lifeLog.phase == .idle)
+        try await replacement.receive(13, Message(type: 161).encoded)
+        #expect(await next.state.lifeLog.phase == .connecting)
+        await next.stopLifeLog()
     }
 }

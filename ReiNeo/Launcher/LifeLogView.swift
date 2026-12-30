@@ -14,16 +14,11 @@ extension LifeLogState.Phase {
 
 struct LifeLogView: View {
     @Environment(GlassesModel.self) private var model
-    @State private var consent = false
     @State private var delay = 2
     @State private var day = Date()
     @State private var entries: [Conversation]?
     @State private var error: String?
     private var state: LifeLogState { model.state.lifeLog }
-    private var canAllow: Bool { model.connected && model.state.account.email != nil }
-    private var canEnable: Bool {
-        canAllow && state.permitted && model.info.microphone == true && model.state.account.voice != nil
-    }
 
     var body: some View {
         List {
@@ -38,32 +33,27 @@ struct LifeLogView: View {
                 }
             }
             Section {
-                Toggle(
-                    "Allow Transcription",
-                    isOn: Binding(
-                        get: { state.permitted },
-                        set: { enabled in
-                            if enabled {
-                                consent = true
-                            } else {
-                                Task { await model.runtime.allowLifeLog(false) }
-                            }
-                        })
-                )
-                .disabled(!state.permitted && !canAllow)
-                .accessibilityIdentifier("life-log-permission")
                 if model.state.account.email == nil {
                     NavigationLink("Sign In to RayNeo") { AccountView() }
-                } else if model.state.account.voice == nil {
-                    NavigationLink("Choose Voice Language") { VoiceLanguageView() }
+                } else {
+                    NavigationLink {
+                        VoiceLanguageView()
+                    } label: {
+                        LabeledContent("Voice Language", value: model.state.account.voice.map(languageName) ?? "Choose")
+                    }
                 }
                 if model.connected, model.info.microphone == false {
                     NavigationLink("Microphone & Voice Wake") { PrivacyView() }
                 }
             } footer: {
-                Text(
-                    "With permission, sessions started from your glasses send audio to RayNeo for transcription. Confirmed text is saved on this iPhone."
-                )
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(
+                        "When your glasses start a session, audio goes to RayNeo for transcription, even while this iPhone is locked. Journal saves the final text on this iPhone. Ask everyone before recording."
+                    )
+                    if model.state.mac.logs {
+                        Text("Mac Link is also forwarding audio to your Mac.").foregroundStyle(.orange)
+                    }
+                }
             }
             if model.connected, model.info.apps.contains(where: { $0.hasSuffix(".ai_memory") }) {
                 deviceControls
@@ -101,14 +91,6 @@ struct LifeLogView: View {
             }
         }
         .navigationTitle("Life Log")
-        .alert("Allow Life Log on these glasses?", isPresented: $consent) {
-            Button("Cancel", role: .cancel) {}
-            Button("Allow Transcription") { Task { await model.runtime.allowLifeLog(true) } }
-        } message: {
-            Text(
-                "Your glasses can start sending conversations to RayNeo even while this iPhone is locked. Get permission from everyone present. If Mac Link logging is enabled, audio is also sent to your Mac."
-            )
-        }
         .task(id: model.state.historyRevision) { await load() }
         .refreshable { await load() }
         .onAppear {
@@ -119,7 +101,8 @@ struct LifeLogView: View {
     }
 
     private var deviceControls: some View {
-        Section {
+        let canEnable = model.state.lifeLogBlocker == nil
+        return Section {
             if let enabled = model.info.lifeLog {
                 Toggle(
                     "Life Log on Glasses",
@@ -133,7 +116,7 @@ struct LifeLogView: View {
                 Button("Turn Off") { setSwitch(false) }
             }
             if state.pending != nil { ProgressView("Waiting for glasses…") }
-            if model.info.lifeLog != true && state.permitted {
+            if model.info.lifeLog != true {
                 Stepper(value: $delay, in: 1...60) {
                     LabeledContent("Speech Delay", value: "\(delay) s")
                 }
@@ -141,9 +124,7 @@ struct LifeLogView: View {
         } header: {
             Text("On Your Glasses")
         } footer: {
-            Text(
-                "Turning Life Log on allows the glasses to request a session. Ending one session leaves this switch unchanged."
-            )
+            Text("Sessions start from your glasses. Ending a session leaves Life Log on.")
         }
         .disabled(state.pending != nil)
     }

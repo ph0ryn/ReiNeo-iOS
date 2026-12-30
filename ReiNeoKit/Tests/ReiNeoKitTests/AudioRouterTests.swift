@@ -40,7 +40,6 @@ struct AudioRouterTests {
     @Test func missingPausedAndConflictingSourcesNeverFallBackToDedicatedInput() throws {
         let router = AudioRouter(connection: id)
         #expect(throws: AudioConflict.noSource) { try router.start(.assistant, sharing: .captions) }
-        #expect(throws: AudioConflict.permission) { try router.start(.captions, permitted: false) }
         let captions = try router.start(.captions).session
         #expect(throws: AudioConflict.inUse(.captions)) { try router.start(.assistant) }
         #expect(throws: AudioConflict.inUse(.captions)) { try router.start(.muse) }
@@ -48,6 +47,8 @@ struct AudioRouterTests {
         router.pause(captions)
         #expect(throws: AudioConflict.noSource) { try router.start(.assistant, sharing: .captions) }
         router.setInterrupted(true)
+        #expect(throws: AudioConflict.interrupted) { try router.start(.captions) }
+        #expect(throws: AudioConflict.interrupted) { try router.start(.assistant, sharing: .captions) }
         router.setInterrupted(false)
         #expect(router.feed(captions) == nil)
         router.resume(captions)

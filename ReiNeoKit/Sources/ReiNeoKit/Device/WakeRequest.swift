@@ -106,8 +106,8 @@ extension GlassesRuntime {
             let accountMissing = state.account.email == nil || request.captionsOnly && state.account.voice == nil
             return deviceSettings || checkingSupport || restoringAccount && accountMissing
         case .recording: return deviceSettings
+        case .lifeLog where state.lifeLogSwitchedOff || state.info.microphone == false: return false
         case .assistant, .lifeLog:
-            if feature == .lifeLog && !state.lifeLog.permitted { return false }
             return deviceSettings || restoringAccount && (state.account.email == nil || state.account.voice == nil)
         default: return false
         }

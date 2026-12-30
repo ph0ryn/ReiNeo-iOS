@@ -2,7 +2,6 @@ import Foundation
 
 public struct LifeLogState: Sendable, Equatable {
     public enum Phase: Sendable, Equatable { case idle, connecting, transcribing, finishing }
-    public internal(set) var permitted = false
     public internal(set) var pending: Bool?
     public internal(set) var phase: Phase = .idle
     public internal(set) var text = ""
@@ -10,44 +9,23 @@ public struct LifeLogState: Sendable, Equatable {
     public internal(set) var delay = 2
 }
 
+extension GlassesState {
+    var lifeLogSwitchedOff: Bool { info.lifeLog == false || lifeLog.pending == false }
+
+    public var lifeLogBlocker: String? {
+        guard account.email != nil else { return "Sign in to RayNeo for Life Log." }
+        guard account.voice != nil else { return "Choose a voice language in Settings." }
+        guard info.model != nil else { return "Wait for your glasses to report their settings." }
+        guard info.microphone == true else { return "Turn on the glasses microphone for Life Log." }
+        return nil
+    }
+}
+
 extension GlassesRuntime {
-    private static let lifeLogKey = "lifeLog.authorizedGlasses"
-
-    func restoreLifeLog(for peer: UUID) {
-        state.lifeLog.permitted = defaults.string(forKey: Self.lifeLogKey) == peer.uuidString
-    }
-
-    public func allowLifeLog(_ enabled: Bool) {
-        if enabled {
-            guard let peer = device?.peer.id, state.connection.ready, state.account.email != nil else {
-                lifeLogIssue("Connect your glasses and sign in to RayNeo first.")
-                return
-            }
-            defaults.set(peer.uuidString, forKey: Self.lifeLogKey)
-        } else {
-            defaults.removeObject(forKey: Self.lifeLogKey)
-            cancelWake(.lifeLog)
-            if state.lifeLog.pending == true { cancelLifeLogChange() }
-            endLifeLog(notify: true)
-        }
-        state.lifeLog.permitted = enabled
-        state.lifeLog.issue = nil
-        publish()
-    }
-
     func lifeLogIssue(_ reason: String) {
         state.lifeLog.issue = reason
         log(reason)
         publish()
-    }
-
-    var lifeLogBlocker: String? {
-        guard state.lifeLog.permitted else { return "Allow transcription in Life Log first." }
-        guard state.account.email != nil else { return "Sign in to RayNeo for Life Log." }
-        guard state.account.voice != nil else { return "Choose a voice language in Settings." }
-        guard state.info.model != nil else { return "Wait for your glasses to report their settings." }
-        guard state.info.microphone == true else { return "Allow microphone access on your glasses." }
-        return nil
     }
 
     public func setLifeLog(_ enabled: Bool, delay: Int) {
@@ -56,7 +34,7 @@ extension GlassesRuntime {
             lifeLogIssue("Choose a delay between 1 and 60 seconds.")
             return
         }
-        if enabled, let reason = lifeLogBlocker {
+        if enabled, let reason = state.lifeLogBlocker {
             lifeLogIssue(reason)
             return
         }
@@ -69,11 +47,11 @@ extension GlassesRuntime {
                 lifeLogGuide = number
             } catch {
                 cancelLifeLogChange()
-                lifeLogIssue("Couldn’t send the Life Log permission notice.")
+                lifeLogIssue("Couldn’t send the Life Log setup message.")
                 return
             }
         } else {
-            endLifeLog(notify: true)
+            stopLifeLog()
             sendLifeLogSwitch(false)
         }
         let id = device.id
@@ -87,7 +65,7 @@ extension GlassesRuntime {
     func acknowledgeGuide(_ number: UInt16) {
         guard lifeLogGuide == number, state.lifeLog.pending == true else { return }
         lifeLogGuide = nil
-        if let reason = lifeLogBlocker {
+        if let reason = state.lifeLogBlocker {
             cancelLifeLogChange()
             lifeLogIssue(reason)
             return
@@ -115,7 +93,7 @@ extension GlassesRuntime {
                 cancelLifeLogChange()
                 if pending != enabled { lifeLogIssue("The switch changed on your glasses.") }
             }
-            if !enabled { endLifeLog(notify: true) }
+            if !enabled { stopLifeLog() }
         case "life_log_switch_result":
             guard state.lifeLog.pending != nil, lifeLogGuide == nil, let code = payload["value"] as? Int, code != 0
             else {

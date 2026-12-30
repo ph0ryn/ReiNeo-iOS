@@ -11,7 +11,7 @@ struct AudioSession: Hashable, Sendable {
 }
 
 enum AudioConflict: Error, Equatable, Sendable {
-    case permission, interrupted, noSource
+    case interrupted, noSource
     case inUse(AudioFeature)
     case confirm(AudioSession)
 }
@@ -21,10 +21,8 @@ enum AudioPolicy {
 
     static func decide(
         _ feature: AudioFeature, owner: AudioSession?, sharing source: AudioFeature?,
-        available: Bool, permitted: Bool, interrupted: Bool,
-        approved: AudioSession?
+        available: Bool, interrupted: Bool, approved: AudioSession?
     ) throws(AudioConflict) -> Allocation {
-        guard permitted else { throw AudioConflict.permission }
         guard !interrupted else { throw AudioConflict.interrupted }
         if let source {
             guard feature == .assistant, [.captions, .recording, .teleprompter].contains(source),

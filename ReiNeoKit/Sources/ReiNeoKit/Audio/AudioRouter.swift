@@ -42,27 +42,24 @@ final class AudioRouter {
     }
 
     func allocation(
-        for feature: AudioFeature, sharing: AudioFeature? = nil, permitted: Bool = true,
-        approved: AudioSession? = nil
+        for feature: AudioFeature, sharing: AudioFeature? = nil, approved: AudioSession? = nil
     ) throws(AudioConflict) -> AudioPolicy.Allocation {
         let available = owner.map { consumers[$0.feature]?.paused == false } ?? false
         return try AudioPolicy.decide(
             feature, owner: owner, sharing: sharing, available: available,
-            permitted: permitted, interrupted: interrupted, approved: approved)
+            interrupted: interrupted, approved: approved)
     }
 
     func start(
-        _ feature: AudioFeature, sharing: AudioFeature? = nil, permitted: Bool = true,
-        approved: AudioSession? = nil
+        _ feature: AudioFeature, sharing: AudioFeature? = nil, approved: AudioSession? = nil
     ) throws -> Start {
         if let existing = current(feature), let owner,
             existing == owner && sharing == nil || existing != owner && sharing == owner.feature
         {
-            guard permitted else { throw AudioConflict.permission }
             guard !interrupted else { throw AudioConflict.interrupted }
             return Start(session: existing, ended: [], duplicate: true)
         }
-        let allocation = try allocation(for: feature, sharing: sharing, permitted: permitted, approved: approved)
+        let allocation = try allocation(for: feature, sharing: sharing, approved: approved)
         var removed: [AudioSession] = []
         let key = AudioSession(connection: connection, feature: feature)
         switch allocation {

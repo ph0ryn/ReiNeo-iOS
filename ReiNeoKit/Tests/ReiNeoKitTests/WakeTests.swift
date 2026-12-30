@@ -227,6 +227,51 @@ struct WakeTests {
         await g.runtime.stopAssistant()
     }
 
+    @Test func lifeLogWaitsForSettingsAndVoiceLanguageAfterReconnecting() async throws {
+        let g = try await begin()
+        await g.runtime.simulateVoiceLanguageRestore(nil)
+        try await g.authenticate()
+        try await g.receive(13, Message(type: 161).encoded)
+        try await g.receive(15, speech.settings.encoded)
+        #expect(await g.runtime.state.lifeLog.phase == .idle)
+        #expect(await speech.service.calls.isEmpty)
+        await g.runtime.simulateVoiceLanguageRestore("en-US")
+        #expect(await g.runtime.state.lifeLog.phase == .connecting)
+        await g.runtime.stopLifeLog()
+    }
+
+    @Test(arguments: [true, false])
+    func turningLifeLogBackOnRequiresAFreshStart(requestBeforeSwitchOff: Bool) async throws {
+        let g = try await begin()
+        try await g.authenticate()
+        if requestBeforeSwitchOff { try await g.receive(13, Message(type: 161).encoded) }
+        try await g.receive(15, Message.command(21, "life_log_switch", value: 0).encoded)
+        if !requestBeforeSwitchOff { try await g.receive(13, Message(type: 161).encoded) }
+        try await g.receive(15, Message.command(21, "life_log_switch", value: 1).encoded)
+        try await g.receive(15, speech.settings.encoded)
+        #expect(await g.runtime.state.lifeLog.phase == .idle)
+        #expect(await speech.service.calls.isEmpty)
+        try await g.receive(13, Message(type: 161).encoded)
+        #expect(await g.runtime.state.lifeLog.phase == .connecting)
+        await g.runtime.stopLifeLog()
+    }
+
+    @Test(arguments: [true, false])
+    func anEarlyLifeLogRequestIsDeclinedWhenTheMicrophoneIsOff(restoringLanguage: Bool) async throws {
+        let g = try await begin()
+        if restoringLanguage { await g.runtime.simulateVoiceLanguageRestore(nil) }
+        try await g.authenticate()
+        try await g.receive(13, Message(type: 161).encoded)
+        let disabled = Message(
+            type: 4, text: #"{"generalSettings":{"productModel":"RayNeo iO","privacyConfig":{"mic_switch":0}}}"#)
+        try await g.receive(15, disabled.encoded)
+        #expect(try await g.messages(on: 13) == [LifeLogWire.stop(started: false)])
+        try await g.receive(15, speech.settings.encoded)
+        if restoringLanguage { await g.runtime.simulateVoiceLanguageRestore("ja-JP") }
+        #expect(await g.runtime.state.lifeLog.phase == .idle)
+        #expect(await speech.service.calls.isEmpty)
+    }
+
     @Test func aStopWhileRestoringPreventsAStartEvenIfSettingsArriveLater() async throws {
         let g = try await begin()
         try await g.authenticate()
