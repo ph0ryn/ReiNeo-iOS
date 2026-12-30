@@ -3,6 +3,7 @@ import Foundation
 final class LifeLogSession {
     let link: Link
     let audio: AudioSession
+    var finalFeed: AudioFeed?
     var timeout: Task<Void, Never>?
     var started = false
     var task: String { audio.id.compact }
@@ -69,7 +70,12 @@ extension GlassesRuntime {
                 endLifeLog(notify: false)
                 return
             }
-            audio?.stopListening(lifeLog.audio)
+            guard let audio, let feed = audio.feed(lifeLog.audio), audio.releaseInput(lifeLog.audio) else {
+                failVoice(lifeLog.audio, "Life Log audio was interrupted.")
+                return
+            }
+            lifeLog.finalFeed = feed
+            feed.finishInput()
             state.lifeLog.phase = .finishing
             expireLifeLog(lifeLog, after: .seconds(30))
         default: break
@@ -134,6 +140,7 @@ extension GlassesRuntime {
         guard let session = lifeLog else { return }
         lifeLog = nil
         session.timeout?.cancel()
+        session.finalFeed?.close()
         cancelVoice(.lifeLog)
         audio?.end(session.audio)
         if notify && state.lifeLog.phase != .finishing {

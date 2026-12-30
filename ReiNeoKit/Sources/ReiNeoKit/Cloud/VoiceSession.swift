@@ -153,7 +153,7 @@ struct VoiceSocket: Sendable {
                     var samples = feed.makeAsyncIterator()
                     while let sample = try await samples.nextSample() {
                         try Task.checkCancellation()
-                        guard feed.isOpen else { break }
+                        guard feed.canRead else { break }
                         index += 1
                         try await send(
                             wire.audio(sample.bytes, index: index, activity: sample.activity, last: sample.last))

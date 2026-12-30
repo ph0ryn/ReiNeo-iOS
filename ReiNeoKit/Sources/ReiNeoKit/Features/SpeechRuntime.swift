@@ -200,7 +200,7 @@ extension GlassesRuntime {
     private func currentVoice(_ session: AudioSession, _ id: UUID) -> VoiceJob? {
         guard let job = voices[session.feature], job.id == id, job.session == session,
             device?.id == session.connection,
-            audio?.current(session.feature) == session || museVoice?.session == session
+            audio?.current(session.feature) == session || museVoice?.session == session || lifeLog?.audio == session
         else { return nil }
         return job
     }

@@ -695,7 +695,7 @@ public actor GlassesRuntime {
             case .message(20, let message):
                 try receivePrompt(message, on: link)
             case .message(13, let message)
-            where (161...168).contains(message.type) || (message.type == 3 && lifeLog != nil):
+            where (161...168).contains(message.type) || (message.type == 3 && audio?.owner?.feature == .lifeLog):
                 try receiveLifeLog(message, on: link)
             case .message(13, let message) where message.type == 14:
                 receiveMuseVoice(try Muse(assistantVoice: message.data), legacy: true, on: link)

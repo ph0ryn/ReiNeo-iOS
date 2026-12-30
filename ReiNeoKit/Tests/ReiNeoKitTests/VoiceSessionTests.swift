@@ -131,6 +131,39 @@ struct VoiceSessionTests {
         #expect(await output.events == [.ready, .finished])
     }
 
+    @Test func lifeLogSendsTheQueueBeforeClosingAndAcceptsTheFinalTranscript() async throws {
+        let wire = VoiceWire(service: .lifeLog("note"), language: "en-US", account: "demo")
+        let feed = AudioFeed(capacity: 2)
+        let input = AsyncStream<Data>.makeStream()
+        let output = VoiceInbox()
+        let end = try #require(wire.finish())
+        let socket = VoiceSocket(
+            send: { bytes in
+                await output.write(bytes)
+                if bytes == wire.config() { input.continuation.yield(Data([8, 9, 50, 2, 8, 3])) }
+                if bytes == end {
+                    // Voice activity stopped, final "Hi" for round 1, then the end event.
+                    input.continuation.yield(Data([8, 9, 50, 6, 8, 2, 26, 2, 32, 1]))
+                    input.continuation.yield(Data([8, 9, 50, 13, 8, 1, 18, 9, 18, 2, 72, 105, 24, 1, 34, 1, 49]))
+                    input.continuation.yield(Data([8, 9, 50, 6, 8, 2, 26, 2, 8, 1]))
+                    input.continuation.finish()
+                }
+            },
+            receive: {
+                for await bytes in input.stream { return bytes }
+                throw VoiceFailure.disconnected
+            }, close: { input.continuation.finish() })
+        try await socket.run(wire, feed: feed, handshakeTimeout: .seconds(1)) { event in
+            await output.record(event)
+            if event == .ready {
+                #expect(feed.send(opusSilence, at: .now))
+                feed.finishInput()
+            }
+        }
+        #expect(await output.sent == [wire.config(), wire.audio(opusSilence, index: 1), end])
+        #expect(await output.events == [.ready, .dictation(round: "1", text: "Hi", final: true), .finished])
+    }
+
     @Test func rewindGetsItsFirstResponseAfterTheAudio() async throws {
         let wire = VoiceWire(service: .rewind("recent"), language: "en-US", account: "demo")
         let feed = AudioFeed(capacity: 2)

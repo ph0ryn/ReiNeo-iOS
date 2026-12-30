@@ -12,7 +12,7 @@ final class AudioFeed: AsyncSequence, Sendable {
     typealias Element = Data
     enum FeedError: Error, Equatable { case overrun, expired }
     private enum Status {
-        case open, closed
+        case open, draining, closed
         case failed(FeedError)
     }
     struct Sample: Sendable {
@@ -39,13 +39,22 @@ final class AudioFeed: AsyncSequence, Sendable {
         }
     }
 
+    var canRead: Bool {
+        status.withLock {
+            switch $0 {
+            case .open, .draining: true
+            case .closed, .failed: false
+            }
+        }
+    }
+
     fileprivate func next(_ sample: Sample?) throws -> Sample? {
         try Task.checkCancellation()
         return try status.withLock { state in
             switch state {
             case .closed: return nil
             case .failed(let reason): throw reason
-            case .open:
+            case .open, .draining:
                 guard let sample else { return nil }
                 guard sample.received.duration(to: .now) < .seconds(5) else {
                     state = .failed(.expired)
@@ -72,9 +81,20 @@ final class AudioFeed: AsyncSequence, Sendable {
         }
     }
 
+    /// The glasses ended input normally. Preserve the bounded queue until read or revoked.
+    func finishInput() {
+        status.withLock {
+            if case .open = $0 { $0 = .draining }
+        }
+        sender.finish()
+    }
+
     func close(_ error: FeedError? = nil) {
         status.withLock {
-            if case .open = $0 { $0 = error.map(Status.failed) ?? .closed }
+            switch $0 {
+            case .open, .draining: $0 = error.map(Status.failed) ?? .closed
+            case .closed, .failed: break
+            }
         }
         sender.finish()
     }
