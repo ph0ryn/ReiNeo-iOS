@@ -181,6 +181,7 @@ extension GlassesRuntime {
                 }
                 if !Task.isCancelled { await self?.voiceFailed(VoiceFailure.disconnected, session, id) }
             } catch {
+                if await self?.handleAccountExpiry(error) == true { return }
                 guard !Task.isCancelled else { return }
                 await self?.voiceFailed(error, session, id)
             }

@@ -118,6 +118,7 @@ extension GlassesRuntime {
                 }
                 await self?.rewindFailed(token, .network)
             } catch {
+                if await self?.handleAccountExpiry(error) == true { return }
                 await self?.rewindFailed(token, error as? VoiceFailure == .timedOut ? .timeout : .network)
             }
         }

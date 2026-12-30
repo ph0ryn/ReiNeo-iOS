@@ -68,6 +68,38 @@ struct AudioPermissionTests {
         #expect(await runtime.state.speech.preferences == signedOut.speech.preferences)
     }
 
+    @Test func losingTheCloudSessionRevokesOnlyCloudFeaturesWhileConnected() async throws {
+        defer { removePreferences() }
+        let cloud = RayNeoCloud(client: CloudTests().credentials) { request in
+            switch request.url?.path {
+            case "/route/account":
+                return Data(#"{"data":{"domain":"https://xr-api-eu-p.rayneo.com"}}"#.utf8)
+            case "/identify/login":
+                return Data(
+                    #"{"data":{"accountId":123,"token":"a","refreshToken":"r","expiresIn":5,"rtExpiresIn":3600}}"#
+                        .utf8)
+            case "/authapi/token/refresh":
+                throw CloudError.signInRequired
+            default: throw URLError(.badURL)
+            }
+        }
+        try await cloud.login(email: "owner@example.net", password: "fixture")
+        let settings = try #require(UserDefaults(suiteName: suite))
+        let runtime = GlassesRuntime(voice: .live(cloud), cloud: cloud, defaults: settings)
+        try await ConnectedGlasses(runtime: runtime).connect()
+        await runtime.configureSpeechFixture(history: .temporaryDirectory)
+        await grant(runtime)
+        await runtime.refreshVoiceLanguages()
+        let signedOut = await runtime.state
+        #expect(signedOut.account.email == nil)
+        #expect(!signedOut.speech.preferences.allowTranslation)
+        #expect(!signedOut.speech.preferences.allowAssistant)
+        #expect(signedOut.recording.allowFromGlasses)
+        #expect(signedOut.account.voiceOverride == "ja-JP")
+        #expect(signedOut.connection.ready)
+        #expect(signedOut.issue == CloudError.signInRequired.localizedDescription)
+    }
+
     @Test func loggingOutDuringSharedInputClosesBothFeedsAndRejectsLateResults() async throws {
         let f = SpeechRuntimeTests()
         defer {

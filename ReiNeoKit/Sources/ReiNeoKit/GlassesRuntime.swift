@@ -32,6 +32,7 @@ public actor GlassesRuntime {
     var wakes: [WakeRequest] = []
     var wakeCheck: Task<Void, Never>?
     var restoringAccount = false
+    var accountSession = UUID()
     var toDoSync: ToDoSync?
     var scheduleSync: ScheduleSync?
     var deferredList: GlassesList?

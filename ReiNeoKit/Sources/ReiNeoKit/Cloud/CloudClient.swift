@@ -13,7 +13,7 @@ enum CloudError: LocalizedError, Equatable {
         case .invalidCredentials: "Enter your email address and password."
         case .routeFailed: "RayNeo couldn’t locate your account region."
         case .unsupportedRegion: "Use an international RayNeo account to sign in."
-        case .rejectedRequest: "RayNeo couldn’t process this request. Check your client configuration."
+        case .rejectedRequest: "RayNeo couldn’t process this request."
         case .loginFailed: "RayNeo didn’t accept this sign-in. Check your email and password."
         case .signInRequired: "Sign in to your RayNeo account to continue."
         case .invalidResponse: "RayNeo returned an unexpected response."
@@ -192,7 +192,11 @@ final class RejectRedirects: NSObject, URLSessionTaskDelegate {
         switch http.statusCode {
         case 200...299: return data
         case 401, 403:
-            throw request.url?.path == "/identify/login" ? CloudError.loginFailed : CloudError.signInRequired
+            switch request.url?.path {
+            case "/identify/login": throw CloudError.loginFailed
+            case "/route/account": throw CloudError.rejectedRequest
+            default: throw http.statusCode == 401 ? CloudError.signInRequired : CloudError.rejectedRequest
+            }
         case 300...399: throw CloudError.untrustedOrigin
         default: throw CloudError.serviceUnavailable
         }

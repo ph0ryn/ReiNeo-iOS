@@ -39,7 +39,10 @@ extension GlassesRuntime {
 
     public func login(email: String, password: String) async throws {
         try await cloud.login(email: email, password: password)
+        accountSession = UUID()
         revokeCloudPermissions()
+        state.account.languages = []
+        state.account.languageIssue = nil
         state.account.email = await cloud.email
         announceCapabilities()
         publish()
@@ -59,6 +62,11 @@ extension GlassesRuntime {
     public func logout() async throws {
         revokeCloudPermissions()
         try await cloud.logout()
+        clearAccount()
+    }
+
+    private func clearAccount() {
+        accountSession = UUID()
         revokeCloudPermissions()
         state.account.email = nil
         state.account.languages = []
@@ -67,15 +75,27 @@ extension GlassesRuntime {
         publish()
     }
 
+    func handleAccountExpiry(_ error: Error) async -> Bool {
+        guard error as? CloudError == .signInRequired, state.account.email != nil else { return false }
+        let id = accountSession
+        guard await cloud.email == nil, id == accountSession else { return false }
+        clearAccount()
+        report(CloudError.signInRequired.localizedDescription)
+        return true
+    }
+
     public func refreshVoiceLanguages() async {
-        guard let email = state.account.email else { return }
+        guard state.account.email != nil else { return }
+        let id = accountSession
         do {
             let options = try await cloud.voiceLanguages()
-            guard state.account.email == email else { return }
+            guard id == accountSession else { return }
             state.account.languages = options
             state.account.languageIssue = nil
         } catch {
-            guard state.account.email == email else { return }
+            guard id == accountSession else { return }
+            if await handleAccountExpiry(error) { return }
+            guard id == accountSession else { return }
             state.account.languageIssue = "Voice languages couldn’t be loaded. " + error.localizedDescription
         }
         publish()

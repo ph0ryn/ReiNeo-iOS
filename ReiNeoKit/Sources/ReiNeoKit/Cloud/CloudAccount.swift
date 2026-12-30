@@ -20,16 +20,16 @@ struct CloudAccount: Codable, Sendable {
         guard let json = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any] else {
             throw CloudError.invalidResponse
         }
+        switch json["errorCode"] as? String {
+        case "InternalError": throw CloudError.serviceUnavailable
+        case "InvalidParameter": throw CloudError.rejectedRequest
+        default: break
+        }
         if business {
             guard json.integer("code") == 0, json["errorCode"] == nil || json["errorCode"] is NSNull else {
                 throw failure
             }
         } else {
-            switch json["errorCode"] as? String {
-            case "InternalError": throw CloudError.serviceUnavailable
-            case "InvalidParameter": throw CloudError.rejectedRequest
-            default: break
-            }
             for field in ["code", "errorCode"] where json[field] != nil && !(json[field] is NSNull) {
                 throw failure
             }
@@ -52,7 +52,7 @@ struct CloudAccount: Codable, Sendable {
     }
 
     func refreshed(_ bytes: Data) throws -> Self {
-        let data = try Self.response(bytes, business: true, failure: .signInRequired)
+        let data = try Self.response(bytes, business: true, failure: .invalidResponse)
         return try Self.parse(
             data, email: email, accountID: accountID, domain: domain, region: region, previous: self)
     }

@@ -259,6 +259,74 @@ struct CloudTests {
         #expect(await server.calls.count == 3)
     }
 
+    @Test func aRejectedRefreshEndsTheSessionWithoutRetryingEveryVoiceRequest() async throws {
+        let server = Server()
+        let cloud = RayNeoCloud(client: credentials) { request in
+            if request.url?.path == "/authapi/token/refresh" { throw CloudError.signInRequired }
+            return try await server.respond(to: request)
+        }
+        try await cloud.login(email: "owner@example.net", password: "fixture")
+        await #expect(throws: CloudError.signInRequired) { try await cloud.voiceLanguages() }
+        #expect(await cloud.email == nil)
+        await #expect(throws: CloudError.signInRequired) {
+            try await cloud.voiceRequest(language: "en-US", model: "RayNeo iO")
+        }
+    }
+
+    @Test func aTemporaryOrUnrecognizedRefreshFailurePreservesTheSession() async throws {
+        let server = Server()
+        let cloud = RayNeoCloud(client: credentials) { request in
+            if request.url?.path == "/authapi/token/refresh" {
+                return Data(#"{"errorCode":"InternalError","data":null}"#.utf8)
+            }
+            return try await server.respond(to: request)
+        }
+        try await cloud.login(email: "owner@example.net", password: "fixture")
+        await #expect(throws: CloudError.serviceUnavailable) { try await cloud.voiceLanguages() }
+        #expect(await cloud.email == "owner@example.net")
+    }
+
+    private let validLogin = Data(
+        #"{"data":{"accountId":"123","token":"old","refreshToken":"rt","expiresIn":900,"rtExpiresIn":3600}}"#
+            .utf8)
+
+    @Test func concurrentEarlyTokenRejectionsRenewOnceAndRepeatOnlyTheRead() async throws {
+        let server = Server()
+        let cloud = RayNeoCloud(client: credentials) { request in
+            if request.url?.path == "/identify/login" { return validLogin }
+            if request.value(forHTTPHeaderField: "xtcl-access-token") == "old" {
+                throw CloudError.signInRequired
+            }
+            return try await server.respond(to: request)
+        }
+        try await cloud.login(email: "owner@example.net", password: "fixture")
+        async let first = cloud.voiceLanguages()
+        async let second = cloud.voiceLanguages()
+        let (a, b) = try await (first, second)
+        #expect(!a.isEmpty && a == b)
+        let requests = await server.calls
+        #expect(requests.filter { $0.url?.path == "/authapi/token/refresh" }.count == 1)
+        #expect(requests.filter { $0.value(forHTTPHeaderField: "xtcl-access-token") == "fresh" }.count == 2)
+    }
+
+    @Test func anIndividualFeatureCannotSignOutAnAccountAfterSuccessfulRenewal() async throws {
+        let server = Server()
+        let cloud = RayNeoCloud(client: credentials) { request in
+            if request.url?.path == "/identify/login" { return validLogin }
+            if request.url?.path == "/profileapi/v1/voice-languages/list" {
+                throw CloudError.signInRequired
+            }
+            return try await server.respond(to: request)
+        }
+        try await cloud.login(email: "owner@example.net", password: "fixture")
+        await #expect(throws: CloudError.rejectedRequest) { try await cloud.voiceLanguages() }
+        #expect(await cloud.email != nil)
+        let request = try await cloud.voiceRequest(language: "en-US", model: "RayNeo iO")
+        #expect(request.value(forHTTPHeaderField: "xtcl-access-token") == "fresh")
+        let requests = await server.calls
+        #expect(requests.filter { $0.url?.path == "/authapi/token/refresh" }.count == 1)
+    }
+
     @Test func theVoicePreferenceIsIndependentOfTheDisplayLanguage() async throws {
         let glasses = ConnectedGlasses()
         try await glasses.connect()

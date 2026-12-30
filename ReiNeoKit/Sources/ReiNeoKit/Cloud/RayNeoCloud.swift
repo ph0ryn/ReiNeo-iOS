@@ -114,10 +114,14 @@ actor RayNeoCloud {
         refresh = nil
     }
 
-    private func current() async throws -> CloudAccount {
-        guard let account, account.refreshExpiry > .now else { throw CloudError.signInRequired }
-        if account.accessExpiry.timeIntervalSinceNow > 60 { return account }
+    private func current(rejectedToken: String? = nil) async throws -> CloudAccount {
+        guard let account else { throw CloudError.signInRequired }
+        guard account.refreshExpiry > .now else {
+            try logout()
+            throw CloudError.signInRequired
+        }
         if let refresh { return try await refresh.value }
+        if account.token != rejectedToken, account.accessExpiry.timeIntervalSinceNow > 60 { return account }
         let url = try APIOrigin(account.domain).base.appending(path: "authapi/token/refresh")
         let body = try JSONSerialization.data(withJSONObject: ["refreshToken": account.refreshToken])
         let request = try signer().request(
@@ -125,25 +129,52 @@ actor RayNeoCloud {
         let id = generation
         let task = Task {
             defer { if id == generation { refresh = nil } }
-            let bytes = try await transport(request)
-            guard id == generation else { throw CloudError.cancelled }
-            let updated = try account.refreshed(bytes)
-            try vault?.save(updated, for: .account)
-            self.account = updated
-            return updated
+            do {
+                let bytes = try await transport(request)
+                guard id == generation else { throw CloudError.cancelled }
+                let updated = try account.refreshed(bytes)
+                try vault?.save(updated, for: .account)
+                self.account = updated
+                return updated
+            } catch CloudError.signInRequired {
+                guard id == generation else { throw CloudError.cancelled }
+                try logout()
+                throw CloudError.signInRequired
+            }
         }
         refresh = task
         return try await task.value
     }
 
+    // Only metadata reads and route resolution may be replayed after a 401.
+    private func metadata(_ url: URL, post: Data? = nil, user: inout CloudAccount) async throws -> Data {
+        let id = generation
+        for attempt in 0...1 {
+            guard id == generation else { throw CloudError.cancelled }
+            try Task.checkCancellation()
+            let request = try signer().request(url: url, post: post, token: user.token, accountID: user.accountID)
+            do {
+                let bytes = try await transport(request)
+                guard id == generation else { throw CloudError.cancelled }
+                try Task.checkCancellation()
+                return bytes
+            } catch CloudError.signInRequired {
+                guard id == generation else { throw CloudError.cancelled }
+                try Task.checkCancellation()
+                if attempt == 0 { user = try await current(rejectedToken: user.token) }
+            }
+        }
+        throw CloudError.rejectedRequest
+    }
+
     func voiceLanguages() async throws -> [VoiceLanguage] {
         let id = generation
-        let user = try await current()
+        var user = try await current()
         guard id == generation else { throw CloudError.cancelled }
+        try Task.checkCancellation()
         let url = try APIOrigin(user.domain).base.appending(path: "profileapi/v1/voice-languages/list")
             .appending(queryItems: [URLQueryItem(name: "accountId", value: user.accountID)])
-        let response = try await transport(signer().request(url: url, token: user.token, accountID: user.accountID))
-        guard id == generation else { throw CloudError.cancelled }
+        let response = try await metadata(url, user: &user)
         let data = try CloudAccount.response(response, business: true, failure: .invalidResponse)
         guard let entries = data["languages"] as? [[String: Any]] else { throw CloudError.invalidResponse }
         let list = try JSONDecoder().decode(
@@ -160,7 +191,7 @@ actor RayNeoCloud {
 
     func prepareVoice(_ plan: VoicePlan, model: String, network: String?) async throws -> VoiceEndpoint {
         let id = generation
-        let user = try await current()
+        var user = try await current()
         guard id == generation else { throw CloudError.cancelled }
         try Task.checkCancellation()
         var origin = try APIOrigin(user.domain)
@@ -170,17 +201,10 @@ actor RayNeoCloud {
             guard settings.valid, let network, !network.isEmpty else { throw CloudError.invalidResponse }
             let catalog = origin.base.appending(path: "translation/config/engine-capabilities")
                 .appending(queryItems: [URLQueryItem(name: "modeType", value: settings.serviceMode)])
-            let request = try signer().request(url: catalog, token: user.token, accountID: user.accountID)
-            let capabilities = try await transport(request)
-            guard id == generation else { throw CloudError.cancelled }
-            try Task.checkCancellation()
+            let capabilities = try await metadata(catalog, user: &user)
             let body = try JSONSerialization.data(withJSONObject: ["deviceModel": model, "networkType": network])
-            let resolve = try signer().request(
-                url: origin.base.appending(path: "translation/route/resolve"), post: body, token: user.token,
-                accountID: user.accountID)
-            let response = try await transport(resolve)
-            guard id == generation else { throw CloudError.cancelled }
-            try Task.checkCancellation()
+            let response = try await metadata(
+                origin.base.appending(path: "translation/route/resolve"), post: body, user: &user)
             let route = try TranslationRoute(
                 capabilities: capabilities, route: response, mode: settings.serviceMode)
             origin = route.origin
