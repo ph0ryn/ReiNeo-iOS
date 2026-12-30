@@ -5,7 +5,8 @@ struct WakeRequest {
     let feature: AudioFeature
     private(set) var captionsOnly = false
     let id: String?
-    var link: Link
+    // A lost MFi path leaves only a match for a BLE retry until the original deadline.
+    var link: Link?
     let frame: Frame
     let message: Message
     let deadline: ContinuousClock.Instant
@@ -44,6 +45,19 @@ struct WakeRequest {
 }
 
 extension GlassesRuntime {
+    @discardableResult
+    func retryWakeOnBLE(_ frame: Frame) -> Bool {
+        // The transport number and ACK flag may change when the glasses switch links.
+        guard
+            let index = wakes.firstIndex(where: {
+                $0.link != .ble && $0.frame.bus == frame.bus && $0.frame.payload == frame.payload
+            })
+        else { return false }
+        wakes[index].link = .ble
+        drainWakes()
+        return true
+    }
+
     func holdWake(_ frame: Frame, _ message: Message, on link: Link) throws -> Bool {
         if !wakes.isEmpty {
             switch (frame.bus, message.type) {
@@ -65,16 +79,15 @@ extension GlassesRuntime {
             }
         }
         guard message.type == 1 || message.type == 161, audio != nil,
-            !state.info.hasSettings || !state.info.hasCapabilities || restoringAccount,
-            let request = try WakeRequest(frame, message, link: link), needsReports(request)
+            !wakes.isEmpty || !state.info.hasSettings || !state.info.hasCapabilities || restoringAccount,
+            let request = try WakeRequest(frame, message, link: link)
         else { return false }
+        if link == .ble, retryWakeOnBLE(frame) { return true }
+        wakes.removeAll { $0.link == nil && $0.feature == request.feature }
+        guard needsReports(request) else { return false }
         // One short-lived start per feature. Never enqueue audio or extend a deadline on a retransmission.
-        if let index = wakes.firstIndex(where: { $0.feature == request.feature }) {
-            if link == .ble, wakes[index].message == message {
-                wakes[index].link = .ble
-            } else if wakes[index].id != request.id {
-                try declineWake(request)
-            }
+        if let existing = wakes.first(where: { $0.feature == request.feature }) {
+            if existing.id != request.id { try declineWake(request) }
             return true
         }
         wakes.append(request)
@@ -129,11 +142,8 @@ extension GlassesRuntime {
                 if now >= request.deadline {
                     try declineWake(request)
                     log("Expired \(request.feature.rawValue) request waiting for initial reports")
-                } else if needsReports(request) {
-                    wakes.append(request)
-                } else {
+                } else if let link = request.link, !needsReports(request) {
                     let message = request.message
-                    let link = request.link
                     switch request.feature {
                     case .captions: try receiveCaption(message, on: link)
                     case .assistant: try receiveAssistant(message, on: link)
@@ -142,6 +152,8 @@ extension GlassesRuntime {
                     case .lifeLog: try receiveLifeLog(message, on: link)
                     default: break
                     }
+                } else {
+                    wakes.append(request)
                 }
             } catch { log("Dropped invalid \(request.feature.rawValue) start request") }
         }
@@ -150,7 +162,7 @@ extension GlassesRuntime {
     }
 
     private func declineWake(_ request: WakeRequest) throws {
-        let link = request.link
+        guard let link = request.link else { return }
         switch request.feature {
         case .assistant:
             sendSpeech(

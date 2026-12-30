@@ -458,7 +458,7 @@ public actor GlassesRuntime {
             guard let device, device.id == id, status != state.accessory else { return }
             if case .connected = state.accessory {
                 device.reset(.mfi)
-                wakes.removeAll { $0.link == .mfi }
+                for index in wakes.indices where wakes[index].link == .mfi { wakes[index].link = nil }
                 stopSpeech(on: .mfi)
                 if recording?.link == .mfi { interruptRecording() }
                 if prompter?.link == .mfi { disconnectPrompt() }
@@ -526,7 +526,7 @@ public actor GlassesRuntime {
             dispatch(frame, on: link)
         case .alsoReceivedOnBLE(let frame):
             // Only redirect work still waiting for device reports. Never execute a duplicate.
-            if let index = wakes.firstIndex(where: { $0.frame == frame }) { wakes[index].link = .ble }
+            retryWakeOnBLE(frame)
         case .invalid(let link, let error):
             log("Dropped invalid \(link.rawValue) frame (\(error))")
         case .acknowledged(_, let number, 15):

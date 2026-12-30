@@ -176,6 +176,72 @@ struct WakeTests {
         await g.runtime.stopTranslation()
     }
 
+    @Test(arguments: [true, false])
+    func aBLECopyArrivingAfterMFiLossCanCompleteThePendingStart(needsAck: Bool) async throws {
+        let g = try await begin()
+        try await g.authenticate()
+        await g.runtime.handle(.accessory(g.id, .connected("fixture")))
+        let bytes = try Frame(number: 79, bus: 19, payload: speech.start.encoded, needsAck: needsAck).encode()
+        await g.runtime.handle(.input(g.id, .bytes(.mfi, bytes)))
+        await g.runtime.handle(.accessory(g.id, .disconnected))
+        try await g.receive(6, support.encoded())
+        try await g.receive(15, speech.settings.encoded)
+        #expect(await g.runtime.state.speech.translation == nil)
+        #expect(await speech.service.calls.isEmpty)
+        await g.runtime.handle(.input(g.id, .bytes(.ble, bytes)))
+        try #require(await g.runtime.state.speech.translation?.id == "s")
+        let call = try await speech.service.call(0)
+        await call.emit(.ready)
+        #expect(try await g.messages(on: 19).filter { $0.type == 2 }.count == 1)
+        await g.runtime.handle(.input(g.id, .bytes(.ble, bytes)))
+        #expect(await speech.service.calls.count == 1)
+        await g.runtime.stopTranslation()
+    }
+
+    @Test(arguments: [true, false], [UInt16(80), 82])
+    func theSecondLinkCannotExtendTheOriginalStartupWindow(needsAck: Bool, copyNumber: UInt16) async throws {
+        let g = try await begin()
+        try await g.authenticate()
+        await g.runtime.handle(.accessory(g.id, .connected("fixture")))
+        let bytes = try Frame(number: 80, bus: 19, payload: speech.start.encoded, needsAck: needsAck).encode()
+        await g.runtime.handle(.input(g.id, .bytes(.mfi, bytes)))
+        let deadline = try #require(await g.runtime.wakes.first?.deadline)
+        await g.runtime.handle(.accessory(g.id, .disconnected))
+        let copy = try Frame(
+            number: copyNumber, bus: 19, payload: speech.start.encoded,
+            needsAck: copyNumber == 80 ? needsAck : !needsAck
+        )
+        .encode()
+        await g.runtime.handle(.input(g.id, .bytes(.ble, copy)))
+        #expect(await g.runtime.wakes.first?.deadline == deadline)
+        await g.runtime.drainWakes(now: deadline)
+        try await g.receive(6, support.encoded())
+        try await g.receive(15, speech.settings.encoded)
+        #expect(await g.runtime.state.speech.translation == nil)
+        #expect(await speech.service.calls.isEmpty)
+    }
+
+    @Test(arguments: ["stopped", "expired", "reconnected"])
+    func mfiRecoveryAloneCannotReviveADiscardedWake(_ event: String) async throws {
+        let g = try await begin()
+        try await g.authenticate()
+        await g.runtime.handle(.accessory(g.id, .connected("fixture")))
+        let bytes = try Frame(number: 81, bus: 19, payload: speech.start.encoded, needsAck: true).encode()
+        await g.runtime.handle(.input(g.id, .bytes(.mfi, bytes)))
+        await g.runtime.handle(.accessory(g.id, .disconnected))
+        await g.runtime.handle(.accessory(g.id, .connected("fixture")))
+        switch event {
+        case "stopped": try await g.receive(19, CaptionWire.control("s", reason: 1).encoded)
+        case "expired": await g.runtime.drainWakes(now: .now.advanced(by: .seconds(6)))
+        default: break
+        }
+        try await g.receive(6, support.encoded())
+        try await g.receive(15, speech.settings.encoded)
+        if event != "reconnected" { await g.runtime.handle(.input(g.id, .bytes(.ble, bytes))) }
+        #expect(await g.runtime.state.speech.translation == nil)
+        #expect(await speech.service.calls.isEmpty)
+    }
+
     @Test func differentRequestsCannotTakeOverAnotherLinksPendingStart() async throws {
         let g = try await begin()
         try await g.authenticate()
