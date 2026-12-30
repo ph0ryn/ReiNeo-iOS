@@ -92,6 +92,24 @@ Mac は設定した Tailscale アドレスで待ち受ける。iPhone で送信�
 
 「Storage & Logs」で iPhone の未送信件数と送信済み件数を確認する。グラス本体の診断データは「Collect Glasses Logs」で取得する。ログ転送がオフの間は診断ファイルの検査だけを行う。Mac の受信記録は `received.sqlite` に保存される。
 
+フレームの件数や受領確認を調べるには `frames` を使う。通信本文、音声、診断メッセージは出力しない。引数に 0〜255 のバス番号を指定すると、そのバスだけを表示する。
+
+```sh
+ReiNeoKit/.build/debug/reineo-mac frames
+ReiNeoKit/.build/debug/reineo-mac frames 15
+```
+
+同じ `frame` の断片を受信順にまとめ、フレームごとに JSON を 1 行出力する。`time` と `endTime` は iPhone で最初と最後の断片を記録した時刻（Unix エポックからのミリ秒）、`size` はヘッダーを含むバイト数。`connection`、`bus`、`sequence` で送信と受領確認を照合し、`link` で BLE と MFi を区別できる。`needsAck` は確認の要求、`acknowledgment` は確認応答を表す。
+
+| `result` | 意味 |
+| --- | --- |
+| `verified` | 長さ、CRC、バス、番号、応答種別が一致した。共通メッセージでは `messageType` も出力する |
+| `omitted` | 機密情報などを含む可能性があり、本文が除外された |
+| `incomplete` | 記録の末尾などでフレーム全体がまだ届いていない |
+| `invalid` | 断片を結合した結果がフレームの形式や記録情報と一致しない |
+
+元の断片、診断記録、フレームを特定できなかった範囲も確認するには `export` を使う。
+
 ```sh
 umask 077
 ReiNeoKit/.build/debug/reineo-mac export > "$HOME/reineo-trace.jsonl"

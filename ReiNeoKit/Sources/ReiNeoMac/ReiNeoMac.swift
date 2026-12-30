@@ -173,10 +173,13 @@ enum ReiNeoMac {
         reineo-mac setup TAILSCALE_IPV4 [PORT]
         reineo-mac serve [--live]
         reineo-mac export
+        reineo-mac frames [BUS]
 
         setup creates a private mac-link.json. Import it on your iPhone.
         serve reads commands from standard input. --live also prints log contents.
         export emits the archive as one JSON object per line, with Base64 byte ranges.
+        frames checks and joins each frame, optionally filtering by decimal BUS.
+        It prints only metadata, including lengths, message types and acknowledgment flags.
         Set REINEO_MAC_HOME to choose a dedicated private directory.
 
         \(commands)
@@ -207,15 +210,25 @@ enum ReiNeoMac {
                 at: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             try JSONEncoder().encode(settings).write(to: config, options: .withoutOverwriting)
             printLine("Saved private pairing file at \(config.path).")
-        case "export" where args.count == 1:
+        case "export" where args.count == 1, "frames" where args.count == 1 || args.count == 2:
+            let bus = args.count == 2 ? UInt8(args[1]) : nil
+            guard args.count == 1 || bus != nil else {
+                throw ConsoleError("Use a decimal bus number from 0 to 255.")
+            }
             guard FileManager.default.fileExists(atPath: file.path) else {
                 throw ConsoleError("No archive exists yet.")
             }
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .millisecondsSince1970
             encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-            try MacArchive(file: file).enumerate { item in
+            func emit(_ item: some Encodable) throws {
                 printLine(String(decoding: try encoder.encode(item), as: UTF8.self))
+            }
+            let archive = try MacArchive(file: file)
+            if args.first == "frames" {
+                try archive.enumerateFrames(bus: bus, emit)
+            } else {
+                try archive.enumerate(emit)
             }
         case "serve" where args.count == 1 || args == ["serve", "--live"]:
             let settings = try JSONDecoder().decode(RelayConfig.self, from: Data(contentsOf: config))

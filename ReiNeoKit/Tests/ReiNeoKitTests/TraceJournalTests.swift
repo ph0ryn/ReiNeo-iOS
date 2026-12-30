@@ -50,6 +50,59 @@ struct TraceJournalTests {
     }
 
     #if os(macOS)
+    @Test func archiveFramesJoinCallbacksAndKeepBodiesOutOfTheSummary() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = try MacArchive(file: path)
+        let connection = UUID()
+        var stream = TraceCapture(connection: connection, link: .mfi, direction: .received)
+        let event = Message(type: 14, text: "Private words", data: Data([7, 8]))
+        let a = Frame(number: 31, bus: 19, payload: event.encoded, needsAck: true)
+        let b = Frame(number: 8, bus: 16, payload: Data([1, 2]))
+        let bytes = try a.encode()
+        let time = Date(timeIntervalSince1970: 4)
+        #expect(stream.append(bytes.prefix(4), time: time).isEmpty)
+        for part in try stream.append(bytes.dropFirst(4) + b.encode(), time: time.addingTimeInterval(1)) {
+            try archive.receive(part)
+            try archive.receive(part)
+        }
+        var outgoing = TraceCapture(connection: connection, link: .mfi, direction: .written)
+        let ack = try #require(a.acknowledgment).encode()
+        for item in outgoing.append(ack) { try archive.receive(item) }
+        var frames: [TraceFrame] = []
+        try archive.enumerateFrames { frames.append($0) }
+        #expect(frames.map(\.sequence) == [31, 8, 31])
+        #expect(frames.map(\.result) == [.verified, .omitted, .verified])
+        #expect(frames.map(\.kind) == [.received, .omitted, .written])
+        #expect(frames.map(\.acknowledgment) == [false, false, true])
+        let first = try #require(frames.first)
+        #expect(first.needsAck == true && first.messageType == 14)
+        #expect(first.time == time && first.endTime == time.addingTimeInterval(1))
+        #expect(first.fragments == 2 && first.size == bytes.count)
+        #expect(first.link == .mfi && first.connection == connection)
+        let json = String(decoding: try JSONEncoder().encode(frames), as: UTF8.self)
+        #expect(!json.contains("Private") && !json.contains("bytes") && !json.contains("text"))
+        var selected: [TraceFrame] = []
+        try archive.enumerateFrames(bus: 19) { selected.append($0) }
+        #expect(selected.map(\.frame) == [frames[0].frame, frames[2].frame])
+    }
+
+    @Test func aPartialTailAndACorruptFrameAreNeverReportedAsVerified() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = try MacArchive(file: path)
+        var capture = TraceCapture(connection: UUID(), link: .ble, direction: .written)
+        let bytes = try Frame(number: 2, bus: 6, payload: CapabilityPacket.query.encoded()).encode()
+        var corrupt = try #require(capture.append(bytes).first)
+        corrupt.bytes?[5] ^= 1
+        try archive.receive(corrupt)
+        #expect(capture.append(bytes.prefix(7)).isEmpty)
+        let partial = try #require(capture.append(bytes.dropFirst(7)).first)
+        try archive.receive(partial)
+        var frames: [TraceFrame] = []
+        try archive.enumerateFrames { frames.append($0) }
+        #expect(frames.map(\.result) == [.invalid, .incomplete])
+        #expect(frames.allSatisfy { $0.messageType == nil && $0.needsAck == nil })
+    }
+
     @Test func aLostReceiptDoesNotDuplicateTheMacArchive() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let first = TraceRecord(id: UUID(), time: .now, connection: nil, kind: .diagnostic, text: "Connected")
