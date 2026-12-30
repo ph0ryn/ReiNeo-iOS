@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Testing
+
 @testable import ReiNeoKit
 
 struct DeviceSessionTests {
@@ -40,8 +41,8 @@ struct DeviceSessionTests {
         #expect(session.delivery.confirmed == 0)
     }
     let peer = Peer(id: UUID(), name: "RayNeo")
-    let address = Data([2,3,4,5,6,7])
-    let client = Data([2,4,6,8,10,12])
+    let address = Data([2, 3, 4, 5, 6, 7])
+    let client = Data([2, 4, 6, 8, 10, 12])
 
     @Test func firstPairingPersistsTheClientBeforeStartingABond() throws {
         let session = DeviceSession(peer: peer, saved: nil, selected: true)
@@ -55,24 +56,62 @@ struct DeviceSessionTests {
         #expect(!session.isReady)
     }
 
+    @Test func firstPairingUsesDirectRepliesAndWaitsForBothOwnerReadbackAndSystemApproval() throws {
+        let session = DeviceSession(peer: peer, saved: nil, selected: true, requiresAuthorization: true)
+        _ = try session.accept(.status(address + [0] + Data(count: 6)))
+        var saved = try #require(session.registration)
+        #expect(!saved.confirmed)
+        _ = try session.accept(.bonded)
+        let hello = try session.accept(.subscribed)
+        let identity = TLV(0x11, TLV(17, address).encoded)
+        let response = try Frame(number: 20, bus: 16, payload: identity.encoded).encode()
+        let challenge = try session.accept(.bytes(.ble, response))
+        try #require(hello.count == 1 && challenge.count == 1)
+        for action in hello + challenge {
+            guard case .write(.ble, let data) = action else {
+                Issue.record("Expected a BLE pairing frame")
+                return
+            }
+            var decoder = FrameDecoder()
+            let frame = try #require(try decoder.append(data).first?.get())
+            #expect(frame.bus == 16 && !frame.needsAck)
+        }
+        #expect(session.delivery.pending == 0)
+        #expect(try session.accept(.bytes(.ble, confirmation(saved.client))) == [.readStatus])
+        #expect(session.registration == saved)
+        let incoming = Frame(number: 21, bus: 19, payload: Message(type: 1).encoded)
+        #expect(try session.accept(.bytes(.ble, incoming.encode())).isEmpty)
+        saved.confirmed = true
+        #expect(try session.accept(.status(address + [2] + saved.client)) == [.save(saved), .needsAuthorization])
+        #expect(!session.isReady)
+        #expect(try session.finishAuthorization() == [.ready, .deliver(.ble, incoming)])
+        #expect(session.isReady)
+        #expect(session.expireRequests(at: .now.advanced(by: .seconds(6))) == 0)
+        #expect(session.delivery.unconfirmed == 0)
+    }
+
+    private func confirmation(_ client: Data) throws -> Data {
+        let nonce = Data([1, 2, 3, 4])
+        let salt = Data([7, 18, 200, 173, 39, 116, 65, 149, 222, 95, 161, 234, 109, 2, 95, 184])
+        let digest = SHA256.hash(data: nonce + client + address + salt)
+        let proof = TLV(0x19, TLV(16, nonce).encoded + TLV(17, digest).encoded)
+        return try Frame(number: 5, bus: 16, payload: proof.encoded).encode()
+    }
+
     @Test func earlyMessagesAreAcknowledgedButOnlyDeliveredAfterVerification() throws {
         let saved = Registration(id: peer.id, name: peer.name, address: address, client: client, confirmed: true)
         let session = DeviceSession(peer: peer, saved: saved, selected: false)
         let status = address + [2] + client
         #expect(try session.accept(.status(status)) == [.subscribe])
         _ = try session.accept(.subscribed)
-        let expired = Frame(number: 2, bus: 19, payload: Message(type:1, text:"old").encoded)
-        _ = try session.accept(.bytes(.mfi, expired.encode()), now: .now.advanced(by:.seconds(-20)))
+        let expired = Frame(number: 2, bus: 19, payload: Message(type: 1, text: "old").encoded)
+        _ = try session.accept(.bytes(.mfi, expired.encode()), now: .now.advanced(by: .seconds(-20)))
         let request = Frame(number: 3, bus: 19, payload: Message(type: 1).encoded, needsAck: true)
         let ack = try #require(request.acknowledgment)
         #expect(try session.accept(.bytes(.ble, request.encode())) == [.write(.ble, try ack.encode())])
         let identity = TLV(0x11, TLV(17, address).encoded)
         _ = try session.accept(.bytes(.ble, Frame(number: 4, bus: 16, payload: identity.encoded).encode()))
-        let nonce = Data([1,2,3,4])
-        let salt = Data([7,18,200,173,39,116,65,149,222,95,161,234,109,2,95,184])
-        let digest = SHA256.hash(data: nonce + client + address + salt)
-        let proof = TLV(0x19, TLV(16, nonce).encoded + TLV(17, digest).encoded)
-        let confirmation = try Frame(number: 5, bus: 16, payload: proof.encoded).encode()
+        let confirmation = try confirmation(client)
         #expect(try session.accept(.bytes(.ble, confirmation)) == [.readStatus])
         #expect(!session.isReady)
         let result = try session.accept(.status(status))

@@ -58,7 +58,11 @@ struct ConnectionTests {
         try await g.connect()
         let before = await g.runtime.state.delivery
         #expect(before.pending > 0)
-        let firstReply = try Frame(number: 1, bus: 16, payload: Data(), isAck: true).encode()
+        let handshakeAck = try Frame(number: 1, bus: 16, payload: Data(), isAck: true).encode()
+        await g.runtime.handle(.input(g.id, .bytes(.ble, handshakeAck)))
+        #expect(await g.runtime.state.delivery == before)
+        let queries = try await g.frames(on: 6)
+        let firstReply = try #require(queries.first?.acknowledgment).encode()
         await g.runtime.handle(.input(g.id, .bytes(.ble, firstReply)))
         let confirmed = await g.runtime.state.delivery
         #expect(confirmed.pending == before.pending - 1)

@@ -139,7 +139,7 @@ final class DeviceSession {
             let exchange = Handshake(registration, identity: identity)
             handshake = exchange
             step = .authenticating
-            return [try packet(bus: 16, payload: exchange.hello.encoded)]
+            return [try pairingRequest(exchange.hello)]
 
         case (.verifying, .status(let bytes)):
             let status = try PairingStatus(bytes)
@@ -171,6 +171,12 @@ final class DeviceSession {
             return result
         default: throw PairingError.unexpectedState
         }
+    }
+
+    // Pairing uses its own TLV replies and handshake deadline. The glasses don't
+    // send separate transport acknowledgments for these requests.
+    private func pairingRequest(_ field: TLV) throws -> Action {
+        try packet(bus: 16, payload: field.encoded, needsAck: false)
     }
 
     func packet(
@@ -220,7 +226,7 @@ final class DeviceSession {
         if frame.bus == 16 && link == .ble && step == .authenticating {
             for field in try TLV.parse(frame.payload) where [0x11, 0x19, 0x21].contains(field.tag) {
                 if let reply = try handshake?.receive(field) {
-                    actions.append(try packet(bus: 16, payload: reply.encoded))
+                    actions.append(try pairingRequest(reply))
                 }
                 if handshake?.authenticated == true {
                     step = .verifying
