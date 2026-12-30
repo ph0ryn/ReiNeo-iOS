@@ -14,7 +14,6 @@ extension RewindState.Phase {
 
 struct RewindView: View {
     @Environment(GlassesModel.self) private var model
-    @State private var consent = false
     private var state: RewindState { model.state.rewind }
     private var signedIn: Bool { model.state.account.email != nil }
     private var supported: Bool { model.connected && model.info.supportsRewind }
@@ -29,16 +28,6 @@ struct RewindView: View {
                 }
             }
             Section {
-                Toggle(
-                    "Allow Live Rewind",
-                    isOn: Binding(
-                        get: { state.permitted },
-                        set: { enabled in
-                            if enabled { consent = true } else { Task { await model.runtime.allowRewind(false) } }
-                        })
-                )
-                .disabled(!state.permitted && !(supported && signedIn))
-                .accessibilityIdentifier("allow-rewind")
                 if !signedIn { NavigationLink("Sign In to RayNeo") { AccountView() } }
                 NavigationLink {
                     VoiceLanguageView()
@@ -51,7 +40,7 @@ struct RewindView: View {
                 }
             } footer: {
                 Text(
-                    "When you use Live Rewind on your glasses, ReiNeo sends recent audio to RayNeo and displays the transcript on your glasses. It won’t add the conversation to History."
+                    "Live Rewind sends recent audio from your glasses to RayNeo even while iPhone is locked. The transcript appears on your glasses and isn’t saved in History."
                 )
             }
             if let issue = state.issue {
@@ -86,13 +75,5 @@ struct RewindView: View {
         }
         .navigationTitle("Live Rewind")
         .navigationBarTitleDisplayMode(.inline)
-        .alert("Allow Live Rewind?", isPresented: $consent) {
-            Button("Cancel", role: .cancel) {}
-            Button("Allow") { Task { await model.runtime.allowRewind(true) } }
-        } message: {
-            Text(
-                "Audio captured before you start Live Rewind will be sent to RayNeo for transcription, even while iPhone is locked. Make sure everyone agrees."
-            )
-        }
     }
 }

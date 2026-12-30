@@ -58,7 +58,7 @@ extension GlassesRuntime {
         let captionsOnly = mode == .transcription
         let preferences = state.speech.preferences
         let configured =
-            state.account.email != nil && preferences.permits(captionsOnly: captionsOnly)
+            state.account.email != nil
             && (captionsOnly ? state.account.voice != nil : preferences.translation.valid)
         switch packet.type {
         case 161:
@@ -71,7 +71,7 @@ extension GlassesRuntime {
         case 162:
             try state.speech.setup.noteProgress(body, mode: mode)
         case 163:
-            // A setup sync never authorizes microphone access or changes the iPhone's chosen languages.
+            // The glasses can report progress but cannot change the selected languages.
             let matches: Bool
             if captionsOnly {
                 matches = body["transcriptionSourceLanguage"] as? String == state.account.voice

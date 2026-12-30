@@ -27,7 +27,7 @@ extension GlassesRuntime {
             try await cloud.restore()
             state.account.configured = await cloud.configured
             state.account.email = await cloud.email
-            if state.account.email == nil { revokeCloudPermissions() }
+            if state.account.email == nil { resetCloudAudio() }
             drainWakes()
             if !speechCapabilities.isEmpty { announceCapabilities() }
             publish()
@@ -40,7 +40,7 @@ extension GlassesRuntime {
     public func login(email: String, password: String) async throws {
         try await cloud.login(email: email, password: password)
         accountSession = UUID()
-        revokeCloudPermissions()
+        resetCloudAudio()
         state.account.languages = []
         state.account.languageIssue = nil
         state.account.email = await cloud.email
@@ -49,25 +49,21 @@ extension GlassesRuntime {
         Task { await refreshVoiceLanguages() }
     }
 
-    private func revokeCloudPermissions() {
+    private func resetCloudAudio() {
         wakes.removeAll { $0.feature != .recording }
-        revokeSpeechPermission()
-        if state.answers.permitted { allowAnswers(false) }
-        if state.rewind.permitted { allowRewind(false) }
-        if state.muse.voiceAllowed { allowMuseVoice(false) }
         if state.lifeLog.permitted { allowLifeLog(false) }
         stopCloudSpeech()
     }
 
     public func logout() async throws {
-        revokeCloudPermissions()
+        resetCloudAudio()
         try await cloud.logout()
         clearAccount()
     }
 
     private func clearAccount() {
         accountSession = UUID()
-        revokeCloudPermissions()
+        resetCloudAudio()
         state.account.email = nil
         state.account.languages = []
         state.account.languageIssue = nil

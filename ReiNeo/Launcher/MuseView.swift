@@ -9,7 +9,9 @@ extension MuseState {
         if online == false { return "Offline" }
         if openStreams > 0 { return "Relaying" }
         if ready { return "Ready" }
-        return allowed ? "Allowed" : "Off"
+        if tokenSaved == false { return "SDK Token Required" }
+        if paired == false { return "Not Paired" }
+        return "Waiting for Muse"
     }
 
     fileprivate var service: String {
@@ -24,54 +26,22 @@ extension MuseState {
     }
 }
 
-struct MuseLinkControl: View {
-    @Environment(GlassesModel.self) private var model
-    @State private var allowLink = false
-    var compact = false
-
-    var body: some View {
-        let allowed = model.state.muse.allowed
-        Toggle(
-            compact ? "Link" : "Allow Muse Link",
-            isOn: Binding(
-                get: { allowed },
-                set: { enabled in
-                    if enabled { allowLink = true } else { Task { await model.runtime.allowMuse(false) } }
-                })
-        )
-        .accessibilityLabel("Allow Muse Link")
-        .accessibilityIdentifier("allow-muse")
-        .disabled(!allowed && !(model.connected && model.info.supportsMuse))
-        .alert("Allow Muse Link?", isPresented: $allowLink) {
-            Button("Cancel", role: .cancel) {}
-            Button("Allow") { Task { await model.runtime.allowMuse(true) } }
-        } message: {
-            Text(
-                "These glasses can connect to api.muse.ai and hatch.metaaivm.com through this iPhone, including over cellular and while locked. Voice input has a separate switch."
-            )
-        }
-    }
-}
-
 struct MuseView: View {
     @Environment(GlassesModel.self) private var model
     @Environment(\.scenePhase) private var scene
-    @State private var allowVoice = false
     @State private var enterToken = false
 
     private var muse: MuseState { model.state.muse }
     private var supported: Bool { model.connected && model.info.supportsMuse }
-    private var linked: Bool { supported && muse.allowed }
     private var signedIn: Bool { model.state.account.email != nil }
 
     var body: some View {
         Form {
             Section {
-                MuseLinkControl()
-                if linked {
+                if supported {
                     LabeledContent("Glasses Service", value: muse.service)
                     LabeledContent("iPhone Relay", value: muse.summary)
-                } else if !supported {
+                } else {
                     Label(
                         model.connected ? "Waiting for Muse support." : "Connect your glasses to set up Muse.",
                         systemImage: "eyeglasses"
@@ -79,11 +49,11 @@ struct MuseView: View {
                 }
             } footer: {
                 Text(
-                    "Use your iPhone’s internet connection for Muse on your glasses. To remove a paired device, disconnect it in the Muse app."
+                    "Muse uses your iPhone’s internet connection while your glasses are connected. To remove a paired device, disconnect it in the Muse app."
                 )
             }
             if let issue = muse.issue { problem(issue) }
-            if linked { pairing }
+            if supported { pairing }
             voice
             Section {
                 Text("[Muse SDK Terms](https://gadgets.muse.ai/sdk-terms)")
@@ -92,7 +62,7 @@ struct MuseView: View {
         .navigationTitle("Muse")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if linked {
+            if supported {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Refresh", systemImage: "arrow.clockwise") { refresh() }
                         .disabled(muse.pending != nil)
@@ -103,16 +73,8 @@ struct MuseView: View {
         .onChange(of: scene) { _, next in
             if next == .active { refresh() }
         }
-        .onChange(of: linked) { _, connected in
+        .onChange(of: supported) { _, connected in
             if !connected { enterToken = false }
-        }
-        .alert("Allow Muse Voice Input?", isPresented: $allowVoice) {
-            Button("Cancel", role: .cancel) {}
-            Button("Allow") { Task { await model.runtime.allowMuseVoice(true) } }
-        } message: {
-            Text(
-                "When you speak in Muse, ReiNeo will send the glasses’ microphone audio to RayNeo for transcription, even while iPhone is locked. Make sure everyone agrees."
-            )
         }
         .sheet(isPresented: $enterToken) { MuseTokenView(replacing: muse.tokenSaved == true) }
     }
@@ -160,16 +122,6 @@ struct MuseView: View {
 
     private var voice: some View {
         Section {
-            Toggle(
-                "Allow Voice Input",
-                isOn: Binding(
-                    get: { muse.voiceAllowed },
-                    set: { enabled in
-                        if enabled { allowVoice = true } else { Task { await model.runtime.allowMuseVoice(false) } }
-                    })
-            )
-            .disabled(!muse.voiceAllowed && !(linked && signedIn))
-            .accessibilityIdentifier("muse-voice")
             if muse.voice != .idle {
                 LabeledContent("Voice Input", value: muse.summary)
                 Button("Cancel Voice Input", role: .destructive) { Task { await model.runtime.stopMuseVoice() } }
@@ -187,7 +139,7 @@ struct MuseView: View {
         } header: {
             Text("Dictation")
         } footer: {
-            Text("RayNeo transcribes speech for Muse. Turning off voice input keeps chat connected.")
+            Text("When you dictate a message in Muse, ReiNeo sends audio from your glasses to RayNeo for transcription, even while iPhone is locked.")
         }
     }
 
@@ -196,7 +148,7 @@ struct MuseView: View {
     }
 
     private func refresh() {
-        if linked { Task { await model.runtime.refreshMuse() } }
+        if supported { Task { await model.runtime.refreshMuse() } }
     }
 }
 

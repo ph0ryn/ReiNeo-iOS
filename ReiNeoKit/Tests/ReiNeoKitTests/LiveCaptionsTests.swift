@@ -5,11 +5,6 @@ import Testing
 
 extension GlassesRuntime {
     func setCaptionUpdatesForTest(_ enabled: Bool) { state.speech.preferences.captionInterimText = enabled }
-
-    func allowOnlySubtitlesForTest() {
-        state.speech.preferences.allowCaptions = true
-        state.speech.preferences.allowTranslation = false
-    }
 }
 
 struct LiveCaptionsTests {
@@ -17,7 +12,6 @@ struct LiveCaptionsTests {
         let fixture = SpeechRuntimeTests()
         defer { try? FileManager.default.removeItem(at: fixture.folder) }
         let g = try await fixture.setup()
-        await g.runtime.allowOnlySubtitlesForTest()
         await g.runtime.setCaptionUpdatesForTest(false)
         try await g.receive(19, start.encoded)
         let run = try await fixture.service.call(0)
@@ -59,14 +53,14 @@ struct LiveCaptionsTests {
         #expect(try CaptionEvent(caption) == .start("s", captionsOnly: true))
     }
 
-    @Test func captionSettingsUseOneLanguageAndPreviouslySavedPreferencesDoNotOptIn() throws {
-        let old = Data(
-            #"{"allowTranslation":true,"allowAssistant":false,"translation":{"source":"en-US","target":"ja-JP","bilingual":true}}"#
-                .utf8)
-        let restored = try JSONDecoder().decode(SpeechPreferences.self, from: old)
-        #expect(restored.translation == CaptionSettings())
-        #expect(!restored.allowCaptions)
-        #expect(restored.allowTranslation)
+    @Test func captionSettingsUseOneLanguageAndPersistDisplayChoices() throws {
+        var preferences = SpeechPreferences()
+        preferences.captionInterimText = false
+        let data = try JSONEncoder().encode(preferences)
+        let restored = try JSONDecoder().decode(SpeechPreferences.self, from: data)
+        #expect(restored == preferences)
+        let fields = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(Set(fields.keys) == ["translation", "captionInterimText", "captionDirection"])
         #expect(!CaptionSettings(source: "en-US", target: "en-US").valid)
         #expect(settings.valid)
         #expect(settings.captionsOnly)
@@ -113,15 +107,12 @@ struct LiveCaptionsTests {
         #expect(try config.text(12) == "SONIOX_ASR")
     }
 
-    @Test func translationConsentDoesNotAuthorizeCaptionsAndCaptionsUseTheSelectedVoiceLanguage() async throws {
+    @Test func captionsUseTheSelectedVoiceLanguageWithoutStartingTranslation() async throws {
         let fixture = SpeechRuntimeTests()
         defer { try? FileManager.default.removeItem(at: fixture.folder) }
         let g = try await fixture.setup()
-        try await g.receive(19, start.encoded)
         #expect(await g.runtime.state.speech.translation == nil)
-        await g.runtime.allowOnlySubtitlesForTest()
-        try await g.receive(19, fixture.start.encoded)
-        #expect(await g.runtime.state.speech.translation == nil)
+        #expect(await fixture.service.calls.isEmpty)
         try await g.receive(19, start.encoded)
         let run = try await fixture.service.call(0)
         #expect(run.plan == .translation(settings))

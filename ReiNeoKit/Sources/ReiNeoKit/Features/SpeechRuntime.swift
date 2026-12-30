@@ -1,36 +1,10 @@
 import Foundation
 
 public struct SpeechPreferences: Codable, Sendable, Equatable {
-    public var allowTranslation = false
-    public var allowCaptions = false
     public var captionInterimText = true
     public var captionDirection: PickupDirection = .around
-    public var allowAssistant = false
     public var translation = CaptionSettings()
-    fileprivate var authorizedGlasses: UUID?
     public init() {}
-
-    public init(from decoder: Decoder) throws {
-        let values = try decoder.container(keyedBy: CodingKeys.self)
-        allowTranslation = try values.decode(Bool.self, forKey: .allowTranslation)
-        allowAssistant = try values.decode(Bool.self, forKey: .allowAssistant)
-        translation = try values.decode(CaptionSettings.self, forKey: .translation)
-        allowCaptions = try values.decodeIfPresent(Bool.self, forKey: .allowCaptions) ?? false
-        captionInterimText = try values.decodeIfPresent(Bool.self, forKey: .captionInterimText) ?? true
-        captionDirection = try values.decodeIfPresent(PickupDirection.self, forKey: .captionDirection) ?? .around
-        authorizedGlasses = try values.decodeIfPresent(UUID.self, forKey: .authorizedGlasses)
-    }
-
-    func permits(captionsOnly: Bool) -> Bool { captionsOnly ? allowCaptions : allowTranslation }
-
-    fileprivate var usesCloudAudio: Bool { allowAssistant || allowCaptions || allowTranslation }
-
-    fileprivate mutating func revoke() {
-        authorizedGlasses = nil
-        allowTranslation = false
-        allowCaptions = false
-        allowAssistant = false
-    }
 }
 
 public struct LiveTranslation: Sendable, Equatable, Identifiable {
@@ -68,43 +42,16 @@ extension GlassesRuntime {
     func restoreSpeech() {
         guard let data = defaults.data(forKey: Self.speechKey) else { return }
         do {
-            var settings = try JSONDecoder().decode(SpeechPreferences.self, from: data)
+            let settings = try JSONDecoder().decode(SpeechPreferences.self, from: data)
             guard settings.translation.valid, !settings.translation.captionsOnly else { throw WireError.malformed }
-            if registeredPeer == nil || settings.authorizedGlasses != registeredPeer {
-                settings.revoke()
-            }
             state.speech.preferences = settings
         } catch { speechIssue("Review speech settings before using the glasses microphone.") }
     }
 
-    func revokeSpeechPermission() {
-        var settings = state.speech.preferences
-        guard settings.usesCloudAudio else { return }
-        settings.revoke()
-        updateSpeech(settings)
-    }
-
-    public func updateSpeech(_ choices: SpeechPreferences) {
-        var preferences = choices
+    public func updateSpeech(_ preferences: SpeechPreferences) {
         guard preferences.translation.valid, !preferences.translation.captionsOnly else {
             speechIssue("Choose two different languages.")
             return
-        }
-        let previous = state.speech.preferences
-        let granting =
-            preferences.allowTranslation && !previous.allowTranslation
-            || preferences.allowAssistant && !previous.allowAssistant
-            || preferences.allowCaptions && !previous.allowCaptions
-        if granting {
-            guard let peer = registeredPeer, peer == device?.peer.id, state.connection.ready,
-                state.account.email != nil
-            else {
-                speechIssue("Connect your glasses and sign in to RayNeo to allow live audio.")
-                return
-            }
-            preferences.authorizedGlasses = peer
-        } else {
-            preferences.authorizedGlasses = preferences.usesCloudAudio ? previous.authorizedGlasses : nil
         }
         do {
             let data = try JSONEncoder().encode(preferences)
@@ -115,17 +62,6 @@ extension GlassesRuntime {
         }
         state.speech.preferences = preferences
         state.speech.issue = nil
-        if !preferences.allowAssistant {
-            cancelWake(.assistant)
-            stopAssistant()
-        }
-        wakes.removeAll {
-            $0.feature == .captions && !preferences.permits(captionsOnly: $0.captionsOnly)
-        }
-        if let captions, !preferences.permits(captionsOnly: captions.settings.captionsOnly) {
-            stopTranslation()
-        }
-        announceCapabilities()
         publish()
     }
 
@@ -142,12 +78,7 @@ extension GlassesRuntime {
 
     var speechCapabilities: [String: String] {
         guard state.account.email != nil else { return [:] }
-        var capabilities: [String: String] = [:]
-        if state.speech.preferences.allowTranslation || state.speech.preferences.allowCaptions {
-            capabilities["app.aisubtitle.segment"] = "1.4.0.0"
-        }
-        if state.answers.permitted { capabilities["app.conversationassist.main"] = "1.0.0.1" }
-        return capabilities
+        return ["app.aisubtitle.segment": "1.4.0.0", "app.conversationassist.main": "1.0.0.1"]
     }
 
     @discardableResult

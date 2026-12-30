@@ -14,11 +14,10 @@ struct MuseSpeechTests {
     let microphone = Message(
         type: 4, text: #"{"generalSettings":{"productModel":"RayNeo iO","privacyConfig":{"mic_switch":1}}}"#)
 
-    func paired(voice: Bool = true) async throws -> ConnectedGlasses {
+    func paired() async throws -> ConnectedGlasses {
         let g = try await setup.setup(service: cloud)
         await g.runtime.configureSpeechFixture(history: URL.temporaryDirectory)
         try await g.receive(15, microphone.encoded)
-        if voice { await g.runtime.allowMuseVoice(true) }
         return g
     }
 
@@ -29,14 +28,14 @@ struct MuseSpeechTests {
         .voice(turn, total, flag: 2, audio: Data())
     }
 
-    @Test func relayAloneNeverStartsRecognitionAndVoiceCannotBeGrantedOffline() async throws {
+    @Test func relayWorksWithoutSignInButVoiceRequiresAnAccount() async throws {
         defer { setup.cleanup() }
         let g = try await setup.setup(service: cloud)
-        await g.runtime.allowMuseVoice(true)
-        #expect(await !g.runtime.state.muse.voiceAllowed)
+        try await g.receive(15, microphone.encoded)
+        #expect(await g.runtime.state.muse.ready)
         try await g.muse(sample(0))
         try await g.muse(end(1))
-        #expect(try await g.outgoingMuse().map(\.packet) == [.voiceText(42, 8, part: 0, count: 1, text: "")])
+        #expect(try await g.outgoingMuse().map(\.packet) == [.voiceText(42, 5, part: 0, count: 1, text: "")])
         #expect(await cloud.calls.isEmpty)
         #expect(await g.runtime.activeInput == nil)
     }
@@ -93,7 +92,7 @@ struct MuseSpeechTests {
         }
         #expect(!voice.feed.isOpen)
         #expect(await g.runtime.state.muse.voice == .idle)
-        #expect(await g.runtime.state.muse.allowed)
+        #expect(await g.runtime.state.muse.ready)
     }
 
     @Test func invalidOrCancelledTurnsCannotLeakIntoTheNextUtterance() async throws {
@@ -147,7 +146,7 @@ struct MuseSpeechTests {
         #expect(await cloud.calls.count == 1)
     }
 
-    @Test func turningOffVoiceDuringAnUtteranceLeavesTheChatOnline() async throws {
+    @Test func cancelingVoiceDuringAnUtteranceLeavesTheChatOnline() async throws {
         defer { setup.cleanup() }
         let g = try await paired()
         try await g.muse(setup.start)
@@ -156,13 +155,12 @@ struct MuseSpeechTests {
         let voice = try await cloud.call(0)
         await voice.emit(.ready)
         try await g.muse(end(1))
-        await g.runtime.allowMuseVoice(false)
+        await g.runtime.stopMuseVoice()
         #expect(!voice.feed.isOpen)
         #expect(await g.runtime.state.muse.openStreams == 1)
         await voice.emit(.transcript("Private", final: true))
         await voice.emit(.finished)
         #expect(try await g.outgoingMuse().map(\.packet) == [.voiceText(42, 8, part: 0, count: 1, text: "")])
-        await g.runtime.allowMuse(false)
     }
 
     @Test func onceCaptureEndsAnAssistantCanUseTheMicWithoutTakingOverFinalization() async throws {
@@ -196,7 +194,6 @@ struct MuseSpeechTests {
         try await g.receive(6, CapabilityPacket.response("OK", [:]).encoded())
         #expect(!voice.feed.isOpen)
         #expect(await !g.runtime.state.muse.ready)
-        #expect(await g.runtime.state.muse.voiceAllowed)
         #expect(await g.runtime.activeInput == nil)
         try await g.receive(6, CapabilityPacket.response("OK", setup.caps).encoded())
         try await g.muse(.ready(true))
@@ -204,7 +201,6 @@ struct MuseSpeechTests {
         _ = try await g.outgoingMuse()
         #expect(await g.runtime.state.muse.ready)
         #expect(await g.runtime.state.muse.voice == .idle)
-        await g.runtime.allowMuse(false)
     }
 
     @Test func disconnectAndAccountRevocationAlsoCancelDetachedSpeech() async throws {
@@ -222,11 +218,15 @@ struct MuseSpeechTests {
         try await g.muse(end(1, turn: 49))
         try await g.runtime.logout()
         #expect(!second.feed.isOpen)
-        #expect(await !g.runtime.state.muse.voiceAllowed)
-        #expect(await g.runtime.state.muse.allowed)
+        #expect(await g.runtime.state.muse.ready)
+        try await g.muse(sample(0, turn: 50))
+        #expect(await g.runtime.state.muse.voice == .idle)
+        #expect(await cloud.calls.count == 2)
         let other = try ConnectedGlasses(runtime: setup.runtime(), peer: g.peer)
-        try await other.open()
-        #expect(await !other.runtime.state.muse.voiceAllowed)
-        #expect(await other.runtime.state.muse.allowed)
+        try await other.connect()
+        try await other.receive(6, CapabilityPacket.response("OK", setup.caps).encoded())
+        try await other.muse(.ready(true))
+        #expect(await other.runtime.state.muse.ready)
+        #expect(await other.runtime.state.muse.voice == .idle)
     }
 }

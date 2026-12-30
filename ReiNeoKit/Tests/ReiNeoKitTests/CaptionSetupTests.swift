@@ -47,9 +47,9 @@ struct CaptionSetupTests {
         #expect(await g.runtime.state.speech.translation == nil)
     }
 
-    @Test func setupResponsesCannotAuthorizeAudioOrOverrideUserPreferences() async throws {
+    @Test func setupResponsesCannotStartAudioOrOverrideUserPreferences() async throws {
         let f = SpeechRuntimeTests()
-        let g = try await f.setup(allow: false)
+        let g = try await f.setup(signedIn: false)
         _ = try await g.messages(on: 19)
         let settings = await g.runtime.state.speech.preferences
         let progress = try Message(
@@ -75,7 +75,7 @@ struct CaptionSetupTests {
         #expect(await g.runtime.state.speech.translation == nil)
     }
 
-    @Test func thePhoneOnlyReportsCompletionForTheConfiguredBusiness() async throws {
+    @Test func captionSetupDependsOnTheSelectedVoiceLanguage() async throws {
         let f = SpeechRuntimeTests()
         let g = try await f.setup()
         _ = try await g.messages(on: 19)
@@ -87,8 +87,13 @@ struct CaptionSetupTests {
             #expect(first.type == 162)
             let body = try first.object()
             #expect(body["business"] as? String == mode && body["sid"] as? String == "abc")
-            #expect((body["currentStep"] as? Int == 1000) == (mode == "translation"))
-            #expect(body["stepSet"] as? [Int] == (mode == "translation" ? [1, 2, 3, 4, 5] : []))
+            #expect(body["currentStep"] as? Int == 1000)
+            #expect(body["stepSet"] as? [Int] == (mode == "translation" ? [1, 2, 3, 4, 5] : [4, 5]))
         }
+        await g.runtime.simulateVoiceLanguageRestore(nil)
+        try await g.receive(19, Message(type: 161, object: ["business": "transcription", "version": 1]).encoded)
+        let reply = try #require(try await g.messages(on: 19).first)
+        #expect(try reply.object()["currentStep"] as? Int == 0)
+        #expect(await f.service.calls.isEmpty)
     }
 }

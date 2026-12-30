@@ -10,7 +10,6 @@ struct SessionControlsTests {
         let fixture = SpeechRuntimeTests()
         defer { try? FileManager.default.removeItem(at: fixture.folder) }
         let g = try await fixture.setup()
-        if captionsOnly { await g.runtime.allowOnlySubtitlesForTest() }
         let business = captionsOnly ? "transcription" : "translation"
         let start = try Message(type: 1, object: ["sid": "live", "trigger": 2, "business": business])
         #expect(await g.runtime.state.translationControls(captionsOnly: captionsOnly) == .start)
@@ -29,18 +28,18 @@ struct SessionControlsTests {
         #expect(await g.runtime.state.translationControls(captionsOnly: captionsOnly) == .start)
     }
 
-    @Test func permissionAndPendingStartsStaySeparate() async throws {
+    @Test func signedInModesAreReadyUntilOneStarts() async throws {
         let fixture = SpeechRuntimeTests()
         defer { try? FileManager.default.removeItem(at: fixture.folder) }
         let g = try await fixture.setup()
         let idle = await g.runtime.state
-        #expect(idle.translationControls(captionsOnly: true).blocker != nil)
+        #expect(idle.translationControls(captionsOnly: true) == .start)
+        #expect(idle.translationControls(captionsOnly: false) == .start)
         #expect(idle.answerControls.blocker != nil)
         #expect(idle.recordingControls.blocker != nil)
 
         await g.runtime.startTranslation()
-        var pending = await g.runtime.state
-        pending.speech.preferences.allowCaptions = true
+        let pending = await g.runtime.state
         #expect(pending.translationControls(captionsOnly: false) == .endOnly)
         #expect(pending.translationControls(captionsOnly: true).blocker != nil)
         #expect(await fixture.service.calls.isEmpty)
@@ -57,7 +56,6 @@ struct SessionControlsTests {
         defer { try? FileManager.default.removeItem(at: fixture.folder) }
         let g = try await fixture.setup()
         try await g.receive(6, CapabilityPacket.response("OK", ["small.conversationassist.main": "1.0.0.1"]).encoded())
-        await g.runtime.answerFixture(permitted: true)
         #expect(await g.runtime.state.answerControls == .start)
         try await g.receive(23, Message(type: 1, object: ["sid": "chat", "trigger": 2]).encoded)
         #expect(await g.runtime.state.answerControls == .endOnly)
@@ -114,7 +112,6 @@ struct SessionControlsTests {
         let g = try await fixture.setup()
         let capabilities = ["small.aisubtitle.segment": "1.4.0.1", "small.conversationassist.main": "1.0.0.1"]
         try await g.receive(6, CapabilityPacket.response("OK", capabilities).encoded())
-        await g.runtime.answerFixture(permitted: true)
         var updates = await g.runtime.updates().makeAsyncIterator()
         let ready = try #require(await updates.next())
         #expect(ready.recordingControls == .start)

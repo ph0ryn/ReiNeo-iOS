@@ -38,8 +38,6 @@ extension LiveAssistant.Phase {
 }
 
 extension GlassesModel {
-    fileprivate var canAllowSpeech: Bool { connected && state.account.email != nil }
-
     fileprivate func speechPreference<Value>(_ key: WritableKeyPath<SpeechPreferences, Value>) -> Binding<Value> {
         Binding(
             get: { self.state.speech.preferences[keyPath: key] },
@@ -107,6 +105,8 @@ struct SpeechIssue: View {
 
 private struct SpeechLinks: View {
     @Environment(GlassesModel.self) private var model
+    let details: String
+
     var body: some View {
         Section {
             if model.state.account.email == nil {
@@ -116,6 +116,8 @@ private struct SpeechLinks: View {
                 NavigationLink("Microphone & Voice Wake") { PrivacyView() }
             }
             NavigationLink("History") { HistoryView() }
+        } footer: {
+            Text(details)
         }
     }
 }
@@ -123,8 +125,7 @@ private struct SpeechLinks: View {
 struct TranslationView: View {
     var captionsOnly = false
     @Environment(GlassesModel.self) private var model
-    private var preferences: SpeechPreferences { model.state.speech.preferences }
-    private var options: CaptionSettings { preferences.translation }
+    private var options: CaptionSettings { model.state.speech.preferences.translation }
     private var controls: SessionControls { model.state.translationControls(captionsOnly: captionsOnly) }
 
     var body: some View {
@@ -187,27 +188,14 @@ struct TranslationView: View {
                     Text("Interim text can change as you speak. Only complete translations are saved.")
                 }
             }
-            Section {
-                if captionsOnly {
-                    Toggle("Allow Live Captions", isOn: model.speechPreference(\.allowCaptions))
-                        .accessibilityIdentifier("allow-captions")
-                        .disabled(!preferences.allowCaptions && !model.canAllowSpeech)
-                } else {
-                    Toggle("Allow Live Translation", isOn: model.speechPreference(\.allowTranslation))
-                        .accessibilityIdentifier("allow-translation")
-                        .disabled(!preferences.allowTranslation && !model.canAllowSpeech)
-                }
-                if let ready = model.state.speech.setup.isComplete(captionsOnly: captionsOnly) {
-                    LabeledContent("Glasses Setup", value: ready ? "Complete" : "In Progress")
-                }
-            } footer: {
-                Text(
-                    captionsOnly
-                        ? "When you start captions, ReiNeo sends live audio from your glasses to RayNeo, even when iPhone is locked. Confirmed captions are saved in History on this iPhone."
-                        : "When you start translation, ReiNeo sends live audio from your glasses to RayNeo, even when iPhone is locked. Completed translations are saved in History on this iPhone."
-                )
+            if let ready = model.state.speech.setup.isComplete(captionsOnly: captionsOnly) {
+                LabeledContent("Glasses Setup", value: ready ? "Complete" : "In Progress")
             }
-            SpeechLinks()
+            SpeechLinks(
+                details: captionsOnly
+                    ? "Live Captions sends audio from your glasses to RayNeo, even while iPhone is locked. Confirmed captions are saved in History on this iPhone."
+                    : "Live Translation sends audio from your glasses to RayNeo, even while iPhone is locked. Completed translations are saved in History on this iPhone."
+            )
         }
         .navigationTitle(captionsOnly ? "Live Captions" : "Live Translation")
         .navigationBarTitleDisplayMode(.inline)
@@ -352,18 +340,6 @@ struct AssistantView: View {
             }
             SpeechIssue()
             Section {
-                Toggle("Allow AI Assistant", isOn: model.speechPreference(\.allowAssistant))
-                    .accessibilityIdentifier("allow-assistant")
-                    .disabled(!model.state.speech.preferences.allowAssistant && !model.canAllowSpeech)
-            } footer: {
-                if !model.canAllowSpeech && !model.state.speech.preferences.allowAssistant {
-                    Text("Connect your glasses and sign in to RayNeo to allow voice questions.")
-                }
-                Text(
-                    "When you ask a question from your glasses, ReiNeo sends live audio to RayNeo until you finish speaking. Questions and answers are saved in History on this iPhone."
-                )
-            }
-            Section {
                 NavigationLink {
                     VoiceLanguageView()
                 } label: {
@@ -378,7 +354,9 @@ struct AssistantView: View {
                     "Use the crown or voice wake on your glasses. During translation the assistant hears only the part after you call it."
                 )
             }
-            SpeechLinks()
+            SpeechLinks(
+                details: "When you ask a question, ReiNeo sends live audio to RayNeo until you finish speaking. Questions and answers are saved in History on this iPhone."
+            )
         }
         .navigationTitle("AI Assistant")
         .navigationBarTitleDisplayMode(.inline)

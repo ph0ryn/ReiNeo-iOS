@@ -16,52 +16,43 @@ struct AudioPermissionTests {
         UserDefaults.standard.removePersistentDomain(forName: suite)
     }
 
-    private func grant(_ runtime: GlassesRuntime) async {
-        var choices = SpeechPreferences()
-        choices.allowAssistant = true
-        choices.allowTranslation = true
-        choices.allowCaptions = true
-        choices.translation = CaptionSettings(source: "de-DE", target: "fr-FR")
-        await runtime.updateSpeech(choices)
-    }
-
-    @Test func offlineSettingsCanChangeButCannotPreauthorizeAnotherPairOrAccount() async throws {
+    @Test func languageSettingsCanChangeOfflineWithoutStartingAudio() async throws {
         defer { removePreferences() }
         let runtime = try makeRuntime()
-        await grant(runtime)
-        let denied = await runtime.state
-        #expect(!denied.speech.preferences.allowAssistant)
-        #expect(!denied.speech.preferences.allowTranslation)
-        #expect(!denied.speech.preferences.allowCaptions)
-        #expect(denied.recordingControls.blocker != nil)
+        #expect(await runtime.speechCapabilities.isEmpty)
+        #expect(await runtime.state.recordingControls.blocker != nil)
         var choices = SpeechPreferences()
         choices.translation = CaptionSettings(source: "de-DE", target: "it-IT")
         await runtime.updateSpeech(choices)
         let restored = try makeRuntime()
         await restored.restoreSpeech()
         #expect(await restored.state.speech.preferences == choices)
+        #expect(await restored.state.speech.translation == nil)
+        #expect(await restored.state.speech.assistant == nil)
+        #expect(await restored.speechCapabilities.isEmpty)
     }
 
-    @Test func signingOutRevokesCloudAudioAndKeepsLocalRecordingAndLanguageChoices() async throws {
+    @Test func signingOutStopsCloudAudioAndKeepsLocalRecordingAndLanguageChoices() async throws {
         defer { removePreferences() }
         let runtime = try makeRuntime()
         let g = ConnectedGlasses(runtime: runtime)
         try await g.connect()
-        await runtime.configureSpeechFixture(history: .temporaryDirectory, allow: false)
+        await runtime.configureSpeechFixture(history: .temporaryDirectory)
         try await RecordingRuntimeTests().reportRecorder(to: g)
-        await grant(runtime)
+        var choices = SpeechPreferences()
+        choices.translation = CaptionSettings(source: "de-DE", target: "fr-FR")
+        await runtime.updateSpeech(choices)
         await runtime.allowLifeLog(true)
-        await runtime.allowAnswers(true)
-        let allowed = await runtime.state
-        #expect(allowed.speech.preferences.allowCaptions && allowed.speech.preferences.allowAssistant)
-        #expect(allowed.answers.permitted && allowed.lifeLog.permitted)
+        #expect(await runtime.state.lifeLog.permitted)
+        #expect(await runtime.speechCapabilities["app.aisubtitle.segment"] != nil)
+        #expect(await runtime.speechCapabilities["app.conversationassist.main"] != nil)
         try await runtime.logout()
         let signedOut = await runtime.state
         #expect(signedOut.account.email == nil)
-        #expect(!signedOut.speech.preferences.allowAssistant)
-        #expect(!signedOut.speech.preferences.allowCaptions)
-        #expect(!signedOut.speech.preferences.allowTranslation)
-        #expect(!signedOut.lifeLog.permitted && !signedOut.answers.permitted)
+        #expect(await runtime.speechCapabilities.isEmpty)
+        #expect(signedOut.translationControls(captionsOnly: false).blocker != nil)
+        #expect(signedOut.answerControls.blocker != nil)
+        #expect(!signedOut.lifeLog.permitted)
         #expect(signedOut.recordingControls == .start)
         #expect(signedOut.speech.preferences.translation.source == "de-DE")
         await runtime.restoreSpeech()
@@ -90,12 +81,11 @@ struct AudioPermissionTests {
         try await g.connect()
         try await RecordingRuntimeTests().reportRecorder(to: g)
         await runtime.configureSpeechFixture(history: .temporaryDirectory)
-        await grant(runtime)
         await runtime.refreshVoiceLanguages()
         let signedOut = await runtime.state
         #expect(signedOut.account.email == nil)
-        #expect(!signedOut.speech.preferences.allowTranslation)
-        #expect(!signedOut.speech.preferences.allowAssistant)
+        #expect(await runtime.speechCapabilities.isEmpty)
+        #expect(signedOut.translationControls(captionsOnly: true).blocker != nil)
         #expect(signedOut.recordingControls == .start)
         #expect(signedOut.account.voiceOverride == "ja-JP")
         #expect(signedOut.connection.ready)
@@ -111,11 +101,10 @@ struct AudioPermissionTests {
         let runtime = try makeRuntime(service: f.service)
         let glasses = ConnectedGlasses(runtime: runtime)
         try await glasses.connect()
-        await runtime.configureSpeechFixture(history: f.folder, allow: false)
+        await runtime.configureSpeechFixture(history: f.folder)
         try await glasses.receive(
             6, CapabilityPacket.response("OK", ["small.aisubtitle.segment": "1.4.0.1"]).encoded())
         try await glasses.receive(15, f.settings.encoded)
-        await grant(runtime)
         try await glasses.receive(19, f.start.encoded)
         let translator = try await f.service.call(0)
         await translator.emit(.ready)
@@ -132,15 +121,16 @@ struct AudioPermissionTests {
         #expect(await runtime.state.connection.ready)
     }
 
-    @Test func cloudAudioGrantsAreNotInheritedByADifferentPairOfGlasses() async throws {
+    @Test func onlyLifeLogAuthorizationIsSpecificToTheRegisteredGlasses() async throws {
         defer { removePreferences() }
         let runtime = try makeRuntime()
         let g = ConnectedGlasses(runtime: runtime)
         try await g.connect()
-        await runtime.configureSpeechFixture(history: .temporaryDirectory, allow: false)
-        await grant(runtime)
-        let allowed = await runtime.state
-        #expect(allowed.speech.preferences.allowTranslation)
+        await runtime.configureSpeechFixture(history: .temporaryDirectory)
+        var choices = SpeechPreferences()
+        choices.translation = CaptionSettings(source: "de-DE", target: "fr-FR")
+        await runtime.updateSpeech(choices)
+        await runtime.allowLifeLog(true)
         for same in [true, false] {
             let next = try makeRuntime()
             let saved = Registration(
@@ -149,10 +139,9 @@ struct AudioPermissionTests {
             await next.restore(saved)
             await next.restoreSpeech()
             let restored = await next.state
-            #expect(restored.speech.preferences.allowTranslation == same)
-            #expect(restored.speech.preferences.allowAssistant == same)
-            #expect(restored.speech.preferences.allowCaptions == same)
-            #expect(restored.speech.preferences.translation.target == "fr-FR")
+            #expect(restored.lifeLog.permitted == same)
+            #expect(restored.speech.preferences == choices)
+            #expect(await next.speechCapabilities.isEmpty)
         }
     }
 }

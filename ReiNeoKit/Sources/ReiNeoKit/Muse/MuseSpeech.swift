@@ -42,26 +42,6 @@ final class MuseSpeech {
 }
 
 extension GlassesRuntime {
-    static let museVoiceKey = "muse.voiceGlasses"
-
-    public func allowMuseVoice(_ enabled: Bool) {
-        defer { publish() }
-        if enabled {
-            guard let peer = registeredPeer, device?.peer.id == peer, museLink != nil,
-                state.muse.allowed, state.account.email != nil
-            else {
-                state.muse.voiceIssue = "Sign in to RayNeo and connect Muse first."
-                return
-            }
-            defaults.set(peer.uuidString, forKey: Self.museVoiceKey)
-        } else {
-            defaults.removeObject(forKey: Self.museVoiceKey)
-            endMuseVoice(.invalid)
-        }
-        state.muse.voiceAllowed = enabled
-        state.muse.voiceIssue = nil
-    }
-
     public func stopMuseVoice() { endMuseVoice(.invalid) }
 
     func receiveMuseVoice(_ message: Muse, legacy: Bool, on link: Link) {
@@ -122,10 +102,6 @@ extension GlassesRuntime {
     }
 
     private func beginMuseVoice(_ source: MuseSpeech.Source) -> MuseSpeech? {
-        guard state.muse.voiceAllowed else {
-            rejectedMuseVoice = (source, .invalid)
-            return nil
-        }
         guard state.account.email != nil, let language = state.account.voice,
             state.info.model != nil, state.info.microphone == true, let audio
         else {

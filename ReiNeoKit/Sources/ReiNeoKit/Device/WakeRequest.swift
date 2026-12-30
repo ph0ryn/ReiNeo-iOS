@@ -101,19 +101,14 @@ extension GlassesRuntime {
         let deviceSettings = !state.info.hasSettings
         switch feature {
         case .captions, .answers:
-            let allowed =
-                feature == .captions
-                ? state.speech.preferences.permits(captionsOnly: request.captionsOnly) : state.answers.permitted
             let supported = feature == .captions ? state.info.supportsTranslation : state.info.supportsAnswers
             let checkingSupport = !supported && !state.info.hasCapabilities
             let accountMissing = state.account.email == nil || request.captionsOnly && state.account.voice == nil
-            return allowed && (deviceSettings || checkingSupport || restoringAccount && accountMissing)
+            return deviceSettings || checkingSupport || restoringAccount && accountMissing
         case .recording: return deviceSettings
         case .assistant, .lifeLog:
-            let allowed = feature == .assistant ? state.speech.preferences.allowAssistant : state.lifeLog.permitted
-            return allowed
-                && (deviceSettings
-                    || restoringAccount && (state.account.email == nil || state.account.voice == nil))
+            if feature == .lifeLog && !state.lifeLog.permitted { return false }
+            return deviceSettings || restoringAccount && (state.account.email == nil || state.account.voice == nil)
         default: return false
         }
     }

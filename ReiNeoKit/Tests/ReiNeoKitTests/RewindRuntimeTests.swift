@@ -3,26 +3,21 @@ import Testing
 
 @testable import ReiNeoKit
 
-extension GlassesRuntime {
-    func rewindFixture(_ allowed: Bool) { state.rewind.permitted = allowed }
-}
-
 struct RewindRuntimeTests {
     private let speech = SpeechRuntimeTests()
     private let wire = RewindTests()
-    private func setup(allowed: Bool = true) async throws -> ConnectedGlasses {
-        let g = try await speech.setup()
+    private func setup(signedIn: Bool = true) async throws -> ConnectedGlasses {
+        let g = try await speech.setup(signedIn: signedIn)
         try await g.receive(6, CapabilityPacket.update(["small.recall.main": "1.0.0.0"]).encoded())
-        await g.runtime.rewindFixture(allowed)
         return g
     }
 
-    @Test func previouslyCapturedSlicesAreNotSharedWithTheLiveAssistantOrForwardedBeforeConsent() async throws {
-        let g = try await setup(allowed: false)
+    @Test func previouslyCapturedSlicesRequireSignInAndAreNotSharedWithTheLiveAssistant() async throws {
+        let g = try await setup(signedIn: false)
         try await g.receive(29, wire.packet(0, [0], id: "declined").encoded)
         #expect(await g.runtime.state.rewind.phase == .idle)
         #expect(await speech.service.calls.isEmpty)
-        await g.runtime.rewindFixture(true)
+        await g.runtime.configureSpeechFixture(history: speech.folder)
         try await g.receive(13, speech.solo.encoded)
         let ai = try await speech.service.call(0)
         await ai.emit(.ready)
@@ -111,12 +106,12 @@ struct RewindRuntimeTests {
         #expect(await g.completionChanges().isEmpty)
     }
 
-    @Test func disablingRewindClosesTheFeedEvenAfterTheLastInputWasQueued() async throws {
+    @Test func stoppingRewindClosesTheFeedEvenAfterTheLastInputWasQueued() async throws {
         let g = try await setup()
         try await g.receive(29, wire.packet(0, [1], end: true).encoded)
         let last = try await speech.service.call(0)
         let job = try #require(await g.completionChanges().began.first)
-        await g.runtime.allowRewind(false)
+        await g.runtime.stopRewind()
         #expect(await g.completionChanges() == .init(ended: [job]))
         var reader = last.feed.makeAsyncIterator()
         #expect(try await reader.next() == nil)

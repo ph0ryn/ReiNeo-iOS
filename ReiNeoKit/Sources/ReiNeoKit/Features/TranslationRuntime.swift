@@ -116,7 +116,6 @@ extension GlassesRuntime {
 
     private func translationBlocker(_ settings: CaptionSettings) -> Int? {
         guard state.connection.ready, let audio else { return 2 }
-        guard state.speech.preferences.permits(captionsOnly: settings.captionsOnly) else { return 36 }
         guard state.account.email != nil, state.info.model != nil, state.info.supportsTranslation else { return 65 }
         guard state.info.microphone == true else { return 8 }
         guard settings.valid else { return 43 }
@@ -147,8 +146,7 @@ extension GlassesRuntime {
         case 11, 28: "Open the temples of your glasses to start \(feature)."
         case 16: "Wait until the call ends to start \(feature)."
         case 33: "End Conversation Assist before starting \(feature)."
-        case 36:
-            captionsOnly ? "Allow Live Captions in Speech settings." : "Allow Live Translation in Speech settings."
+        case 36: "Your glasses declined the request to start \(feature)."
         case 42: "The glasses haven’t confirmed support for \(feature)."
         case 43: captionsOnly ? "Choose a voice language in Settings." : "Choose a supported pair of languages."
         case 65:

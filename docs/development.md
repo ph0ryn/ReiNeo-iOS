@@ -35,7 +35,7 @@ xcodebuild -project ReiNeo.xcodeproj -scheme ReiNeo \
 
 1. 「Glasses」→「Find Nearby Glasses」でグラスを選ぶ。iOS のペアリングが求められたら表示された機器を確認する。登録済みの場合はグラスを開いて「Connection Details」で接続を確認する。
 2. 「Settings」→「RayNeo Account」を開く。クライアント設定が同梱されていない旨の表示がある場合は、[ビルドと署名](#ビルドと署名)の手順で設定を追加してビルドし直す。
-3. メールアドレスとパスワードでログインし、「Voice Language」で認識言語を選ぶ。音声を RayNeo に送信する場合は「Live Translation」「Live Captions」「AI Assistant」「Conversation Assist」「Live Rewind」「Life Log」で個別に許可する。iPhone に保存する録音はログインせずに使える。
+3. メールアドレスとパスワードでログインし、「Voice Language」で認識言語を選ぶ。グラスのマイクをオンにして、使いたい機能を開始する。「Life Log」は別途「Allow Transcription」を有効にする。iPhone に保存する録音はログインせずに使える。
 4. 設定変更後はグラスからの読み戻しを待つ。確認できない場合は「Refresh」で状態を取得し直し、意図した値か確認する。
 
 ### ロック中の BLE 自動復元を確認する
@@ -53,10 +53,10 @@ xcodebuild -project ReiNeo.xcodeproj -scheme ReiNeo \
 
 ## Muse の接続
 
-1. 対応機を接続し、「Settings」→「Muse」で通信先を確認して「Allow Muse Link」を許可する。グラスが報告する「SDK Token」と「Muse App」の状態を確認する。
+1. 登録済みの対応機を接続し、「Settings」→「Muse」で「iPhone Relay」と、グラスが報告する「SDK Token」「Muse App」の状態を確認する。
 2. トークンが未設定なら「Enter SDK Token」から本人の [Muse SDK トークン](https://gadgets.muse.ai/settings/sdk-tokens)を入力して保存する。既存のトークンはそのまま使える。入力内容は ReiNeo に保存しない。
 3. 未ペアリングなら「Start Pairing」を押す。Muse アプリの「Settings」→「Devices」で該当する「MuseGadget」を追加する。ネットワーク選択では「RayNeo Phone Network」を選ぶ。ReiNeo に戻り「Paired」を確認する。解除は Muse アプリで行う。
-4. 音声入力も使う場合は、RayNeo アカウントと「Voice Language」を確認し、「Allow Voice Input」を許可する。
+4. 音声入力も使う場合は、RayNeo へのサインインと「Voice Language」を確認し、グラスから入力を開始する。
 
 ## 徒歩経路の準備
 

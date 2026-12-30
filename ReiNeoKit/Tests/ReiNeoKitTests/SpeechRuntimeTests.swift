@@ -36,12 +36,10 @@ actor SpeechService {
 }
 
 extension GlassesRuntime {
-    func configureSpeechFixture(history: URL, allow: Bool = true) {
+    func configureSpeechFixture(history: URL) {
         historyDirectory = history
         state.account.email = "owner@example.net"
         state.account.voiceOverride = "ja-JP"
-        state.speech.preferences.allowTranslation = allow
-        state.speech.preferences.allowAssistant = allow
     }
 
     fileprivate func advanceDeliveryTimeout() {
@@ -207,9 +205,9 @@ struct SpeechRuntimeTests {
         #expect(await g.runtime.state.speech.translation == nil)
     }
 
-    func setup(allow: Bool = true) async throws -> ConnectedGlasses {
+    func setup(signedIn: Bool = true) async throws -> ConnectedGlasses {
         let glasses = ConnectedGlasses(runtime: GlassesRuntime(voice: service.client))
-        await glasses.runtime.configureSpeechFixture(history: folder, allow: allow)
+        if signedIn { await glasses.runtime.configureSpeechFixture(history: folder) }
         try await glasses.connect()
         try await glasses.receive(
             6, CapabilityPacket.response("OK", ["small.aisubtitle.segment": "1.4.0.1"]).encoded())
@@ -465,8 +463,8 @@ struct SpeechRuntimeTests {
         await g.runtime.stopTranslation()
     }
 
-    @Test func noOptInOrSourceMeansNoVoiceConnectionAndMicRevocationEndsBothSessions() async throws {
-        let g = try await setup(allow: false)
+    @Test func missingAccountOrSourceBlocksVoiceAndMicRevocationEndsBothSessions() async throws {
+        let g = try await setup(signedIn: false)
         try await g.receive(19, start.encoded)
         try await g.receive(13, solo.encoded)
         #expect(await g.runtime.state.speech.translation == nil)

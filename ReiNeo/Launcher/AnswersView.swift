@@ -18,7 +18,6 @@ extension AnswersState.Phase {
 
 struct AnswersView: View {
     @Environment(GlassesModel.self) private var model
-    @State private var consent = false
     private var state: AnswersState { model.state.answers }
     private var signedIn: Bool { model.state.account.email != nil }
 
@@ -75,39 +74,20 @@ struct AnswersView: View {
                 Text("Conversation")
             } footer: {
                 Text("Choose Group for a conversation around you, or In Front for a person facing you.")
+                Text("Conversation Assist sends audio from your glasses to RayNeo for suggested answers, even while iPhone is locked.")
             }
             .disabled(![.idle, .listening, .paused].contains(state.phase))
-            Section {
-                Toggle(
-                    "Allow Conversation Assist",
-                    isOn: Binding(
-                        get: { state.permitted },
-                        set: { enabled in
-                            if enabled { consent = true } else { Task { await model.runtime.allowAnswers(false) } }
-                        })
-                )
-                .disabled(!state.permitted && (!model.connected || !signedIn))
-                .accessibilityIdentifier("allow-answers")
-                if !signedIn { NavigationLink("Sign In to RayNeo") { AccountView() } }
-                if model.connected, model.info.microphone == false {
-                    NavigationLink("Microphone & Voice Wake") { PrivacyView() }
+            if !signedIn || model.info.microphone == false {
+                Section {
+                    if !signedIn { NavigationLink("Sign In to RayNeo") { AccountView() } }
+                    if model.info.microphone == false {
+                        NavigationLink("Microphone & Voice Wake") { PrivacyView() }
+                    }
                 }
-            } footer: {
-                Text(
-                    "When you start a conversation, ReiNeo sends audio from these glasses to RayNeo for suggested answers, even while iPhone is locked."
-                )
             }
         }
         .navigationTitle("Conversation Assist")
         .navigationBarTitleDisplayMode(.inline)
-        .alert("Allow Conversation Assist?", isPresented: $consent) {
-            Button("Cancel", role: .cancel) {}
-            Button("Allow") { Task { await model.runtime.allowAnswers(true) } }
-        } message: {
-            Text(
-                "Conversations started from these glasses or this iPhone send live audio to RayNeo. Make sure everyone agrees before you start."
-            )
-        }
     }
 
     private func setting<T>(_ key: WritableKeyPath<AnswerSettings, T>) -> Binding<T> {

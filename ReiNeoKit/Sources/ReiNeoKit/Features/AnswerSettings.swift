@@ -6,7 +6,6 @@ public struct AnswersState: Equatable, Sendable {
     }
     public internal(set) var phase: Phase = .idle
     public internal(set) var settings = AnswerSettings(language: "ja-JP")
-    public internal(set) var permitted = false
     public internal(set) var id: String?
     public internal(set) var replacesTranslation = false
     public internal(set) var issue: String?
@@ -24,11 +23,6 @@ extension GlassesInfo {
 
 extension GlassesRuntime {
     private static let answerSettingsKey = "answers.settings"
-    private static let answerPeerKey = "answers.authorizedGlasses"
-
-    func restoreAnswerPermission(for peer: UUID) {
-        state.answers.permitted = defaults.string(forKey: Self.answerPeerKey) == peer.uuidString
-    }
 
     func restoreAnswerSettings() {
         guard let bytes = defaults.data(forKey: Self.answerSettingsKey) else { return }
@@ -37,27 +31,8 @@ extension GlassesRuntime {
             guard settings.valid else { throw WireError.malformed }
             state.answers.settings = settings
         } catch {
-            defaults.removeObject(forKey: Self.answerPeerKey)
-            answerIssue("Review your Conversation Assist settings before enabling it again.")
+            answerIssue("Couldn’t load Conversation Assist settings. Review your language and display options.")
         }
-    }
-
-    public func allowAnswers(_ allowed: Bool) {
-        if allowed {
-            guard let id = device?.peer.id, state.connection.ready, state.account.email != nil else {
-                answerIssue("Connect your glasses and sign in to RayNeo first.")
-                return
-            }
-            defaults.set(id.uuidString, forKey: Self.answerPeerKey)
-        } else {
-            defaults.removeObject(forKey: Self.answerPeerKey)
-            endAnswers(reason: 14)
-            cancelWake(.answers)
-        }
-        state.answers.permitted = allowed
-        state.answers.issue = nil
-        announceCapabilities()
-        publish()
     }
 
     public func updateAnswers(_ settings: AnswerSettings) {
@@ -107,8 +82,8 @@ extension GlassesRuntime {
 
     var answersBlocker: (code: Int, message: String)? {
         guard state.connection.ready else { return (2, "Connect your glasses first.") }
-        guard state.answers.permitted, state.account.email != nil else {
-            return (8, "Sign in to RayNeo and allow Conversation Assist.")
+        guard state.account.email != nil else {
+            return (8, "Sign in to RayNeo to use Conversation Assist.")
         }
         guard state.info.microphone == true else { return (8, "Allow microphone access on your glasses first.") }
         guard state.info.model != nil, state.info.supportsAnswers else {

@@ -7,8 +7,6 @@ public struct MuseState: Equatable, Sendable {
         case pairing(Bool)
     }
 
-    public internal(set) var allowed = false
-    public internal(set) var voiceAllowed = false
     public internal(set) var voice: Voice = .idle
     public internal(set) var voiceIssue: String?
     public internal(set) var ready = false
@@ -40,45 +38,12 @@ final class MuseLink {
 }
 
 extension GlassesRuntime {
-    private static let musePeerKey = "muse.authorizedGlasses"
-
-    func restoreMuse(for peer: UUID) {
-        state.muse.allowed = defaults.string(forKey: Self.musePeerKey) == peer.uuidString
-        state.muse.voiceAllowed =
-            state.muse.allowed && defaults.string(forKey: Self.museVoiceKey) == peer.uuidString
-    }
-
-    public func allowMuse(_ allowed: Bool) {
-        defer { publish() }
-        if allowed {
-            guard let device, device.isReady, device.peer.id == registeredPeer, state.info.supportsMuse else {
-                state.muse.issue = "Connect glasses that support Muse first."
-                return
-            }
-            defaults.set(device.peer.id.uuidString, forKey: Self.musePeerKey)
-            state.muse.allowed = true
-            activateMuseIfAllowed()
-        } else {
-            defaults.removeObject(forKey: Self.musePeerKey)
-            allowMuseVoice(false)
-            if museLink != nil {
-                if state.muse.pairingMode == true || state.muse.pending == .pairing(true) {
-                    sendMuse(.pairing(false))
-                }
-                sendMuse(.enabled(false))
-            }
-            state.muse.allowed = false
-            disconnectMuse()
-        }
-        announceCapabilities()
-    }
-
-    func activateMuseIfAllowed() {
+    func updateMuseLink() {
         if museLink != nil && !state.info.supportsMuse {
             disconnectMuse()
             return
         }
-        guard state.muse.allowed, state.info.supportsMuse, state.connection.ready,
+        guard state.info.supportsMuse, state.connection.ready,
             registeredPeer == device?.peer.id, museLink == nil
         else { return }
         let link = MuseLink()
@@ -169,7 +134,7 @@ extension GlassesRuntime {
         rejectedMuseVoice = nil
         closeMuseStreams()
         museLink = nil
-        state.muse = MuseState(allowed: state.muse.allowed, voiceAllowed: state.muse.voiceAllowed)
+        state.muse = MuseState()
     }
 
     var preferredMuseLink: Link { state.mfiVerified ? .mfi : .ble }
@@ -188,7 +153,6 @@ extension GlassesRuntime {
     }
 
     func receiveMuse(_ message: Muse, on link: Link) {
-        guard state.muse.allowed else { return }
         guard museLink != nil else {
             if case .ready(let ready) = message { pendingMuseReady = ready ? link : nil }
             return

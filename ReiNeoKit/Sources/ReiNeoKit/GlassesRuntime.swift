@@ -122,9 +122,6 @@ public actor GlassesRuntime {
     func restore(_ saved: Registration, allowMigration: Bool = false) {
         registration = saved
         restoreLifeLog(for: saved.id)
-        restoreAnswerPermission(for: saved.id)
-        restoreRewind(for: saved.id)
-        restoreMuse(for: saved.id)
         restoreSystemSetup(saved, allowMigration: allowMigration)
         if saved.confirmed {
             reconnect()

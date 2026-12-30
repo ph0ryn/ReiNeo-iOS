@@ -86,7 +86,6 @@ final class AssistantSession {
 
 extension GlassesRuntime {
     private var assistantBlocker: String? {
-        guard state.speech.preferences.allowAssistant else { return "Allow AI Assistant in Speech settings." }
         guard state.account.email != nil else { return "Sign in to RayNeo to use the assistant." }
         guard state.account.voice != nil else { return "Choose a voice language in Settings." }
         guard state.info.microphone == true else { return "Allow microphone access on your glasses." }

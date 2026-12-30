@@ -44,9 +44,6 @@ extension GlassesState {
         guard account.email != nil else { return .blocked("Sign in to RayNeo to use \(title).") }
         guard connection.ready else { return .blocked("Connect your glasses to use \(title).") }
         if captionsOnly && account.voice == nil { return .blocked("Choose a voice language.") }
-        guard speech.preferences.permits(captionsOnly: captionsOnly) else {
-            return .blocked("Turn on Allow \(title) to get started.")
-        }
         guard info.model != nil, info.supportsTranslation else {
             return .blocked("Waiting for \(title) support from your glasses.")
         }
@@ -63,7 +60,6 @@ extension GlassesState {
         }
         guard account.email != nil else { return .blocked("Sign in to RayNeo to get suggested answers.") }
         guard connection.ready else { return .blocked("Connect your glasses to start a conversation.") }
-        guard answers.permitted else { return .blocked("Turn on Allow Conversation Assist.") }
         guard info.model != nil, info.supportsAnswers else {
             return .blocked("Waiting for your glasses to confirm support.")
         }

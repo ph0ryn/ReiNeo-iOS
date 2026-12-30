@@ -190,7 +190,10 @@ struct LauncherCard: View {
                         Task { await model.runtime.stopMuseVoice() }
                     }
                 } else {
-                    MuseLinkControl(compact: true)
+                    action("Refresh", "arrow.clockwise") {
+                        Task { await model.runtime.refreshMuse() }
+                    }
+                    .disabled(!model.info.supportsMuse || state.muse.pending != nil)
                 }
             default: EmptyView()
             }

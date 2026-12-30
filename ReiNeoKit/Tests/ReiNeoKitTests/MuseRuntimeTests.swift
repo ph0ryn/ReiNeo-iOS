@@ -83,27 +83,23 @@ struct MuseRuntimeTests {
 
     func cleanup() { UserDefaults.standard.removePersistentDomain(forName: suite) }
 
-    func setup(allow: Bool = true, service: SpeechService = SpeechService()) async throws -> ConnectedGlasses {
+    func setup(service: SpeechService = SpeechService()) async throws -> ConnectedGlasses {
         let g = try ConnectedGlasses(runtime: runtime(service))
         try await g.connect()
         try await g.receive(6, CapabilityPacket.response("OK", caps).encoded())
-        if allow {
-            await g.runtime.allowMuse(true)
-            try await g.muse(.ready(true))
-            _ = try await g.outgoingMuse()
-        }
+        try await g.muse(.ready(true))
+        _ = try await g.outgoingMuse()
         return g
     }
 
-    @Test func onlyTheAuthorizedPairCanStartTheRelayEvenAcrossColdLaunch() async throws {
+    @Test func relayStartsAfterSupportIsConfirmedAndAcceptsReadyInEitherOrder() async throws {
         defer { cleanup() }
-        let g = try await setup(allow: false)
-        try await g.muse(.ready(true))
+        let g = try ConnectedGlasses(runtime: runtime())
+        try await g.connect()
         try await g.muse(start)
-        let disabled = try await g.outgoingMuse()
-        #expect(!disabled.map(\.packet).contains(.readyAck))
+        #expect(try await g.outgoingMuse().isEmpty)
         #expect(stream.services.withLock { $0.isEmpty })
-        await g.runtime.allowMuse(true)
+        try await g.receive(6, CapabilityPacket.response("OK", caps).encoded())
         #expect(await g.runtime.appCapabilities["app.muse.main"] == "1.0.0.0")
         let enabled = try await g.outgoingMuse()
         #expect(enabled.map(\.packet).contains(.enabled(true)))
@@ -116,13 +112,10 @@ struct MuseRuntimeTests {
         let restored = try await same.outgoingMuse()
         #expect(restored.map(\.packet).contains(.enabled(true)))
         #expect(restored.map(\.packet).contains(.readyAck))
-        let another = try await setup(allow: false)
-        #expect(await !another.runtime.state.muse.allowed)
-        #expect(await another.runtime.appCapabilities["app.muse.main"] == nil)
-        await same.runtime.allowMuse(false)
-        let next = try ConnectedGlasses(runtime: runtime(), peer: g.peer)
-        try await next.connect()
-        #expect(await !next.runtime.state.muse.allowed)
+        #expect(await same.runtime.state.muse.ready)
+        #expect(stream.services.withLock { $0.isEmpty })
+        try await same.receive(6, CapabilityPacket.response("OK", [:]).encoded())
+        #expect(await !same.runtime.state.muse.ready)
     }
 
     @Test func setupDistinguishesStoredTokenPairingAndCurrentRelayReadiness() async throws {
@@ -160,7 +153,6 @@ struct MuseRuntimeTests {
         #expect(await g.runtime.state.diagnostics.allSatisfy { !$0.message.contains(token) })
         let contents = UserDefaults(suiteName: suite)?.persistentDomain(forName: suite)
         #expect(!String(describing: contents).contains(token))
-        await g.runtime.allowMuse(false)
     }
 
     @Test func bleWindowWaitsForTransportAcknowledgmentAndDefersCloseUntilTheLastChunk() async throws {
@@ -187,7 +179,6 @@ struct MuseRuntimeTests {
         try await acknowledge(last.frame)
         #expect(try await g.outgoingMuse(waitFor: 1).map(\.packet) == [.close(14, 0)])
         #expect(await g.runtime.state.muse.openStreams == 0)
-        await g.runtime.allowMuse(false)
     }
 
     @Test func mfiWritesWaitForOSCompletionAndAStaleReceiptCannotReleaseAnotherChunk() async throws {
@@ -213,7 +204,6 @@ struct MuseRuntimeTests {
         #expect(stream.cancelled.withLock { $0 })
         #expect(await g.runtime.state.connection.ready)
         #expect(try await g.outgoingMuse().map(\.packet) == [.error(14, 2)])
-        await g.runtime.allowMuse(false)
     }
 
     @Test func closingABlockedStreamReleasesTheBLEWindowForAnIndependentConnection() async throws {
@@ -223,7 +213,6 @@ struct MuseRuntimeTests {
         let g = try ConnectedGlasses(runtime: runtime(connector: connector))
         try await g.connect()
         try await g.receive(6, CapabilityPacket.response("OK", caps).encoded())
-        await g.runtime.allowMuse(true)
         try await g.muse(.ready(true))
         _ = try await g.outgoingMuse()
         try await g.muse(start)
@@ -237,7 +226,7 @@ struct MuseRuntimeTests {
         #expect(try await g.outgoingMuse(waitFor: 1).map(\.packet) == [.data(15, 1, Data([1]))])
         #expect(stream.cancelled.withLock { $0 })
         #expect(!next.cancelled.withLock { $0 })
-        await g.runtime.allowMuse(false)
+        await g.runtime.handle(.closed(g.id, "Transport lost"))
         #expect(next.cancelled.withLock { $0 })
         #expect(await g.runtime.state.muse.openStreams == 0)
     }
@@ -257,7 +246,6 @@ struct MuseRuntimeTests {
         let g = try ConnectedGlasses(runtime: runtime(connector: connector))
         try await g.connect()
         try await g.receive(6, CapabilityPacket.response("OK", caps).encoded())
-        await g.runtime.allowMuse(true)
         try await g.muse(.ready(true))
         _ = try await g.outgoingMuse()
         try await g.muse(start)
@@ -274,7 +262,6 @@ struct MuseRuntimeTests {
         await g.runtime.handle(.closed(g.id, "Transport lost"))
         #expect(newer.cancelled.withLock { $0 })
         #expect(await g.runtime.state.muse.openStreams == 0)
-        #expect(await g.runtime.state.muse.allowed)
         #expect(await !g.runtime.state.muse.ready)
     }
 
@@ -287,7 +274,6 @@ struct MuseRuntimeTests {
         let g = try ConnectedGlasses(runtime: runtime(connector: connector))
         try await g.connect()
         try await g.receive(6, CapabilityPacket.response("OK", caps).encoded())
-        await g.runtime.allowMuse(true)
         try await g.muse(.ready(true))
         _ = try await g.outgoingMuse()
         try await g.muse(start)
@@ -303,7 +289,6 @@ struct MuseRuntimeTests {
         #expect(await !g.runtime.state.muse.ready)
         try await g.muse(.ready(true))
         #expect(try await g.outgoingMuse().map(\.packet) == [.readyAck])
-        await g.runtime.allowMuse(false)
     }
 
     @Test func unknownEndpointGetsAnExplicitRefusalAndValidStreamsRejectGaps() async throws {
@@ -329,6 +314,5 @@ struct MuseRuntimeTests {
         #expect(stream.cancelled.withLock { $0 })
         #expect(await g.runtime.state.muse.openStreams == 0)
         #expect(await g.runtime.state.connection.ready)
-        await g.runtime.allowMuse(false)
     }
 }

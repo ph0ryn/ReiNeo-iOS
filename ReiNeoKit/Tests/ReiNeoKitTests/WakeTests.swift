@@ -16,9 +16,9 @@ struct WakeTests {
     private let support = CapabilityPacket.response("OK", ["small.aisubtitle.segment": "1.4.0.1"])
     private let recall = CapabilityPacket.response("OK", ["small.recall.main": "1.0.0.0"])
 
-    private func begin() async throws -> ConnectedGlasses {
+    private func begin(signedIn: Bool = true) async throws -> ConnectedGlasses {
         let g = ConnectedGlasses(runtime: GlassesRuntime(voice: speech.service.client))
-        await g.runtime.configureSpeechFixture(history: speech.folder)
+        if signedIn { await g.runtime.configureSpeechFixture(history: speech.folder) }
         try await g.open()
         return g
     }
@@ -26,7 +26,6 @@ struct WakeTests {
     @Test func restoredRewindWaitsForTheSameGlassesAndOrdersItsBufferedPackets() async throws {
         let g = try await begin()
         let wire = RewindTests()
-        await g.runtime.rewindFixture(true)
         await g.runtime.handle(.accessory(g.id, .connected("fixture")))
         try await g.receive(29, wire.packet(1, [2], end: true).encoded, on: .mfi)
         try await g.authenticate()
@@ -50,7 +49,6 @@ struct WakeTests {
     @Test func aRewindBurstDuringAuthenticationDoesNotDisplaceStartupReportsOrDisconnectBLE() async throws {
         let g = try await begin()
         let wire = RewindTests()
-        await g.runtime.rewindFixture(true)
         try await g.receive(6, recall.encoded())
         for number in 0..<160 {
             try await g.receive(29, wire.packet(number, [UInt8(number)], end: number == 159).encoded)
@@ -81,7 +79,6 @@ struct WakeTests {
             return try Frame(number: UInt16(number), bus: 29, payload: packet.encoded).encode()
         }
         var g = try await begin()
-        await g.runtime.rewindFixture(true)
         g.inputTime = .now
         try await g.receive(6, recall.encoded())
         try await g.receive(15, speech.settings.encoded)
@@ -113,19 +110,18 @@ struct WakeTests {
         #expect(await g.runtime.state.info.model != nil)
     }
 
-    @Test(arguments: ["denied", "revoked", "lost"])
-    func earlyRewindRequiresPermissionAndItsOriginalConnection(_ condition: String) async throws {
-        let g = try await begin()
+    @Test(arguments: ["signedOut", "micOff", "lost"])
+    func earlyRewindRequiresAnAccountMicrophoneAndOriginalConnection(_ condition: String) async throws {
+        let g = try await begin(signedIn: condition != "signedOut")
         let wire = RewindTests()
-        await g.runtime.rewindFixture(condition != "denied")
         await g.runtime.handle(.accessory(g.id, .connected("fixture")))
         for number in 0..<160 {
             try await g.receive(29, wire.packet(number, [1], end: number == 159).encoded, on: .mfi)
         }
-        if condition == "revoked" { await g.runtime.allowRewind(false) }
         if condition == "lost" { await g.runtime.handle(.accessory(g.id, .disconnected)) }
         try await g.authenticate()
-        try await g.receive(15, speech.settings.encoded)
+        let disabled = Message(type: 4, text: #"{"generalSettings":{"privacyConfig":{"mic_switch":0}}}"#)
+        try await g.receive(15, (condition == "micOff" ? disabled : speech.settings).encoded)
         try await g.receive(6, recall.encoded())
         #expect(await speech.service.calls.isEmpty)
         #expect(await g.runtime.state.rewind.phase == .idle)
@@ -145,7 +141,6 @@ struct WakeTests {
 
     @Test func rewindCanWaitForAccountRestoreIndependentlyOfTheDeviceReports() async throws {
         let g = try await begin()
-        await g.runtime.rewindFixture(true)
         await g.runtime.simulateVoiceLanguageRestore(nil)
         try await g.authenticate()
         try await g.receive(15, speech.settings.encoded)
@@ -160,17 +155,16 @@ struct WakeTests {
         await g.runtime.stopRewind()
     }
 
-    @Test(arguments: ["expired", "revoked", "exit", "unsupported", "disconnected"])
+    @Test(arguments: ["expired", "stop", "exit", "unsupported", "disconnected"])
     func aCanceledOrIneligibleRewindNeverStartsWhenReportsArrive(_ reason: String) async throws {
         let g = try await begin()
-        await g.runtime.rewindFixture(true)
         try await g.authenticate()
         let packet = try RewindTests().packet(0, [1], end: true)
         try await g.receive(29, packet.encoded)
         #expect(await g.runtime.state.rewind.phase == .receiving)
         switch reason {
         case "expired": await g.runtime.drainWakes(now: .now.advanced(by: .seconds(6)))
-        case "revoked": await g.runtime.allowRewind(false)
+        case "stop": await g.runtime.stopRewind()
         case "exit": try await g.receive(29, Message(type: 4, text: #"{"id":"r"}"#).encoded)
         case "unsupported": try await g.receive(6, support.encoded())
         case "disconnected": await g.runtime.handle(.closed(g.id, "Disconnected"))

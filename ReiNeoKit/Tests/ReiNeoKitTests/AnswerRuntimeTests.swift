@@ -3,13 +3,6 @@ import Testing
 
 @testable import ReiNeoKit
 
-extension GlassesRuntime {
-    func answerFixture(permitted: Bool) {
-        state.answers.permitted = permitted
-        state.answers.settings = AnswerSettings(language: "ja-JP")
-    }
-}
-
 struct AnswerRuntimeTests {
     let fixture = SpeechRuntimeTests()
     private let capabilities = CapabilityPacket.response(
@@ -21,19 +14,18 @@ struct AnswerRuntimeTests {
     private let sync = Message(type: 11, text: #"{"sid":"chat","state":"paused"}"#)
     private let input = Message(type: 4, text: #"{"sid":"chat","seq":1}"#, data: Data([42]))
 
-    private func setup(_ permitted: Bool = true) async throws -> ConnectedGlasses {
-        let g = try await fixture.setup()
-        await g.runtime.answerFixture(permitted: permitted)
+    private func setup(signedIn: Bool = true) async throws -> ConnectedGlasses {
+        let g = try await fixture.setup(signedIn: signedIn)
         try await g.receive(6, capabilities.encoded())
         return g
     }
 
-    @Test func onlyAuthorizedStartsOwnTheInputAndStaleControlDoesNothing() async throws {
-        let g = try await setup(false)
+    @Test func conversationRequiresSignInAndIgnoresStaleControl() async throws {
+        let g = try await setup(signedIn: false)
         try await g.receive(23, start.encoded)
         #expect(await g.runtime.state.answers.phase == .idle)
         #expect(await g.runtime.speechCapabilities["app.conversationassist.main"] == nil)
-        await g.runtime.answerFixture(permitted: true)
+        await g.runtime.configureSpeechFixture(history: fixture.folder)
         #expect(await g.runtime.speechCapabilities["app.conversationassist.main"] == "1.0.0.1")
         try await g.receive(23, start.encoded)
         let first = try await fixture.service.call(0)
@@ -51,7 +43,7 @@ struct AnswerRuntimeTests {
         #expect(await g.runtime.state.answers.answer == "Here.")
         var iterator = first.feed.makeAsyncIterator()
         #expect(try await iterator.next() == Data([42]))
-        await g.runtime.allowAnswers(false)
+        await g.runtime.stopAnswers()
         #expect(try await iterator.next() == nil)
         #expect(await g.runtime.state.answers.phase == .idle)
         await first.emit(.hint(.init(id: "b", question: "Later", final: true)))
@@ -147,7 +139,6 @@ struct AnswerRuntimeTests {
         await g.runtime.handle(.closed(g.id, "Closed"))
         let other = ConnectedGlasses(runtime: g.runtime)
         try await other.connect()
-        await other.runtime.answerFixture(permitted: true)
         try await other.receive(6, capabilities.encoded())
         try await other.receive(15, fixture.settings.encoded)
         try await other.receive(23, sync.encoded)

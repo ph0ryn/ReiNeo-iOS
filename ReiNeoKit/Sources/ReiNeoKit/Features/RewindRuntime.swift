@@ -2,7 +2,6 @@ import Foundation
 
 public struct RewindState: Equatable, Sendable {
     public enum Phase: Equatable, Sendable { case idle, receiving, connecting, transcribing }
-    public internal(set) var permitted = false
     public internal(set) var phase: Phase = .idle
     public internal(set) var text = ""
     public internal(set) var issue: String?
@@ -29,31 +28,6 @@ final class RewindSession {
 }
 
 extension GlassesRuntime {
-    private static let rewindKey = "rewind.authorizedGlasses"
-
-    func restoreRewind(for peer: UUID) {
-        state.rewind.permitted = defaults.string(forKey: Self.rewindKey) == peer.uuidString
-    }
-
-    public func allowRewind(_ enabled: Bool) {
-        if enabled {
-            guard let id = device?.peer.id, state.connection.ready, state.info.supportsRewind,
-                state.account.email != nil
-            else {
-                state.rewind.issue = "Sign in and connect glasses with Live Rewind support."
-                publish()
-                return
-            }
-            defaults.set(id.uuidString, forKey: Self.rewindKey)
-        } else {
-            defaults.removeObject(forKey: Self.rewindKey)
-            endRewind(.unavailable)
-        }
-        state.rewind.permitted = enabled
-        state.rewind.issue = nil
-        publish()
-    }
-
     public func stopRewind() { endRewind(.unavailable) }
 
     func receiveRewind(_ message: Message, on link: Link) throws {
@@ -90,12 +64,12 @@ extension GlassesRuntime {
         }
         let accountReady = state.account.email != nil && state.account.voice != nil
         let deviceReady = state.info.microphone == true && state.info.model != nil
-        guard state.rewind.permitted, accountReady || restoringAccount,
+        guard accountReady || restoringAccount,
             deviceReady || (!state.info.hasSettings && state.info.microphone != false),
             state.info.supportsRewind || !state.info.hasCapabilities
         else {
             endRewind(.unavailable)
-            state.rewind.issue = "Check Live Rewind permission, your voice language and microphone access."
+            state.rewind.issue = "Check your RayNeo account, voice language and glasses microphone."
             return
         }
         var packets: [RewindPacket] = []
@@ -172,7 +146,7 @@ extension GlassesRuntime {
     }
 
     private func rewindEvent(_ event: VoiceEvent, _ token: UUID) {
-        guard let session = rewind, session.token == token, state.rewind.permitted else { return }
+        guard let session = rewind, session.token == token else { return }
         do {
             switch event {
             case .ready:
@@ -208,8 +182,7 @@ extension GlassesRuntime {
             let packet = try RewindPacket(Message(decoding: frame.payload))
             guard !completedRewinds.contains(packet.id) else { return }
             rememberRewind(packet.id)
-            let reason: RewindFailure = state.rewind.permitted ? .overflow : .unavailable
-            sendSpeech(29, on: link, try reason.message(packet.id))
+            sendSpeech(29, on: link, try RewindFailure.overflow.message(packet.id))
             state.rewind.issue = "Live Rewind couldn’t buffer the full clip while connecting."
         } catch {
             log("Dropped an invalid Live Rewind request during connection")

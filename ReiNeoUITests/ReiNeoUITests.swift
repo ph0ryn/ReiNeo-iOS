@@ -104,7 +104,7 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertFalse(row.exists)
     }
 
-    func testOfflineCaptionsOfferOneLanguageAndCannotUseTranslationConsent() {
+    func testOfflineCaptionsOfferOneLanguageAndDisplayOptions() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
@@ -113,11 +113,9 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertTrue(captions.waitForExistence(timeout: 3))
         captions.tap()
         XCTAssertTrue(app.navigationBars["Live Captions"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.switches["allow-captions"].exists)
+        XCTAssertFalse(app.switches.matching(NSPredicate(format: "label BEGINSWITH %@", "Allow")).firstMatch.exists)
         XCTAssertTrue(app.switches["captions-interim-text"].isEnabled)
         XCTAssertTrue(app.buttons["sound-pickup"].exists)
-        XCTAssertFalse(app.switches["allow-captions"].isEnabled)
-        XCTAssertFalse(app.switches["allow-translation"].exists)
         XCTAssertFalse(app.buttons["swap-languages"].exists)
         XCTAssertTrue(app.buttons["start-captions"].exists)
         XCTAssertFalse(app.buttons["start-captions"].isEnabled)
@@ -140,7 +138,7 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertFalse(app.buttons["replace-schedule"].exists)
     }
 
-    func testMuseRequiresGlassesAndSeparateVoiceAccess() {
+    func testMuseShowsConnectionAndSignInOptionsOffline() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
@@ -150,10 +148,8 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertTrue(muse.waitForExistence(timeout: 3))
         muse.tap()
         XCTAssertTrue(app.navigationBars["Muse"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.switches["allow-muse"].exists)
-        XCTAssertFalse(app.switches["allow-muse"].isEnabled)
-        XCTAssertTrue(app.switches["muse-voice"].exists)
-        XCTAssertFalse(app.switches["muse-voice"].isEnabled)
+        XCTAssertFalse(app.switches.firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["Connect your glasses to set up Muse."].exists)
         XCTAssertTrue(app.buttons["Sign In to RayNeo"].exists)
         XCTAssertEqual(app.secureTextFields.count, 0)
         app.buttons["Sign In to RayNeo"].tap()
@@ -170,12 +166,11 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertTrue(rewind.waitForExistence(timeout: 3))
         rewind.tap()
         XCTAssertTrue(app.navigationBars["Live Rewind"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.switches["allow-rewind"].exists)
-        XCTAssertFalse(app.switches["allow-rewind"].isEnabled)
+        XCTAssertFalse(app.switches.firstMatch.exists)
         XCTAssertTrue(app.buttons["Sign In to RayNeo"].exists)
     }
 
-    func testConversationAssistOptionsAreAvailableOfflineWithoutAuthorizingAudio() {
+    func testConversationAssistOptionsAreAvailableOfflineWithoutStartingAudio() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
@@ -184,7 +179,8 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertTrue(assist.waitForExistence(timeout: 3))
         assist.tap()
         XCTAssertTrue(app.navigationBars["Conversation Assist"].waitForExistence(timeout: 3))
-        XCTAssertFalse(app.switches["allow-answers"].isEnabled)
+        XCTAssertFalse(app.switches.firstMatch.exists)
+        XCTAssertTrue(app.buttons["Sign In to RayNeo"].exists)
         XCTAssertFalse(app.buttons["start-answers"].isEnabled)
         app.buttons["answers-language"].tap()
         XCTAssertTrue(app.staticTexts["Japanese (Japan)"].waitForExistence(timeout: 3))
@@ -273,15 +269,13 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertNotEqual(source.value as? String, original)
         swap.tap()
         XCTAssertEqual(source.value as? String, original)
-        XCTAssertTrue(app.switches["allow-translation"].exists)
+        XCTAssertFalse(app.switches.matching(NSPredicate(format: "label BEGINSWITH %@", "Allow")).firstMatch.exists)
         XCTAssertTrue(app.switches["translation-interim-text"].isEnabled)
-        XCTAssertFalse(app.switches["allow-translation"].isEnabled)
         XCTAssertFalse(app.buttons["start-translation"].isEnabled)
         app.navigationBars.buttons.firstMatch.tap()
         app.buttons["assistant"].tap()
         XCTAssertTrue(app.navigationBars["AI Assistant"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.switches["allow-assistant"].exists)
-        XCTAssertFalse(app.switches["allow-assistant"].isEnabled)
+        XCTAssertFalse(app.switches.firstMatch.exists)
         XCTAssertTrue(app.buttons["Sign In to RayNeo"].exists)
     }
 

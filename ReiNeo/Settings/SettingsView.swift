@@ -207,7 +207,7 @@ struct SettingsView: View {
         case .muse:
             link(
                 item, "bubble.left.fill", .purple, "muse",
-                value: model.state.muse.allowed ? model.state.muse.summary : nil
+                value: model.info.supportsMuse ? model.state.muse.summary : nil
             ) { MuseView() }
         case .display:
             link(item, "sun.max.fill", .blue, "display") { DisplayView() }
