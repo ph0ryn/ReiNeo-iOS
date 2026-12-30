@@ -102,10 +102,12 @@ struct NavigationTiles {
         return Work(key: key, tiles: tiles, deadline: deadline)
     }
 
-    mutating func cancel(_ packet: Message, now: Instant = .now) throws {
+    @discardableResult
+    mutating func cancel(_ packet: Message, now: Instant = .now) throws -> Key {
         let key = try Key(fields(packet))
         expire(now)
         retire(key, now: now)
+        return key
     }
 
     private func failed(_ key: Key, tile: TileAddress, retryable: Bool) throws -> Message {

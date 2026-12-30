@@ -1,63 +1,97 @@
 import Foundation
 
-extension GlassesRuntime {
-    func handleTile(_ message: Message, walk: WalkSession) throws {
-        guard let connection = device?.id else { return }
+/// The walk can reconnect, but in-flight requests and acknowledgements belong to one connection.
+final class TileSession {
+    let connection: UUID
+    private let walk: UUID
+    private let source: RouteTiles
+    private weak var runtime: GlassesRuntime?
+    private var tiles: NavigationTiles
+    private var loads: [NavigationTiles.Key: Task<Void, Never>] = [:]
+    private let deadline = SessionDeadline()
+
+    init(walk: UUID, connection: UUID, source: RouteTiles, runtime: GlassesRuntime) {
+        self.walk = walk
+        self.connection = connection
+        self.source = source
+        self.runtime = runtime
+        tiles = NavigationTiles(sid: walk.uuidString)
+    }
+
+    deinit {
+        for load in loads.values { load.cancel() }
+    }
+
+    func receive(_ message: Message) throws -> [Message] {
+        defer { scheduleCheck() }
         switch message.type {
         case 0x67:
-            guard let work = try walk.tiles.accept(message) else { return }
-            let source = walk.source
-            walk.loads[work.key] = Task.detached(priority: .utility) { [weak self, id = walk.id] in
+            guard let work = try tiles.accept(message) else { return [] }
+            loads[work.key] = Task.detached(priority: .utility) { [weak runtime, walk, connection, source] in
                 for address in work.tiles {
                     guard !Task.isCancelled, ContinuousClock.now < work.deadline else { break }
                     let encoded: Data?
                     do { encoded = try source.encode(address) } catch { encoded = nil }
-                    await self?.supplyTile(encoded, address, work: work, id: id, connection: connection)
+                    await runtime?.supplyTile(encoded, address, for: work.key, id: walk, connection: connection)
                 }
-                await self?.completedTiles(work.key, id: id, connection: connection)
+                await runtime?.completedTiles(work.key, id: walk, connection: connection)
             }
         case 0x69, 0x6a:
-            try sendNavigation(walk.tiles.acknowledge(message))
+            return try tiles.acknowledge(message)
         case 0x6b:
-            try walk.tiles.cancel(message)
-            let key = try NavigationTiles.Key(message.object())
-            walk.loads.removeValue(forKey: key)?.cancel()
-        default: return
+            let key = try tiles.cancel(message)
+            loads.removeValue(forKey: key)?.cancel()
+        default: break
         }
-        scheduleTileCheck(walk, connection: connection)
+        return []
     }
 
-    private func supplyTile(
-        _ bytes: Data?, _ tile: TileAddress, work: NavigationTiles.Work, id: UUID, connection: UUID
-    ) {
+    func supply(_ bytes: Data?, _ tile: TileAddress, for key: NavigationTiles.Key) throws -> [Message] {
+        defer { scheduleCheck() }
+        return try tiles.supply(bytes, tile: tile, for: key)
+    }
+
+    func completed(_ key: NavigationTiles.Key) {
+        loads[key] = nil
+    }
+
+    func check() throws -> [Message] {
+        defer { scheduleCheck() }
+        return try tiles.check()
+    }
+
+    private func scheduleCheck() {
+        guard let next = tiles.nextCheck else { return deadline.cancel() }
+        guard deadline.end != next else { return }
+        deadline.arm(at: next) { [weak runtime, walk, connection] in
+            await runtime?.inspectTiles(walk, connection: connection)
+        }
+    }
+}
+
+extension GlassesRuntime {
+    private func currentTiles(_ id: UUID, connection: UUID) -> TileSession? {
         guard !Task.isCancelled, let walk, walk.id == id, device?.id == connection,
-            walk.handshake.phase == .guiding
-        else { return }
-        do { try sendNavigation(walk.tiles.supply(bytes, tile: tile, for: work.key)) } catch {
+            walk.handshake.phase == .guiding, let tiles = walk.tiles, tiles.connection == connection
+        else { return nil }
+        return tiles
+    }
+
+    fileprivate func supplyTile(
+        _ bytes: Data?, _ tile: TileAddress, for key: NavigationTiles.Key, id: UUID, connection: UUID
+    ) {
+        guard let tiles = currentTiles(id, connection: connection) else { return }
+        do { try sendNavigation(tiles.supply(bytes, tile, for: key)) } catch {
             log("Couldn’t send a navigation tile")
         }
-        scheduleTileCheck(walk, connection: connection)
     }
 
-    private func completedTiles(_ key: NavigationTiles.Key, id: UUID, connection: UUID) {
-        guard !Task.isCancelled, let walk, walk.id == id, device?.id == connection else { return }
-        walk.loads[key] = nil
+    fileprivate func completedTiles(_ key: NavigationTiles.Key, id: UUID, connection: UUID) {
+        currentTiles(id, connection: connection)?.completed(key)
     }
 
-    private func scheduleTileCheck(_ walk: WalkSession, connection: UUID) {
-        walk.tileCheck?.cancel()
-        guard let deadline = walk.tiles.nextCheck else { return }
-        walk.tileCheck = Task { [weak self, id = walk.id] in
-            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
-            await self?.inspectTiles(id, connection: connection)
-        }
-    }
-
-    private func inspectTiles(_ id: UUID, connection: UUID) {
-        guard !Task.isCancelled, let walk, walk.id == id, device?.id == connection,
-            walk.handshake.phase == .guiding
-        else { return }
-        do { try sendNavigation(walk.tiles.check()) } catch { log("Couldn’t check a navigation tile") }
-        scheduleTileCheck(walk, connection: connection)
+    fileprivate func inspectTiles(_ id: UUID, connection: UUID) {
+        guard let tiles = currentTiles(id, connection: connection) else { return }
+        do { try sendNavigation(tiles.check()) } catch { log("Couldn’t check a navigation tile") }
     }
 }

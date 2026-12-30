@@ -58,6 +58,17 @@ struct NavigationRuntimeTests {
         return body
     }
 
+    func requestTile(_ g: ConnectedGlasses, _ request: Message) async throws -> Message {
+        try await g.receive(32, request.encoded)
+        var response: Message?
+        for _ in 0..<30 {
+            response = try await g.messages(on: 32).first(where: { $0.type == 0x68 })
+            if response != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return try #require(response)
+    }
+
     @Test func locationStartsOnlyForAnExplicitForegroundWalkWithCapableGlasses() async throws {
         let route = try samples.shape.path()
         let g = try await capable()
@@ -110,6 +121,8 @@ struct NavigationRuntimeTests {
         let id = try await begin(g)
         let body = try await guide(g, id)
         _ = try await g.messages(on: 32)
+        let tiles = try NavigationTileTests().command(0x67, extra: ["sid": id.uuidString])
+        let pending = try await requestTile(g, tiles)
         await g.runtime.handle(.closed(g.id, "Connection lost"))
         #expect(await g.runtime.state.navigation.phase == .reconnecting)
         let fix = WalkingFix(point: try samples.shape.path().points[1], time: .now, accuracy: 6)
@@ -132,8 +145,24 @@ struct NavigationRuntimeTests {
         #expect(updates.map(\.type) == [0x3c, 0x34, 0x3f, 0x33])
         #expect(try updates[1].object()["guidance_seq"] as? Int == 2)
         #expect(try updates[2].object()["latitude_e6"] as? Int == fix.point.latitudeE6)
+        // The old request is still waiting for an ACK. Its number is free on the new connection.
+        let fresh = try await requestTile(next, tiles)
+        #expect(fresh.data == pending.data)
         await next.runtime.stopWalk()
         #expect(try await next.messages(on: 32).map(\.type) == [3])
+    }
+
+    @Test func lateRecoveryCannotResumeLocationBeforeADelayedTimeoutRuns() async throws {
+        let g = try await capable()
+        let id = try await begin(g)
+        _ = try await guide(g, id)
+        _ = try await g.messages(on: 32)
+        await g.runtime.disconnectWalk()
+        #expect(await g.runtime.state.navigation.phase == .reconnecting)
+        await g.runtime.reconnectWalk(to: g.peer.id, at: .now.advanced(by: .seconds(61)))
+        #expect(await g.runtime.state.navigation.phase == .idle)
+        #expect(await g.runtime.state.navigation.issue != nil)
+        #expect(await requestedLocation(g, id: id, start: false))
     }
 
     @Test func losingVerifiedMFiFallsBackToBLEWithoutRestartingTheWalk() async throws {
@@ -182,14 +211,7 @@ struct NavigationRuntimeTests {
         try await g.receive(32, stale.encoded)
         #expect(try await g.messages(on: 32).map(\.type) == [0x34])
         let tiles = try NavigationTileTests().command(0x67, extra: ["sid": id.uuidString])
-        try await g.receive(32, tiles.encoded)
-        var response: Message?
-        for _ in 0..<30 {
-            response = try await g.messages(on: 32).first(where: { $0.type == 0x68 })
-            if response != nil { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        let packet = try #require(response)
+        let packet = try await requestTile(g, tiles)
         #expect(packet.data.prefix(4) == Data("RVT1".utf8))
         #expect(try packet.object()["sid"] as? String == id.uuidString)
         #expect(try packet.object()["crc32"] as? UInt32 == NavigationFragments.crc32(packet.data))

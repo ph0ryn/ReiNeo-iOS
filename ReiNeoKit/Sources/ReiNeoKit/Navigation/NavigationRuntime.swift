@@ -27,16 +27,15 @@ final class WalkSession {
     let id = UUID()
     let peer: UUID
     let route: WalkingRoute
-    let source: RouteTiles
+    private let source: RouteTiles
     let scene: [Message]
     var handshake: NavigationHandshake
     var guidance: WalkingGuidance
-    var output = GuidanceOutput()
-    var timer: Task<Void, Never>?
-    var lastRefresh: ContinuousClock.Instant?
-    var tiles: NavigationTiles
-    var tileCheck: Task<Void, Never>?
-    var loads: [NavigationTiles.Key: Task<Void, Never>] = [:]
+    private var output = GuidanceOutput()
+    private let deadline = SessionDeadline()
+    private var updates: Task<Void, Never>?
+    private var lastRefresh: ContinuousClock.Instant?
+    private(set) var tiles: TileSession?
 
     init(route: WalkingRoute, peer: UUID) throws {
         self.peer = peer
@@ -49,17 +48,73 @@ final class WalkSession {
         guidance = WalkingGuidance(route: route)
         source = RouteTiles(route: route)
         scene = try route.fragments(identity: identity)
-        tiles = NavigationTiles(sid: identity.sid)
     }
 
-    func resetTiles() {
-        for task in loads.values { task.cancel() }
-        loads.removeAll()
-        tileCheck?.cancel()
-        tileCheck = nil
-        tiles = NavigationTiles(sid: handshake.sid)
+    func disconnect() {
+        tiles = nil
         lastRefresh = nil
+        handshake.disconnected()
     }
+
+    func reconnect(at now: ContinuousClock.Instant) throws -> [Message] {
+        guard let end = deadline.end, now < end else { return try handshake.expire() }
+        return try handshake.reconnected()
+    }
+
+    func watchPhase(in runtime: GlassesRuntime) {
+        deadline.cancel()
+        updates?.cancel()
+        updates = nil
+        let phase = handshake.phase
+        if phase == .guiding {
+            updates = Task { [weak runtime, id] in
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                    guard let runtime else { return }
+                    await runtime.checkWalk(id, phase: phase)
+                }
+            }
+        } else if let timeout = phase.timeout {
+            deadline.arm(after: timeout) { [weak runtime, id] in
+                await runtime?.checkWalk(id, phase: phase)
+            }
+        }
+    }
+
+    func shouldRefresh(_ message: Message, at now: ContinuousClock.Instant = .now) throws -> Bool {
+        guard handshake.phase == .guiding, message.type == 0x32 || message.type == 0x38,
+            message.data.isEmpty, message.version == 1
+        else { return false }
+        let body = try message.object()
+        guard body["sid"] as? String == handshake.sid, body["reason"] as? String == "GUIDANCE_STALE"
+        else { return false }
+        if let lastRefresh, now - lastRefresh < .seconds(1) { return false }
+        lastRefresh = now
+        return true
+    }
+
+    func directions(force: Bool) throws -> (WalkInstruction, [Message]) {
+        let instruction = guidance.current(now: .now)
+        let messages = try output.messages(
+            instruction, profile: handshake.profile, instant: .now, force: force,
+            reportOffRoute: handshake.offRouteSupported)
+        return (instruction, messages)
+    }
+
+    func tileSession(for connection: UUID, in runtime: GlassesRuntime) -> TileSession {
+        if let tiles, tiles.connection == connection { return tiles }
+        let session = TileSession(walk: id, connection: connection, source: source, runtime: runtime)
+        tiles = session
+        return session
+    }
+
+    func close() {
+        updates?.cancel()
+        deadline.cancel()
+        tiles = nil
+    }
+
+    deinit { updates?.cancel() }
 }
 
 extension GlassesRuntime {
@@ -112,42 +167,31 @@ extension GlassesRuntime {
     func receiveNavigation(_ message: Message) throws {
         guard let walk, state.navigation.phase != .authorizing, device?.peer.id == walk.peer else { return }
         if [0x67, 0x69, 0x6a, 0x6b].contains(message.type) {
-            guard walk.handshake.phase == .guiding else { return }
-            try handleTile(message, walk: walk)
+            guard walk.handshake.phase == .guiding, let connection = device?.id else { return }
+            try sendNavigation(walk.tileSession(for: connection, in: self).receive(message))
             return
         }
         let commands = try walk.handshake.receive(message)
         do {
             try transition(walk, sending: commands)
-            if walk.handshake.phase == .guiding, message.type == 0x32 || message.type == 0x38,
-                message.data.isEmpty, message.version == 1
-            {
-                let body = try message.object()
-                guard body["sid"] as? String == walk.handshake.sid,
-                    body["reason"] as? String == "GUIDANCE_STALE"
-                else { return }
-                if let last = walk.lastRefresh, ContinuousClock.now - last < .seconds(1) { return }
-                walk.lastRefresh = .now
-                try guide(walk, force: true)
-            }
+            if try walk.shouldRefresh(message) { try guide(walk, force: true) }
         } catch { abortWalk() }
     }
 
     func disconnectWalk() {
         guard let walk else { return }
-        walk.resetTiles()
-        walk.handshake.disconnected()
+        walk.disconnect()
         state.navigation.instruction = nil
         do { try transition(walk, sending: []) } catch { abortWalk() }
     }
 
-    func reconnectWalk(to peer: UUID) {
+    func reconnectWalk(to peer: UUID, at now: ContinuousClock.Instant = .now) {
         guard let walk, walk.handshake.phase == .reconnecting else { return }
         guard walk.peer == peer else {
             finishWalk(issue: "Another pair of glasses connected.")
             return
         }
-        do { try transition(walk, sending: walk.handshake.reconnected()) } catch { abortWalk() }
+        do { try transition(walk, sending: walk.reconnect(at: now)) } catch { abortWalk() }
     }
 
     func sendNavigation(_ messages: [Message]) throws {
@@ -172,30 +216,19 @@ extension GlassesRuntime {
             default: break
             }
         }
-        walk.timer?.cancel()
         state.navigation.phase = phase
         if phase == .idle {
             finishWalk(issue: walk.handshake.issue)
-        } else if phase == .guiding {
+            return
+        }
+        walk.watchPhase(in: self)
+        if phase == .guiding {
             try sendNavigation(walk.scene)
             try guide(walk, force: true)
-            guard self.walk === walk else { return }
-            walk.timer = Task { [weak self, id = walk.id] in
-                while !Task.isCancelled {
-                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                    guard let self else { return }
-                    await self.checkWalk(id, phase: phase)
-                }
-            }
-        } else if let timeout = phase.timeout {
-            walk.timer = Task { [weak self, id = walk.id] in
-                do { try await Task.sleep(for: timeout) } catch { return }
-                await self?.checkWalk(id, phase: phase)
-            }
         }
     }
 
-    private func checkWalk(_ id: UUID, phase: NavigationPhase) {
+    fileprivate func checkWalk(_ id: UUID, phase: NavigationPhase) {
         guard !Task.isCancelled, let walk, walk.id == id, walk.handshake.phase == phase else { return }
         let previous = state.navigation
         do {
@@ -209,12 +242,9 @@ extension GlassesRuntime {
     }
 
     private func guide(_ walk: WalkSession, force: Bool = false) throws {
-        let instruction = walk.guidance.current(now: .now)
+        let (instruction, messages) = try walk.directions(force: force)
         state.navigation.instruction = instruction
-        try sendNavigation(
-            walk.output.messages(
-                instruction, profile: walk.handshake.profile, instant: .now, force: force,
-                reportOffRoute: walk.handshake.offRouteSupported))
+        try sendNavigation(messages)
         if instruction.state == .arrived {
             try sendNavigation(walk.handshake.stop(reason: 4))
             finishWalk()
@@ -232,8 +262,7 @@ extension GlassesRuntime {
 
     private func finishWalk(issue: String? = nil) {
         guard let walk else { return }
-        walk.timer?.cancel()
-        walk.resetTiles()
+        walk.close()
         request(.stopLocation(walk.id))
         self.walk = nil
         state.navigation = NavigationState(issue: issue)
