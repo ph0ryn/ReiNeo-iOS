@@ -147,8 +147,25 @@ struct FocusTests {
         #expect(payload.integer("value") == 1)
         #expect(payload.integer("mode") == 1)
         #expect(data.integer("auto") == 1)
-        #expect(data.integer("type") == 2)
+        #expect(data.integer("type") == 1)
         #expect(data["extra"] as? String == "keep")
         #expect(data["weekday"] as? [Int] == [3, 6])
+    }
+
+    @Test func manualAndScheduledChangesUseTheirOwnTriggerAfterAGlassesUpdate() throws {
+        var info = GlassesInfo()
+        try info.apply(GlassesSettingsTests().status)
+        try info.apply(Message.command(3, "focus_mode", value: 1, mode: 0, data: #"{"type":4}"#))
+        #expect(info.focus == true)
+        let current = try #require(info.focusSchedule)
+        let toggle = try DeviceChange.focus(false).message(for: info)
+        let payload = try #require(try toggle.object().nested("payload"))
+        #expect(payload.integer("value") == 0)
+        #expect(try payload.nested("data")?.integer("type") == 1)
+        var edited = current
+        edited.automatic.toggle()
+        let save = try DeviceChange.focusSchedule(edited, replacing: current).message(for: info)
+        #expect(try save.object().nested("payload")?.nested("data")?.integer("type") == 2)
+        #expect(info.focusSchedule == current)
     }
 }

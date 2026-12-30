@@ -174,7 +174,6 @@ public struct GlassesInfo: Sendable, Equatable {
     private mutating func updateFocusPolicy(_ fields: [String: Any]) throws {
         var policy = fields
         if let automatic = fields.flag("auto") { policy["auto"] = automatic ? 1 : 0 }
-        policy["type"] = 2
         focusPolicy = try Message.json(policy)
         focusSchedule = FocusSchedule(policy)
     }

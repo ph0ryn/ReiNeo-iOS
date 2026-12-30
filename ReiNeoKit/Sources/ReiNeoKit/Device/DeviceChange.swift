@@ -90,7 +90,9 @@ public enum DeviceChange: Sendable, Equatable {
             return try .command(5, "head_gestures", value: value ? 1 : 0, mode: mode)
         case .focus(let value):
             guard let data = info.focusPolicy, let allow = info.allowClose else { throw Issue.missing }
-            return try .command(2, "focus_mode", value: value ? 1 : 0, mode: allow, data: data)
+            var policy = try Message.jsonObject(data)
+            policy["type"] = 1  // Manual toggle. A schedule update ignores the requested on/off state.
+            return try .command(2, "focus_mode", value: value ? 1 : 0, mode: allow, data: Message.json(policy))
         case .focusSchedule(let next, let previous):
             guard let policy = info.focusPolicy, let allow = info.allowClose, let active = info.focus else {
                 throw Issue.missing

@@ -40,6 +40,7 @@ public struct FocusSchedule: Sendable, Equatable {
         guard isValid else { throw DeviceChange.Issue.unsupported }
         func time(_ value: Int) -> String { String(format: "%02d:%02d", value / 60, value % 60) }
         var data = try Message.jsonObject(policy)
+        data["type"] = 2
         data["auto"] = automatic ? 1 : 0
         data["begin"] = time(startMinute)
         data["end"] = time(endMinute)
