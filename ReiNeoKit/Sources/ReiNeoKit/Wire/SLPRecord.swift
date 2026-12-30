@@ -2,7 +2,7 @@ import Foundation
 
 struct SLPRecord: Equatable, Sendable {
     enum Kind: UInt8, Sendable { case request = 1, response, event, cancel }
-    enum Lane: UInt8, Sendable { case control, realtime, bulk }
+    enum Lane: UInt8, Sendable, CaseIterable { case control, realtime, bulk }
 
     struct Fragment: Equatable, Sendable {
         let identity: UInt32
@@ -19,6 +19,7 @@ struct SLPRecord: Equatable, Sendable {
     var status: UInt32 = 0
     var fragment: Fragment?
     var body = Data()
+    var encodedSize: Int { (fragment == nil ? 32 : 44) + body.count }
 
     private static let magic = Data("SLP2".utf8)
 
@@ -51,7 +52,7 @@ struct SLPRecord: Equatable, Sendable {
     func split(maximum: Int, identity: UInt32) throws -> [SLPRecord] {
         try validate()
         guard fragment == nil else { throw WireError.malformed }
-        if body.count + 32 <= maximum { return [self] }
+        if encodedSize <= maximum { return [self] }
         guard maximum > 44 else { throw WireError.tooLarge }
         let count = maximum - 44
         return stride(from: 0, to: body.count, by: count).map { offset in

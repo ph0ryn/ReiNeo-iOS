@@ -60,6 +60,7 @@ public struct GlassesState: Sendable, Equatable {
     public internal(set) var toDos = ToDoList()
     public internal(set) var schedule = GlassesSchedule()
     public internal(set) var lastLauncherRequest: [String]?
+    public internal(set) var launcherShortcuts: LauncherShortcuts = .idle
     public internal(set) var pendingChange: DeviceChange?
     public internal(set) var accessory: AccessoryState = .disconnected
     public internal(set) var mfiVerified = false

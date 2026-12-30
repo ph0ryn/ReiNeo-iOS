@@ -66,6 +66,8 @@ public actor GlassesRuntime {
     var historyWrite: Task<Void, Never>?
     var maintenanceTimer: Task<Void, Never>?
     var hardwareTimer: Task<Void, Never>?
+    var shortcutRead: ShortcutRead?
+    var shortcutSequence: UInt32 = 0
     var networkRequests: [String: ForwardedRequest] = [:]
     var notificationCheck: Task<Void, Never>?
     var macPreferences: RelayPreferences?
@@ -613,6 +615,7 @@ public actor GlassesRuntime {
         maintenanceTimer?.cancel()
         hardwareTimer?.cancel()
         state.maintenance = MaintenanceInfo()
+        finishShortcutRead(.idle)
         stopNetworking()
         cancelToDos()
         disconnectSchedule()
@@ -669,6 +672,8 @@ public actor GlassesRuntime {
             switch payload {
             case .capabilities(let packet):
                 try handleCapabilities(packet, on: link)
+            case .developer(let record):
+                receiveShortcutRecord(record)
             case .message(11, let message):
                 acceptLogStatus(message)
             case .message(9, let message):

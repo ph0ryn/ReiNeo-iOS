@@ -101,6 +101,15 @@ struct LauncherView: View {
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("Launcher")
         .toolbar {
+            if model.connected {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        LauncherShortcutsView()
+                    } label: {
+                        Label("App Shortcuts", systemImage: "square.stack.3d.up")
+                    }
+                }
+            }
             if model.connected && !apps.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Customize", systemImage: "slider.horizontal.3") { customizing = true }
@@ -135,6 +144,63 @@ struct LauncherView: View {
                 NavigationLink("Crown Shortcuts") { MotionView() }
             }.navigationTitle(app.name)
         }
+    }
+}
+
+private struct LauncherShortcutsView: View {
+    @Environment(GlassesModel.self) private var model
+
+    var body: some View {
+        Group {
+            if model.connected {
+                switch model.state.launcherShortcuts {
+                case .idle, .reading:
+                    ProgressView("Reading Shortcuts…")
+                case .available(let shortcuts) where shortcuts.isEmpty:
+                    ContentUnavailableView(
+                        "No App Shortcuts", systemImage: "square.stack.3d.up",
+                        description: Text("Your glasses have no shortcuts beyond the built-in apps."))
+                case .available(let shortcuts):
+                    List {
+                        Section("On Your Glasses") {
+                            ForEach(shortcuts) { item in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(verbatim: item.name)
+                                    if item.name != item.id {
+                                        Text(verbatim: item.id).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                                .accessibilityElement(children: .combine)
+                            }
+                        }
+                    }
+                case .failed(let reason):
+                    ContentUnavailableView {
+                        Label("Couldn’t Read Shortcuts", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(reason)
+                    } actions: {
+                        Button("Try Again", action: refresh).buttonStyle(.glass)
+                    }
+                }
+            } else {
+                ContentUnavailableView("Glasses Disconnected", systemImage: "eyeglasses")
+            }
+        }
+        .navigationTitle("App Shortcuts")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: model.connected) {
+            if model.connected { await model.runtime.readLauncherShortcuts() }
+        }
+        .toolbar {
+            if model.connected, case .available = model.state.launcherShortcuts {
+                Button("Refresh", systemImage: "arrow.clockwise", action: refresh)
+            }
+        }
+    }
+
+    private func refresh() {
+        Task { await model.runtime.readLauncherShortcuts() }
     }
 }
 
