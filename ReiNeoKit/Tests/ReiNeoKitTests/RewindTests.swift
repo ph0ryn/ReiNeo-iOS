@@ -40,6 +40,20 @@ struct RewindTests {
         #expect(try window.accept(RewindPacket(packet(1, [1]))).map(\.number) == [1, 2, 3])
     }
 
+    @Test func theFirstPacketCountsAgainstTheBufferLimitWhileStartupIsPending() throws {
+        var window = RewindWindow(maxCount: 2, maxBytes: 3)
+        let first = try RewindPacket(packet(0, [1, 2]))
+        #expect(try window.accept(first, hold: true).isEmpty)
+        #expect(try window.accept(first, hold: true).isEmpty)
+        #expect(window.pendingBytes == 2 && window.next == 0)
+        #expect(throws: RewindFailure.overflow) {
+            try window.accept(RewindPacket(packet(1, [3, 4])), hold: true)
+        }
+        #expect(try window.accept(RewindPacket(packet(1, [3])), hold: true).isEmpty)
+        #expect(window.drain().map(\.number) == [0, 1])
+        #expect(window.pendingBytes == 0 && window.next == 2)
+    }
+
     @Test func malformedDataDoesNotSilentlyBecomeAFirstOrFinalPacket() throws {
         let invalid = [
             #"{"id":"","number":0,"isFinish":true}"#,

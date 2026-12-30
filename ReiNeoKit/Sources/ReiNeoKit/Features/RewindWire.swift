@@ -45,7 +45,7 @@ struct RewindWindow {
         self.maxBytes = maxBytes
     }
 
-    mutating func accept(_ packet: RewindPacket) throws -> [RewindPacket] {
+    mutating func accept(_ packet: RewindPacket, hold: Bool = false) throws(RewindFailure) -> [RewindPacket] {
         let n = packet.number
         guard n >= next, !finished else { return [] }
         if let last {
@@ -57,7 +57,7 @@ struct RewindWindow {
                 if let item = pending.removeValue(forKey: key) { pendingBytes -= item.bytes.count }
             }
         }
-        if n > next {
+        if n > next || hold {
             let bytes = pendingBytes - (pending[n]?.bytes.count ?? 0) + packet.bytes.count
             guard bytes <= maxBytes, pending.count < maxCount || pending[n] != nil else {
                 throw RewindFailure.overflow
@@ -66,8 +66,12 @@ struct RewindWindow {
             pendingBytes = bytes
             return []
         }
-        var result = [packet]
         next += 1
+        return [packet] + drain()
+    }
+
+    mutating func drain() -> [RewindPacket] {
+        var result: [RewindPacket] = []
         while let item = pending.removeValue(forKey: next) {
             next += 1
             pendingBytes -= item.bytes.count

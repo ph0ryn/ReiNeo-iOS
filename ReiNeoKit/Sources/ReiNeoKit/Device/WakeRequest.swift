@@ -114,7 +114,8 @@ extension GlassesRuntime {
     }
 
     func drainWakes(now: ContinuousClock.Instant = .now) {
-        guard !wakes.isEmpty, state.connection.ready else { return }
+        guard state.connection.ready, !wakes.isEmpty || rewind?.waitingUntil != nil else { return }
+        resumePendingRewind(now: now)
         let pending = wakes
         wakes.removeAll()
         for request in pending {

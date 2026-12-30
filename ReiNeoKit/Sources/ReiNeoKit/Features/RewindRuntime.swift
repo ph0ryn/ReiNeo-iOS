@@ -18,6 +18,7 @@ final class RewindSession {
     let feed = AudioFeed(capacity: 1025)
     var task: Task<Void, Never>?
     var timeout: Task<Void, Never>?
+    var waitingUntil: ContinuousClock.Instant?
     var ready = false
 
     init(id: String, link: Link) {
@@ -64,43 +65,82 @@ extension GlassesRuntime {
         guard message.type == 1 else { return }
         let packet = try RewindPacket(message)
         guard !completedRewinds.contains(packet.id) else { return }
-        guard state.rewind.permitted, state.account.email != nil, state.info.microphone == true,
-            state.info.supportsRewind, let language = state.account.voice, let model = state.info.model
-        else {
-            rememberRewind(packet.id)
-            sendSpeech(29, on: link, try RewindFailure.unavailable.message(packet.id))
-            state.rewind.issue = "Check Live Rewind permission, your voice language and microphone access."
-            return
-        }
         if rewind?.id != packet.id {
             endRewind()
             rewind = RewindSession(id: packet.id, link: link)
             state.rewind.phase = .receiving
             state.rewind.issue = nil
             state.rewind.text = ""
-            if let rewind { setRewindDeadline(rewind) }
         }
         guard let session = rewind, session.link == link, !session.window.finished else { return }
+        processRewind(session, adding: packet, now: .now)
+    }
+
+    func resumePendingRewind(now: ContinuousClock.Instant) {
+        guard let rewind, rewind.waitingUntil != nil else { return }
+        processRewind(rewind, adding: nil, now: now)
+    }
+
+    private func processRewind(
+        _ session: RewindSession, adding packet: RewindPacket?, now: ContinuousClock.Instant
+    ) {
+        if let deadline = session.waitingUntil, now >= deadline {
+            endRewind(.timeout)
+            return
+        }
+        let accountReady = state.account.email != nil && state.account.voice != nil
+        let deviceReady = state.info.microphone == true && state.info.model != nil
+        guard state.rewind.permitted, accountReady || restoringAccount,
+            deviceReady || (!state.info.hasSettings && state.info.microphone != false),
+            state.info.supportsRewind || !state.info.hasCapabilities
+        else {
+            endRewind(.unavailable)
+            state.rewind.issue = "Check Live Rewind permission, your voice language and microphone access."
+            return
+        }
+        var packets: [RewindPacket] = []
         do {
-            let packets = try session.window.accept(packet)
+            guard accountReady, deviceReady, state.info.supportsRewind, let language = state.account.voice,
+                let model = state.info.model
+            else {
+                // On restoration even a complete clip can arrive before the first settings report.
+                if let packet { _ = try session.window.accept(packet, hold: true) }
+                if session.waitingUntil == nil {
+                    let deadline = now.advanced(by: .seconds(5))
+                    session.waitingUntil = deadline
+                    setRewindDeadline(session, until: deadline)
+                }
+                return
+            }
+            if session.waitingUntil != nil {
+                session.waitingUntil = nil
+                packets = session.window.drain()
+                session.timeout?.cancel()
+                session.timeout = nil
+            }
+            if let packet { packets += try session.window.accept(packet) }
+            if session.timeout == nil || session.window.finished {
+                setRewindDeadline(session)
+            }
             guard !packets.isEmpty else { return }
             for piece in packets {
                 guard session.feed.send(piece.bytes, at: .now, last: piece.end) else {
-                    throw RewindFailure.overflow
+                    return endRewind(.overflow)
                 }
             }
             if session.task == nil { transcribeRewind(session, language: language, model: model) }
-            if session.window.finished { setRewindDeadline(session) }
-        } catch RewindFailure.overflow {
-            endRewind(.overflow)
+        } catch {
+            endRewind(error)
         }
     }
 
-    private func setRewindDeadline(_ session: RewindSession) {
+    private func setRewindDeadline(
+        _ session: RewindSession, until deadline: ContinuousClock.Instant = .now.advanced(by: .seconds(30))
+    ) {
         let token = session.token
         session.timeout?.cancel()
         session.timeout = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
             await self?.rewindFailed(token, .timeout)
         }
     }

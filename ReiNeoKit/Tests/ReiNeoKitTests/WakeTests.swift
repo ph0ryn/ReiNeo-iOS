@@ -3,15 +3,89 @@ import Testing
 
 @testable import ReiNeoKit
 
+extension GlassesRuntime {
+    func simulateVoiceLanguageRestore(_ language: String?) {
+        restoringAccount = language == nil
+        state.account.voiceOverride = language
+        drainWakes()
+    }
+}
+
 struct WakeTests {
     private let speech = SpeechRuntimeTests()
     private let support = CapabilityPacket.response("OK", ["small.aisubtitle.segment": "1.4.0.1"])
+    private let recall = CapabilityPacket.response("OK", ["small.recall.main": "1.0.0.0"])
 
     private func begin() async throws -> ConnectedGlasses {
         let g = ConnectedGlasses(runtime: GlassesRuntime(voice: speech.service.client))
         await g.runtime.configureSpeechFixture(history: speech.folder)
         try await g.open()
         return g
+    }
+
+    @Test func restoredRewindWaitsForTheSameGlassesAndOrdersItsBufferedPackets() async throws {
+        let g = try await begin()
+        let wire = RewindTests()
+        await g.runtime.rewindFixture(true)
+        await g.runtime.handle(.accessory(g.id, .connected("fixture")))
+        try await g.receive(29, wire.packet(1, [2], end: true).encoded, on: .mfi)
+        try await g.authenticate()
+        try await g.receive(29, wire.packet(0, [1]).encoded, on: .mfi)
+        try await g.receive(29, wire.packet(0, [1]).encoded, on: .mfi)
+        #expect(await g.runtime.state.rewind.phase == .receiving)
+        try await g.receive(6, recall.encoded())
+        #expect(await speech.service.calls.isEmpty)
+        try await g.receive(15, speech.settings.encoded)
+        let call = try await speech.service.call(0)
+        #expect(call.plan == .rewind(language: "ja-JP", task: "r"))
+        var samples = call.feed.makeAsyncIterator()
+        #expect(try await samples.next() == Data([1]))
+        #expect(try await samples.next() == Data([2]))
+        #expect(try await samples.next() == nil)
+        await call.emit(.ready)
+        await call.emit(.finished)
+        #expect(await g.runtime.state.rewind.phase == .idle)
+    }
+
+    @Test func rewindCanWaitForAccountRestoreIndependentlyOfTheDeviceReports() async throws {
+        let g = try await begin()
+        await g.runtime.rewindFixture(true)
+        await g.runtime.simulateVoiceLanguageRestore(nil)
+        try await g.authenticate()
+        try await g.receive(15, speech.settings.encoded)
+        try await g.receive(6, recall.encoded())
+        try await g.receive(29, RewindTests().packet(0, [3], end: true).encoded)
+        #expect(await g.runtime.state.rewind.phase == .receiving)
+        #expect(await speech.service.calls.isEmpty)
+        await g.runtime.simulateVoiceLanguageRestore("en-US")
+        let call = try await speech.service.call(0)
+        #expect(call.plan == .rewind(language: "en-US", task: "r"))
+        #expect(await g.runtime.state.rewind.phase == .connecting)
+        await g.runtime.stopRewind()
+    }
+
+    @Test(arguments: ["expired", "revoked", "exit", "unsupported", "disconnected"])
+    func aCanceledOrIneligibleRewindNeverStartsWhenReportsArrive(_ reason: String) async throws {
+        let g = try await begin()
+        await g.runtime.rewindFixture(true)
+        try await g.authenticate()
+        let packet = try RewindTests().packet(0, [1], end: true)
+        try await g.receive(29, packet.encoded)
+        #expect(await g.runtime.state.rewind.phase == .receiving)
+        switch reason {
+        case "expired": await g.runtime.drainWakes(now: .now.advanced(by: .seconds(6)))
+        case "revoked": await g.runtime.allowRewind(false)
+        case "exit": try await g.receive(29, Message(type: 4, text: #"{"id":"r"}"#).encoded)
+        case "unsupported": try await g.receive(6, support.encoded())
+        case "disconnected": await g.runtime.handle(.closed(g.id, "Disconnected"))
+        default: Issue.record("Unknown scenario")
+        }
+        #expect(await g.runtime.state.rewind.phase == .idle)
+        try await g.receive(15, speech.settings.encoded)
+        try await g.receive(6, recall.encoded())
+        try await g.receive(29, packet.encoded)
+        #expect(await g.runtime.state.rewind.phase == .idle)
+        #expect(await speech.service.calls.isEmpty)
     }
 
     @Test func expiredStartsAreNeverReplayedAfterALongSuspension() async throws {
