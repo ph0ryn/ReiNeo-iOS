@@ -82,9 +82,10 @@ struct Handshake {
     }
 
     var hello: TLV {
+        let iosDeviceType: UInt8 = 1
         let fields = [
             TLV(16, [identity == nil ? 1 : 2]), TLV(17, registration.client),
-            TLV(18, "iPhone".utf8), TLV(19, [2]), TLV(22, "Apple".utf8),
+            TLV(18, "iPhone".utf8), TLV(19, [iosDeviceType]), TLV(22, "Apple".utf8),
             TLV(23, "iPhone".utf8), TLV(27, [registration.confirmed ? 2 : 1]),
         ]
         return TLV(0x11, fields.flatMap(\.encoded))

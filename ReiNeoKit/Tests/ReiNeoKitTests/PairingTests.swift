@@ -12,6 +12,15 @@ struct PairingTests {
         Registration(id: id, name: "RayNeo", address: address, client: client, confirmed: confirmed)
     }
 
+    @Test(arguments: [false, true])
+    func deviceInformationIdentifiesIOSOnFirstPairingAndReconnect(confirmed: Bool) throws {
+        let hello = Handshake(record(confirmed: confirmed)).hello
+        #expect(hello.tag == 0x11)
+        let fields = try TLV.parse(hello.value)
+        #expect(fields.filter { $0.tag == 0x13 } == [TLV(0x13, [1])])
+        #expect(fields.contains(TLV(0x1b, [confirmed ? 2 : 1])))
+    }
+
     @Test func firstPairingRequiresSelectionAndAnUnboundDevice() throws {
         let status = try PairingStatus(address + [0] + Data(repeating: 0, count: 6))
         #expect(try status.action(for: nil, selected: true) == .bond)
