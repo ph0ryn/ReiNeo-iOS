@@ -34,9 +34,7 @@ struct AccessoryStreamTests {
         var read = 0
         var receipts: [UInt16] = []
         var failures: [String] = []
-        let pair = AccessoryStreams(
-            input: sender.input, output: receiver.output, writeTimeout: .milliseconds(200)
-        ) { event in
+        let pair = AccessoryStreams(input: sender.input, output: receiver.output) { event in
             switch event {
             case .ready: break
             case .received(let bytes): read += bytes.count
@@ -62,14 +60,14 @@ struct AccessoryStreamTests {
         // delivers the first writable event late during a concurrent test run.
         try #require(sender.output.write([1], maxLength: 1) == 1)
         pair.write(Data(repeating: 0, count: 1024), receipt: 11)
-        let limit = ContinuousClock.now + .seconds(3)
+        let limit = ContinuousClock.now + AccessoryStreams.writeTimeout + .seconds(3)
         while failures.isEmpty {
             try #require(ContinuousClock.now < limit)
             if pair.isOpen {
                 pair.write(Data([9]), receipt: 12)
                 _ = sender.output.write([1], maxLength: 1)
             }
-            try await Task.sleep(for: .milliseconds(20))
+            try await Task.sleep(for: .milliseconds(100))
         }
         #expect(read > 0)
         #expect(written == 256)
@@ -87,9 +85,7 @@ struct AccessoryStreamTests {
         var sent = Data()
         var receipts: [Int: UInt16] = [:]
         var stopped = 0
-        let streams = AccessoryStreams(
-            input: fromGlasses.input, output: toGlasses.output, writeTimeout: .milliseconds(500)
-        ) { event in
+        let streams = AccessoryStreams(input: fromGlasses.input, output: toGlasses.output) { event in
             switch event {
             case .ready: opened += 1
             case .received(let bytes):
@@ -140,7 +136,7 @@ struct AccessoryStreamTests {
         #expect(sent == first + second)
         #expect(read == sent)
         #expect(receipts == [615: 91, 1035: 92])
-        try await Task.sleep(for: .milliseconds(550))
+        try await Task.sleep(for: AccessoryStreams.writeTimeout + .milliseconds(100))
         #expect(opened == 1 && stopped == 0)
 
         fromGlasses.output.close()

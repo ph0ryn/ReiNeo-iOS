@@ -13,7 +13,7 @@ final class AccessoryStreams: NSObject, @preconcurrency StreamDelegate {
 
     private let input: InputStream
     private let output: OutputStream
-    private let writeTimeout: Duration
+    static let writeTimeout: Duration = .seconds(8)
     private let report: (Event) -> Void
     private var queue = WriteQueue()
     private var stallCheck: Task<Void, Never>?
@@ -21,13 +21,9 @@ final class AccessoryStreams: NSObject, @preconcurrency StreamDelegate {
     private var active = false
     var isOpen: Bool { opened.count == 2 }
 
-    init(
-        input: InputStream, output: OutputStream, writeTimeout: Duration = .seconds(8),
-        report: @escaping (Event) -> Void
-    ) {
+    init(input: InputStream, output: OutputStream, report: @escaping (Event) -> Void) {
         self.input = input
         self.output = output
-        self.writeTimeout = writeTimeout
         self.report = report
     }
 
@@ -95,8 +91,8 @@ final class AccessoryStreams: NSObject, @preconcurrency StreamDelegate {
             return
         }
         guard stallCheck == nil else { return }
-        stallCheck = Task { [weak self, writeTimeout] in
-            do { try await Task.sleep(for: writeTimeout) } catch { return }
+        stallCheck = Task { [weak self] in
+            do { try await Task.sleep(for: Self.writeTimeout) } catch { return }
             // After background suspension, the stream may already be writable.
             guard !Task.isCancelled else { return }
             self?.flush(checkingForStall: true)
