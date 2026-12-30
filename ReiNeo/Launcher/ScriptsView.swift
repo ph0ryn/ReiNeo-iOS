@@ -247,7 +247,7 @@ struct ScriptView: View {
                 let paused = prompt.phase == .paused
                 LabeledContent(
                     "Status", value: paused ? "Paused" : prompt.listening ? "Following Speech" : "Playing")
-                ProgressView(value: Double(prompt.position.highlight), total: Double(script.text.utf16.count))
+                ProgressView(value: Double(prompt.position.highlight), total: Double(script.text.utf8.count))
                     .accessibilityLabel("Reading position")
                 HStack {
                     Button("Previous Line", systemImage: "backward.end.fill") {
@@ -274,7 +274,14 @@ struct ScriptView: View {
             } else if prompt.phase == .transferring {
                 ProgressView("Sending script…", value: prompt.progress)
             } else {
-                ProgressView("Checking glasses…")
+                switch prompt.phase {
+                case .opening: ProgressView("Opening script…")
+                case .starting: ProgressView("Starting teleprompter…")
+                case .pausing: ProgressView("Pausing…")
+                case .resuming: ProgressView("Resuming…")
+                case .stopping: ProgressView("Ending script…")
+                default: ProgressView("Checking glasses…")
+                }
             }
             Button("End Script", systemImage: "stop.fill", role: .destructive) {
                 Task { await model.runtime.stopScript() }

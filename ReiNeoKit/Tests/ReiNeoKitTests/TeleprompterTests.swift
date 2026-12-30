@@ -52,11 +52,13 @@ struct TeleprompterTests {
         #expect(report.state == .idle && report.layout.speed == 150)
         let sender = try script.file()
         #expect(sender.info.bus == 17 && sender.info.md5 == Data(script.text.utf8).fileChecksum)
-        let start = try PromptWire.start(script, mode: .manual, layout: report.layout)
+        #expect(sender.info.name == script.id.compact)
+        #expect(sender.info.id != sender.info.name)
+        let start = try PromptWire.start(sender.info, mode: .manual, layout: report.layout)
         let body = try start.object()
         #expect(body["action"] as? Int == 1 && start.type == 2)
         #expect(body["scroll"] as? Int == 3 && body["speed"] as? Int == 150)
-        #expect(body["total"] as? Int == script.text.utf16.count)
+        #expect(body["total"] as? Int == script.text.utf8.count)
         #expect(body["position"] == nil && body["highLightOffset"] as? Int == 0)
         let chunks = try PromptWire.audio(Data(repeating: 1, count: 480))
         #expect(chunks.map(\.count) == [240, 240])
@@ -72,8 +74,23 @@ struct TeleprompterTests {
         #expect(reader.hear("東京へようこそ")?.page == 32)
         #expect(reader.hear("welcome to Tokyo") == nil)
         var symbols = PromptReader("🌏 Hello!\nA café in Zürich")
-        #expect(symbols.hear("Hello")?.highlight == 8)
-        #expect(symbols.hear("a cafe in Zurich")?.page == 10)
+        #expect(symbols.hear("Hello")?.highlight == "🌏 Hello".utf8.count)
+        #expect(symbols.hear("a cafe in Zurich")?.page == "🌏 Hello!\n".utf8.count)
+    }
+
+    @Test func manualAndSpeechOffsetsAddressTheUploadedUTF8Bytes() {
+        let first = "ReiNeo 🎙️\n"
+        let second = "日本語の表示テストです。\n"
+        let source = first + second + "Third line"
+        var reader = PromptReader(source)
+        #expect(reader.length == source.utf8.count)
+        let a = PromptPosition(page: first.utf8.count, highlight: first.utf8.count)
+        let b = PromptPosition(page: (first + second).utf8.count, highlight: (first + second).utf8.count)
+        #expect(reader.move(from: .start, forward: true) == a)
+        #expect(reader.hear("日本語") == .init(page: a.page, highlight: a.page + "日本語".utf8.count))
+        #expect(reader.move(from: a, forward: true) == b)
+        #expect(reader.move(from: b, forward: false) == a)
+        #expect(reader.move(from: a, forward: false) == .start)
     }
 
     func playing(_ state: Int = 1, for script: PromptScript, mode: PromptMode = .manual) throws -> Message {
@@ -85,15 +102,163 @@ struct TeleprompterTests {
         return try Message(type: 10, object: response)
     }
 
-    func transfer(_ g: ConnectedGlasses, mode: PromptMode = .manual) async throws {
+    func open(_ g: ConnectedGlasses, mode: PromptMode = .manual) async throws {
         await g.runtime.presentScript(script, mode: mode)
         #expect(await g.runtime.state.prompt.phase == .checking)
         try await g.receive(20, idle.encoded)
+    }
+
+    func upload(_ g: ConnectedGlasses, mode: PromptMode = .manual, earlyReceipt: Bool = false) async throws {
+        try await open(g, mode: mode)
+        try await g.receive(20, startResponse(code: 1, for: script).encoded)
         let id = try #require(await g.runtime.state.prompt.transferID)
         try await g.receive(17, Transfer.ack(id).encoded())
         try await g.receive(17, Transfer.request(.init(id: id, number: 1, offset: 0, size: 4096)).encoded())
+        if earlyReceipt { try await g.receive(20, receipt().encoded) }
         try await g.receive(17, Transfer.done(id, error: nil).encoded())
+        if !earlyReceipt {
+            try await g.receive(20, playing(4, for: script, mode: mode).encoded)
+            #expect(await g.runtime.state.prompt.phase == .transferring)
+            try await g.receive(20, receipt().encoded)
+        }
         #expect(await g.runtime.state.prompt.phase == .starting)
+    }
+
+    func receipt() throws -> Message {
+        try Message(
+            type: 2,
+            object: [
+                "action": 2, "did": script.id.compact, "code": 7, "total": script.text.utf8.count,
+            ])
+    }
+
+    func startResponse(code: Int, for document: PromptScript) throws -> Message {
+        try Message(
+            type: 2,
+            object: [
+                "action": 2, "did": document.id.compact, "checksum": document.file().info.md5, "code": code,
+            ])
+    }
+
+    @Test func documentIdentityIsAcceptedBeforeAnyFileBytesAreSent() async throws {
+        let g = ConnectedGlasses()
+        try await g.connect()
+        try await open(g)
+        #expect(try await g.messages(on: 20).map(\.type) == [10, 2])
+        #expect(await g.runtime.state.prompt.transferID == nil)
+        try await g.receive(20, startResponse(code: 1, for: .init(title: "Old", text: "Other")).encoded)
+        try await g.receive(20, receipt().encoded)
+        #expect(try await g.frames(on: 17).isEmpty)
+        var changed = script
+        changed.text += "Revised"
+        try await g.receive(20, startResponse(code: 1, for: changed).encoded)
+        #expect(await g.runtime.state.prompt.issue != nil)
+        #expect(try await g.frames(on: 17).isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func displayWaitsForFileReceiptAndMatchingPreview(earlyReceipt: Bool) async throws {
+        let g = ConnectedGlasses()
+        try await g.connect()
+        try await upload(g, earlyReceipt: earlyReceipt)
+        let frames = try await g.frames(on: 17)
+        #expect(frames.map(\.needsAck) == [false, false])
+        let preview = try playing(4, for: script)
+        try await g.receive(20, receipt().encoded)
+        #expect(try await g.messages(on: 20).isEmpty)
+        try await g.receive(20, preview.encoded)
+        let requests = try await g.messages(on: 20)
+        #expect(requests.map(\.type) == [3])
+        let cue = try #require(requests.first).object()
+        #expect(cue["action"] as? Int == 1)
+        #expect(cue["did"] as? String == script.id.compact)
+        #expect(try cue["checksum"] as? String == script.file().info.md5)
+        #expect(cue["code"] as? Int == 1 && cue["scroll"] as? Int == 3)
+        #expect(cue["pageOffset"] as? Int == 0 && cue["highLightOffset"] as? Int == 0)
+        #expect(cue["total"] as? Int == script.text.utf8.count)
+        #expect(cue["manualHighLightLines"] == nil && cue["constantDisabledLines"] == nil)
+        try await g.receive(20, preview.encoded)
+        try await g.receive(20, playing(3, for: script).encoded)
+        #expect(try await g.messages(on: 20).isEmpty)
+        #expect(await g.runtime.state.prompt.phase == .starting)
+        #expect(await g.runtime.state.prompt.listening == false)
+    }
+
+    @Test func foldedTemplesStopTheStartImmediately() async throws {
+        let g = ConnectedGlasses()
+        try await g.connect()
+        try await open(g)
+        _ = try await g.messages(on: 20)
+        try await g.receive(20, startResponse(code: 18, for: script).encoded)
+        let prompt = await g.runtime.state.prompt
+        #expect(prompt.phase == .idle)
+        #expect(prompt.issue?.contains("temples") == true)
+        #expect(try await g.messages(on: 20).isEmpty)
+    }
+
+    @Test func malformedStatesAndFailedRepliesCannotAuthorizePlayback() async throws {
+        let g = ConnectedGlasses()
+        try await g.connect()
+        try await upload(g)
+        var reply = try playing(for: script).object()
+        reply["state"] = true
+        try await g.receive(20, Message(type: 10, object: reply).encoded)
+        #expect(await g.runtime.state.prompt.phase == .starting)
+        reply["state"] = 1
+        reply["code"] = 5
+        try await g.receive(20, Message(type: 10, object: reply).encoded)
+        #expect(await g.runtime.state.prompt.phase == .starting)
+        reply["state"] = 4
+        reply["code"] = 0
+        try await g.receive(20, Message(type: 10, object: reply).encoded)
+        try await g.receive(
+            20,
+            Message(
+                type: 3,
+                object: [
+                    "did": script.id.compact, "action": 2, "code": 5,
+                ]
+            ).encoded)
+        #expect(await g.runtime.state.prompt.phase == .idle)
+        #expect(await g.runtime.state.prompt.issue?.contains("code 5") == true)
+    }
+
+    @Test func aWrongReceiptLengthCannotStartThePreview() async throws {
+        let g = ConnectedGlasses()
+        try await g.connect()
+        try await open(g)
+        try await g.receive(20, startResponse(code: 1, for: script).encoded)
+        var invalid = try receipt().object()
+        invalid["total"] = script.text.utf16.count
+        try await g.receive(20, Message(type: 2, object: invalid).encoded)
+        #expect(await g.runtime.state.prompt.phase == .idle)
+        #expect(await g.runtime.state.prompt.issue?.contains("length") == true)
+    }
+
+    @Test func pendingOrCancelledDocumentsDoNotAcceptProgressFromAnotherSession() async throws {
+        let g = ConnectedGlasses()
+        try await g.connect()
+        var pending = try idle.object()
+        pending["did"] = UUID().compact
+        pending["checksum"] = "other"
+        await g.runtime.presentScript(script, mode: .manual)
+        try await g.receive(20, Message(type: 10, object: pending).encoded)
+        #expect(await g.runtime.state.prompt.phase == .idle)
+        #expect(try await g.messages(on: 20).map(\.type) == [10])
+        try await open(g)
+        try await g.receive(20, startResponse(code: 1, for: script).encoded)
+        let transferID = try #require(await g.runtime.state.prompt.transferID)
+        await g.runtime.stopScript()
+        try await g.receive(20, receipt().encoded)
+        try await g.receive(17, Transfer.done(transferID, error: nil).encoded())
+        try await g.receive(20, playing(4, for: script).encoded)
+        #expect(try await g.messages(on: 20).map(\.type).contains(3) == false)
+        #expect(await g.runtime.state.prompt.phase == .idle)
+    }
+
+    func transfer(_ g: ConnectedGlasses, mode: PromptMode = .manual) async throws {
+        try await upload(g, mode: mode)
+        try await g.receive(20, playing(4, for: script, mode: mode).encoded)
         try await g.receive(20, playing(for: script, mode: mode).encoded)
         #expect(await g.runtime.state.prompt.phase == .playing)
     }
@@ -148,6 +313,7 @@ struct TeleprompterTests {
         #expect(await g.runtime.state.prompt.issue != nil)
         await g.runtime.presentScript(script, mode: .manual)
         try await g.receive(20, idle.encoded)
+        try await g.receive(20, startResponse(code: 1, for: script).encoded)
         let id = try #require(await g.runtime.state.prompt.transferID)
         try await g.receive(17, Transfer.cancel(id, "busy").encoded())
         #expect(await g.runtime.state.prompt.script == nil)

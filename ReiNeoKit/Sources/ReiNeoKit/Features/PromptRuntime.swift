@@ -2,7 +2,7 @@ import Foundation
 
 public struct PromptState: Equatable, Sendable {
     public enum Phase: Sendable, Equatable {
-        case idle, checking, transferring, starting, playing, pausing, paused, resuming, stopping
+        case idle, checking, opening, transferring, starting, playing, pausing, paused, resuming, stopping
     }
     public internal(set) var phase: Phase = .idle
     public internal(set) var script: PromptScript?
@@ -21,7 +21,8 @@ final class PromptSession {
     let mode: PromptMode
     var upload: FileUpload
     var reader: PromptReader
-    var layout: PromptLayout?
+    var fileAccepted = false
+    var cueSent = false
     var owner: AudioSession?
     var timer: Task<Void, Never>?
 
@@ -85,37 +86,87 @@ extension GlassesRuntime {
         }
         guard [2, 3, 4, 5, 6, 7, 8, 11].contains(message.type) else { return }
         let values = try message.object()
-        if let code = values["code"] as? Int { log("Teleprompter event \(message.type), result \(code)") }
+        if let code = values.integer("code") { log("Teleprompter event \(message.type), result \(code)") }
         guard values["did"] as? String == session.script.id.compact else { return }
-        if message.type == 8, let page = values["pageOffset"] as? Int,
-            let highlight = values["highLightOffset"] as? Int,
+        if message.type == 2 {
+            try receivePromptStart(values, session: session)
+        } else if message.type == 8, let page = values.integer("pageOffset"),
+            let highlight = values.integer("highLightOffset"),
+            state.prompt.phase == .playing || state.prompt.phase == .paused,
             (0...session.reader.length).contains(page), (0...session.reader.length).contains(highlight)
         {
-            state.prompt.position = .init(page: page, highlight: highlight)
-            session.reader.seek(highlight)
-        } else if [2, 4, 5, 6].contains(message.type) {
+            let position = PromptPosition(page: page, highlight: highlight)
+            if state.prompt.position != position {
+                state.prompt.position = position
+                session.reader.seek(highlight)
+            }
+        } else if [3, 4, 5, 6].contains(message.type) {
+            if message.type == 3, values.integer("action") == 2, state.prompt.phase == .starting,
+                session.cueSent, let code = values.integer("code"), code != 1
+            {
+                declineScript(code)
+                return
+            }
             // Read back the actual state instead of treating an ACK as a display change.
             send(20, try PromptWire.query().encoded, on: link)
         }
+    }
+
+    private func declineScript(_ code: Int) {
+        finishPrompt(
+            code == 18
+                ? "Open both temples on your glasses, then try again."
+                : "The glasses declined the script (code \(code)).")
+    }
+
+    private func receivePromptStart(_ values: [String: Any], session: PromptSession) throws {
+        guard values.integer("action") == 2, let code = values.integer("code") else { return }
+        switch (state.prompt.phase, code) {
+        case (.opening, 1):
+            let offer = session.upload.sender.info
+            guard (values["checksum"] as? String)?.lowercased() == offer.md5 else {
+                finishPrompt("The glasses reported a different script.")
+                return
+            }
+            state.prompt.transferID = offer.id
+            state.prompt.phase = .transferring
+            try sendTransfer(.offer(offer), on: session.link)
+            watchPrompt(session, seconds: 120)
+        case (.transferring, 7):
+            guard let total = values.integer("total"), total == session.upload.sender.info.size else {
+                finishPrompt("The glasses reported a different script length.")
+                return
+            }
+            session.fileAccepted = true
+            awaitPreviewIfReady(session)
+        case (.transferring, 1), (.opening, 7): break
+        case (.opening, _), (.transferring, _): declineScript(code)
+        default: break
+        }
+    }
+
+    // The file service and teleprompter acknowledge independently. A cue sent before preview is lost.
+    private func awaitPreviewIfReady(_ session: PromptSession) {
+        guard session.upload.finished, session.fileAccepted else { return }
+        state.prompt.phase = .starting
+        watchPrompt(session, seconds: 10, readBack: true)
     }
 
     private func reconcilePrompt(_ report: PromptReport, session: PromptSession) throws {
         let phase = state.prompt.phase
         log("Teleprompter state \(report.state.rawValue)")
         if phase == .checking {
-            guard report.state == .idle else {
+            guard report.state == .idle, report.document.isEmpty, report.checksum.isEmpty else {
                 finishPrompt("Close the current script on your glasses first.")
                 return
             }
-            session.layout = report.layout
-            let offer = session.upload.sender.info
-            state.prompt.transferID = offer.id
-            state.prompt.phase = .transferring
-            send(17, try Transfer.offer(offer).encoded(), on: session.link)
-            watchPrompt(session, seconds: 120)
+            let start = try PromptWire.start(session.upload.sender.info, mode: session.mode, layout: report.layout)
+            state.prompt.phase = .opening
+            send(20, start.encoded, on: session.link)
+            watchPrompt(session, seconds: 10)
             return
         }
-        guard phase != .transferring else { return }
+        guard phase != .opening, phase != .transferring else { return }
         if report.state == .idle {
             if phase != .starting { finishPrompt() }
             return
@@ -132,6 +183,11 @@ extension GlassesRuntime {
         state.prompt.position = report.position
         session.reader.seek(report.position.highlight)
         switch report.state {
+        case .previewing where phase == .starting && !session.cueSent:
+            let cue = try PromptWire.cue(session.upload.sender.info, mode: session.mode, layout: report.layout)
+            session.cueSent = true
+            send(20, cue.encoded, on: session.link)
+            watchPrompt(session, seconds: 10, readBack: true)
         case .playing where phase != .pausing:
             session.timer?.cancel()
             state.prompt.phase = .playing
@@ -161,22 +217,20 @@ extension GlassesRuntime {
     }
 
     func receiveScriptTransfer(_ packet: Transfer, on link: Link) throws {
-        guard let session = prompter, let layout = session.layout,
+        guard let session = prompter,
             state.prompt.phase == .transferring, packet.id == session.upload.sender.info.id
         else { return }
         do {
             if let response = try session.upload.accept(packet) {
-                send(17, try response.encoded(), on: link)
+                try sendTransfer(response, on: link)
                 state.prompt.progress = Double(session.upload.sent) / Double(session.upload.sender.info.size)
                 watchPrompt(session, seconds: 120)
             }
             if session.upload.finished {
                 log("Glasses confirmed script transfer")
                 state.prompt.transferID = nil
-                state.prompt.phase = .starting
-                let start = try PromptWire.start(session.script, mode: session.mode, layout: layout)
-                send(20, start.encoded, on: session.link)
-                watchPrompt(session, seconds: 10, readBack: true)
+                watchPrompt(session, seconds: 10)
+                awaitPreviewIfReady(session)
             }
         } catch {
             finishPrompt("The glasses didn’t confirm the complete script transfer.")
@@ -234,8 +288,7 @@ extension GlassesRuntime {
         case .checking: finishPrompt()
         case .transferring:
             do {
-                send(
-                    17, try Transfer.cancel(session.upload.sender.info.id, "cancelled").encoded(), on: session.link)
+                try sendTransfer(.cancel(session.upload.sender.info.id, "cancelled"), on: session.link)
             } catch {
                 finishPrompt("Couldn’t cancel the script transfer.")
                 return

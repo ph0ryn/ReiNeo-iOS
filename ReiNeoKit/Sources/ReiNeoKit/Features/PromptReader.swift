@@ -1,6 +1,6 @@
 import Foundation
 
-/// Match the recognized phrase near the current line. Keep original UTF-16 offsets
+/// Match the recognized phrase near the current line. Keep original UTF-8 byte offsets
 /// even when punctuation, spaces or accents differ in the transcript.
 struct PromptReader {
     private var letters: [Character] = []
@@ -14,7 +14,7 @@ struct PromptReader {
         var total = 0
         var lineStart = 0
         for character in text {
-            total += character.utf16.count
+            total += character.utf8.count
             if character.isNewline {
                 lineStart = total
                 lines.append(total)
