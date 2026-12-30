@@ -209,7 +209,7 @@ actor RayNeoCloud {
                 capabilities: capabilities, route: response, mode: settings.serviceMode)
             origin = route.origin
             service = .translation(settings, route.engine)
-        case .assistant: service = .assistant
+        case .assistant: service = .rayClaw
         case .answers(_, let streaming): service = .answers(streaming: streaming)
         case .lifeLog(_, let task): service = .lifeLog(task)
         case .rewind: service = .rewind

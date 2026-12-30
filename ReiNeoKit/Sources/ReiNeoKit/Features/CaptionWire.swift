@@ -133,22 +133,28 @@ enum CaptionEvent: Equatable, Sendable {
 
 enum CaptionWire {
     static var runtime: [String: Any] { ["shortcut_action": "pickup", "recent_source_languages": [String]()] }
-    static func start(_ sid: String, settings: CaptionSettings) throws -> Message {
+
+    private static func startup(_ sid: String, settings: CaptionSettings) throws -> [String: Any] {
         guard settings.valid else { throw WireError.malformed }
-        return try Message(
-            type: 1,
-            object: ["sid": sid, "trigger": 1, "version": 1, "settings": settings.json, "runtime": runtime])
+        return [
+            "sid": sid, "code": 1, "version": 1, "currentStep": 1000,
+            "stepSet": settings.business.steps, "runtime": runtime,
+        ]
+    }
+
+    static func start(_ sid: String, settings: CaptionSettings) throws -> Message {
+        var body = try startup(sid, settings: settings)
+        body["trigger"] = 1
+        body["settings"] = settings.json
+        return try Message(type: 1, object: body)
     }
 
     static func startResponse(_ sid: String, code: Int, settings: CaptionSettings) throws -> Message {
-        var body: [String: Any] = ["sid": sid, "code": code, "version": 1]
-        if code == 1 {
-            guard settings.valid else { throw WireError.malformed }
-            body["currentStep"] = 1000
-            body["stepSet"] = settings.business.steps
-            body["final_settings"] = settings.json
-            body["runtime"] = runtime
+        guard code == 1 else {
+            return try Message(type: 2, object: ["sid": sid, "code": code, "version": 1])
         }
+        var body = try startup(sid, settings: settings)
+        body["final_settings"] = settings.json
         return try Message(type: 2, object: body)
     }
 

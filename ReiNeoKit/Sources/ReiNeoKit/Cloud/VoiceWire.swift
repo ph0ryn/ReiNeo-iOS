@@ -1,7 +1,7 @@
 import Foundation
 
-private extension Data {
-    mutating func channels(_ field: UInt64, stereo: Bool) {
+extension Data {
+    fileprivate mutating func channels(_ field: UInt64, stereo: Bool) {
         for (index, name) in (stereo ? ["host", "guest"] : ["guest"]).enumerated() {
             var channel = Data()
             channel.string(1, name)
@@ -23,7 +23,7 @@ struct TranslationEngine: Equatable, Sendable {
 
 enum VoiceService: Equatable, Sendable {
     case translation(CaptionSettings, TranslationEngine)
-    case assistant, recognition
+    case assistant, rayClaw, recognition
     case answers(streaming: Bool)
     case lifeLog(String)
     case rewind
@@ -31,6 +31,7 @@ enum VoiceService: Equatable, Sendable {
         switch self {
         case .translation: 6
         case .assistant: 8
+        case .rayClaw: 10
         case .recognition, .answers: 1
         case .lifeLog: 9
         case .rewind: 12
@@ -40,6 +41,7 @@ enum VoiceService: Equatable, Sendable {
         switch self {
         case .translation: "TR_"
         case .assistant: "A2_"
+        case .rayClaw: "RC_"
         case .recognition, .answers: "SR_"
         case .lifeLog: "AW_"
         case .rewind: "RW_"
@@ -58,13 +60,14 @@ enum VoiceEvent: Sendable, Equatable {
 }
 
 enum VoiceFailure: LocalizedError, Equatable {
-    case rejected, timedOut, disconnected, badReply
+    case rejected, timedOut, disconnected, badReply, unsupportedAction
     var errorDescription: String? {
         switch self {
         case .rejected: "The RayNeo service declined the session. Check your account and language settings."
         case .timedOut: "The RayNeo service didn’t respond in time."
         case .disconnected: "The voice connection was interrupted."
         case .badReply: "The voice service sent an unsupported response."
+        case .unsupportedAction: "ReiNeo can answer questions, but it can’t perform this action."
         }
     }
 }
@@ -155,11 +158,21 @@ struct VoiceWire: Sendable {
                 config.string(6, "TELEPROMPTER")
             }
             body.blob(3, config)
-        case .assistant:
-            // V2 uses the default request type (0) for configuration.
+        case .assistant, .rayClaw:
+            // Both assistant protocols use the default request type (0) for configuration.
             config.integer(1, UInt32(1))
             config.integer(2, UInt32(16000))
-            config.string(3, language)
+            config.integer(3, UInt32(16000))
+            config.string(5, "loongbella_v2")
+            config.string(6, language)
+            config.string(11, TimeZone.current.identifier)
+            config.integer(13, UInt32(1))
+            if service == .rayClaw {
+                config.string(14, dialog)
+                if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
+                    config.string(16, version)
+                }
+            }
             body.blob(2, config)
         case .lifeLog(let task):
             config.string(1, task)
@@ -195,7 +208,7 @@ struct VoiceWire: Sendable {
             body.integer(2, UInt32(2))
             input.blob(2, data)
             body.blob(4, input)
-        case .assistant:
+        case .assistant, .rayClaw:
             body.integer(1, UInt32(1))
             input.blob(1, data)
             body.blob(3, input)
@@ -217,7 +230,7 @@ struct VoiceWire: Sendable {
         case .recognition, .answers:
             body.blob(1, header())
             body.integer(2, UInt32(3))
-        case .assistant, .rewind: return nil
+        case .assistant, .rayClaw, .rewind: return nil
         }
         return packet(body, kind: "E", index: 0)
     }
@@ -283,26 +296,41 @@ struct VoiceWire: Sendable {
             case 5 where service != .recognition: return try [.hint(AnswerHint.decode(Protobuf(body.bytes(3))))]
             default: return []
             }
-        case .assistant:
-            switch try body.unsigned(1, as: UInt32.self) {
-            case 0:
-                guard !status.isEmpty || !payload.isEmpty else { throw VoiceFailure.badReply }
-                return [.ready]
-            case 1: return try transcript(body.bytes(2))
-            case 2:
-                let answer = try Protobuf(body.bytes(3))
-                return try [.answer(answer.text(1), final: answer.unsigned(2, as: UInt32.self) == 1)]
-            case 4:
-                switch try body.unsigned(5, as: UInt32.self) {
-                case 1: return [.thinking]
-                case 2: return [.responding]
-                default: return []
-                }
-            case 5:
-                return try body.unsigned(6, as: UInt32.self) == 1 ? [.speechEnded] : [.speechBegan]
-            case 7: return [.finished]
+        case .assistant, .rayClaw:
+            return try assistantEvents(body)
+        }
+    }
+
+    private func assistantEvents(_ body: Protobuf) throws -> [VoiceEvent] {
+        let type = try body.unsigned(1, as: UInt32.self)
+        // A successful configuration response can omit every default-valued field.
+        if type == 0 { return [.ready] }
+        if type == 7 { return [.finished] }
+        guard [1, 2, 4, 5].contains(type) else { return [] }
+        let payloads = try body.messages(Int(type) + 2)
+        guard payloads.count == 1, let item = payloads.first else { throw VoiceFailure.badReply }
+        switch type {
+        case 1: return try [.transcript(item.text(1), final: item.unsigned(2, as: UInt32.self) == 1)]
+        case 2 where service == .rayClaw:
+            switch try item.unsigned(1, as: UInt32.self) {
+            case 1, 5:
+                let text = try item.text(2)
+                return text.isEmpty ? [] : [.answer(text, final: false)]
+            case 4: throw VoiceFailure.unsupportedAction
+            case 6: return [.answer("", final: true)]
+            case 7, 8: throw VoiceFailure.rejected
             default: return []
             }
+        case 2: return try [.answer(item.text(2), final: item.unsigned(4, as: UInt32.self) == 1)]
+        case 4:
+            switch try item.unsigned(1, as: UInt32.self) {
+            case 1: return [.thinking]
+            case 2: return [.responding]
+            default: return []
+            }
+        case 5:
+            return try item.unsigned(2, as: UInt32.self) == 0 ? [.speechBegan] : [.speechEnded]
+        default: return []
         }
     }
 

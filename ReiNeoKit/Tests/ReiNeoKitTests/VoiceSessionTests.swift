@@ -71,6 +71,12 @@ struct VoiceSessionTests {
         let assistant = try await cloud.prepareVoice(.assistant("ja-JP"), model: "RayNeo iO", network: nil)
         #expect(assistant.request.url?.host == "xr-api-eu-p.rayneo.com")
         #expect(assistant.wire.language == "ja-JP")
+        #expect(assistant.wire.service.number == 10)
+        let config = try Protobuf(assistant.wire.config())
+        #expect(try config.text(4).hasPrefix("RC_"))
+        let parameters = try Protobuf(Protobuf(config.bytes(7)).bytes(2))
+        #expect(try parameters.text(14) == assistant.wire.dialog)
+        #expect(try parameters.text(6) == "ja-JP")
         try await cloud.logout()
         await #expect(throws: CloudError.signInRequired) {
             try await cloud.prepareVoice(plan, model: "RayNeo iO", network: "WIFI")

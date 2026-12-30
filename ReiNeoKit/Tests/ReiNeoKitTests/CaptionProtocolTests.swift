@@ -26,6 +26,13 @@ struct CaptionProtocolTests {
         #expect(runtime["shortcut_action"] as? String == "pickup")
         let start = try CaptionWire.start(sid, settings: preferences).object()
         #expect(start["trigger"] as? Int == 1 && start["audio_source"] == nil)
+        #expect(start.integer("code") == 1 && start.integer("currentStep") == 1000)
+        #expect(start["stepSet"] as? [Int] == [1, 2, 3, 4, 5])
+        #expect(start["final_settings"] == nil)
+        let transcription = try CaptionWire.start(sid, settings: .init(transcribing: "en-US")).object()
+        #expect(transcription["stepSet"] as? [Int] == [4, 5])
+        #expect(transcription.integer("currentStep") == 1000 && transcription.integer("code") == 1)
+        #expect(try transcription.nested("settings")?["mode"] as? String == "transcription")
         #expect(throws: (any Error).self) { try CaptionEvent(Message(type: 1, object: ["sid": "", "trigger": 2])) }
     }
 
@@ -83,12 +90,18 @@ struct CaptionProtocolTests {
         #expect(try AssistantEvent(Message(type: 1, object: ["rc": 1])) == .prepare)
         #expect(try AssistantEvent(Message(type: 1, object: ["rc": 3])) == .wake(nil))
         #expect(try AssistantEvent(Message(type: 1, object: ["rc": 7, "mode": 2])) == .wake(.captions))
+        #expect(
+            try AssistantEvent(Message(type: 1, object: ["rc": 7, "mode": 2, "linkType": 3])) == .wake(.captions))
+        #expect(throws: WireError.self) { try AssistantEvent(Message(type: 1, object: ["rc": 3, "linkType": 1])) }
+        #expect(throws: WireError.self) { try AssistantEvent(Message(type: 1, object: ["rc": 3, "linkType": 8])) }
+        #expect(throws: WireError.self) { try AssistantEvent(Message(type: 1, object: ["rc": 7, "mode": true])) }
         #expect(throws: WireError.self) { try AssistantEvent(Message(type: 1, object: ["rc": 7, "mode": 4])) }
         let data = Data(repeating: 9, count: 480)
         #expect(try AssistantEvent(Message(type: 3, data: data)) == .audio(data))
         let answer = try AssistantWire.answer(
             sid: sid, round: "1", question: "How far?", text: "19 km", final: true)
         #expect(answer.type == 32)
+        #expect(try answer.object()["sub"] as? String == "workflow")
         #expect(try answer.object().nested("answer")?["isFinal"] as? Bool == true)
         #expect(try AssistantWire.asr("test", final: true).object()["final"] as? Bool == true)
     }

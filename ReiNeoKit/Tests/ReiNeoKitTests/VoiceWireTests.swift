@@ -101,4 +101,64 @@ struct VoiceWireTests {
         #expect(throws: VoiceFailure.rejected) { try ai.events(downstream(ai, body: Data(), code: "401")) }
         #expect(try Protobuf(Protobuf(Protobuf(ai.audio(data, index: 1)).bytes(7)).bytes(3)).bytes(1) == data)
     }
+
+    @Test func assistantConfigUsesTapToTalkAndTheSelectedLanguageWithoutLocation() throws {
+        let ai = VoiceWire(service: .assistant, language: "ja-JP", account: "a")
+        let body = try Protobuf(Protobuf(ai.config()).bytes(7))
+        #expect(body.onlyField == 2)
+        let config = try Protobuf(body.bytes(2))
+        #expect(try config.unsigned(1, as: UInt32.self) == 1)
+        #expect(try config.unsigned(2, as: UInt32.self) == 16000)
+        #expect(try config.unsigned(3, as: UInt32.self) == 16000)
+        #expect(try config.text(6) == "ja-JP")
+        #expect(try config.text(11) == TimeZone.current.identifier)
+        #expect(try config.unsigned(13, as: UInt32.self) == 1)
+        #expect(try config.bytes(7).isEmpty && config.bytes(8).isEmpty)
+    }
+
+    @Test func assistantDecodesNestedTranscriptActivityAndAnswerDeltas() throws {
+        let ai = VoiceWire(service: .assistant, language: "en-US", account: "a")
+        func response(_ type: UInt8, _ contents: Data) throws -> [VoiceEvent] {
+            var body = Data([8, type])
+            body.blob(UInt64(type) + 2, contents)
+            return try ai.events(downstream(ai, body: body))
+        }
+        #expect(try ai.events(Data([8, 8])) == [.ready])
+        // Field 7 is present and empty. A missing nested message is a malformed event.
+        #expect(try ai.events(downstream(ai, body: Data([8, 5, 58, 0]))) == [.speechBegan])
+        #expect(throws: VoiceFailure.badReply) { try ai.events(downstream(ai, body: Data([8, 5]))) }
+        #expect(try response(5, Data([16, 1])) == [.speechEnded])
+        #expect(try response(4, Data([8, 1])) == [.thinking])
+        #expect(try response(4, Data([8, 2])) == [.responding])
+        var text = Data()
+        text.blob(1, Data("Which day?".utf8))
+        text.integer(2, UInt32(1))
+        #expect(try response(1, text) == [.transcript("Which day?", final: true)])
+        var reply = Data()
+        reply.blob(2, Data("Today".utf8))
+        #expect(try response(2, reply) == [.answer("Today", final: false)])
+        reply.integer(4, UInt32(1))
+        #expect(try response(2, reply) == [.answer("Today", final: true)])
+        #expect(throws: VoiceFailure.badReply) { try ai.events(downstream(ai, body: Data([8, 2]))) }
+    }
+
+    @Test func rayClawFinishesOnConversationCompletionRatherThanTheTextBoundary() throws {
+        let wire = VoiceWire(service: .rayClaw, language: "en-US", account: "demo")
+        func reply(_ kind: UInt32, text: String = "") throws -> [VoiceEvent] {
+            var body = Data([8, 2])
+            var chat = Data()
+            chat.integer(1, kind)
+            chat.blob(2, Data(text.utf8))
+            body.blob(4, chat)
+            return try wire.events(downstream(wire, body: body))
+        }
+        #expect(try wire.events(Data([8, 10])) == [.ready])
+        #expect(try reply(1, text: "5") == [.answer("5", final: false)])
+        #expect(try reply(5).isEmpty)
+        #expect(try reply(5, text: ".") == [.answer(".", final: false)])
+        #expect(throws: VoiceFailure.unsupportedAction) { try reply(4) }
+        #expect(try reply(6) == [.answer("", final: true)])
+        #expect(throws: VoiceFailure.rejected) { try reply(7) }
+        #expect(throws: VoiceFailure.rejected) { try reply(8) }
+    }
 }

@@ -171,6 +171,7 @@ extension GlassesRuntime {
                 try AssistantWire.answer(
                     sid: key.id.compact, round: round, question: question, text: text, final: final))
             if final {
+                sendSpeech(13, on: link, try Message(type: 12, object: [:]))
                 let now = Date()
                 archive {
                     try await $0.saveAnswer(

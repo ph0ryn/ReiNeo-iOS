@@ -9,14 +9,14 @@ enum AssistantEvent: Equatable, Sendable {
         switch message.type {
         case 1:
             let json = try message.object()
-            guard json["linkType"] == nil || json["linkType"] as? Int == 2 else {
+            guard json["linkType"] == nil || json.integer("linkType") == 2 || json.integer("linkType") == 3 else {
                 throw WireError.unsupported
             }
-            switch json["rc"] as? Int {
+            switch json.integer("rc") {
             case 1: self = .prepare
             case 2, 3, 4, 5: self = .wake(nil)
             case 7:
-                switch json["mode"] as? Int {
+                switch json.integer("mode") {
                 case 1: self = .wake(.recording)
                 case 2: self = .wake(.captions)
                 case 3: self = .wake(.teleprompter)
@@ -46,7 +46,7 @@ enum AssistantWire {
     static func answer(sid: String, round: String, question: String, text: String, final: Bool) throws -> Message {
         let body: [String: Any] = [
             "sid": sid, "round": round, "uuid": UUID().uuidString.lowercased(),
-            "sub": "llm", "vendor": "TongYi", "timestamp": Int(Date.now.timeIntervalSince1970),
+            "sub": "workflow", "vendor": "TongYi", "timestamp": Int(Date.now.timeIntervalSince1970),
             "query": question, "domain": "", "intent": "", "offline": false,
             "answer": ["text": text, "isFinal": final],
         ]

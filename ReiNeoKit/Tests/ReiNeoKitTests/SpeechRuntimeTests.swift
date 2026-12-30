@@ -56,8 +56,9 @@ struct SpeechRuntimeTests {
         type: 4, text: #"{"generalSettings":{"productModel":"RayNeo iO","privacyConfig":{"mic_switch":1}}}"#)
 
     @Test func differentAssistantProvidersAndUnrecognizedModesCannotUseRayNeoAudio() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
         let g = try await setup()
-        try await g.receive(13, Message(type: 1, text: #"{"rc":3,"linkType":3}"#).encoded)
+        try await g.receive(13, Message(type: 1, text: #"{"rc":3,"linkType":1}"#).encoded)
         #expect(await g.runtime.state.speech.assistant == nil)
         try await g.receive(13, Message(type: 1, text: #"{"rc":1}"#).encoded)
         #expect(await g.runtime.state.speech.assistant == nil)
@@ -65,6 +66,20 @@ struct SpeechRuntimeTests {
         let live = try await service.call(0)
         await live.emit(.ready)
         #expect(await g.runtime.state.speech.assistant?.phase == .listening)
+        await g.runtime.stopAssistant()
+        try await g.receive(13, Message(type: 1, text: #"{"rc":3,"linkType":3}"#).encoded)
+        let current = try await service.call(1)
+        await current.emit(.ready)
+        #expect(await g.runtime.state.speech.assistant?.phase == .listening)
+        await current.emit(.transcript("Two plus three?", final: true))
+        await current.emit(.answer("5", final: false))
+        #expect(try await g.messages(on: 13).allSatisfy { $0.type != 12 })
+        await current.emit(.answer("", final: true))
+        let replies = try await g.messages(on: 13)
+        #expect(replies.map(\.type) == [32, 12])
+        #expect(try replies.last?.object().isEmpty == true)
+        #expect(await g.runtime.state.speech.assistant?.answer == "5")
+        _ = try await g.runtime.conversations()
         await g.runtime.stopAssistant()
     }
 
