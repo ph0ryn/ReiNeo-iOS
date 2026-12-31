@@ -23,16 +23,6 @@ public struct CaptionSettings: Codable, Sendable, Equatable {
         captionsOnly = true
     }
 
-    public init(from decoder: Decoder) throws {
-        let values = try decoder.container(keyedBy: CodingKeys.self)
-        source = try values.decode(String.self, forKey: .source)
-        target = try values.decode(String.self, forKey: .target)
-        bilingual = try values.decode(Bool.self, forKey: .bilingual)
-        interimText = try values.decodeIfPresent(Bool.self, forKey: .interimText) ?? true
-        direction = try values.decodeIfPresent(PickupDirection.self, forKey: .direction) ?? .around
-        captionsOnly = try values.decodeIfPresent(Bool.self, forKey: .captionsOnly) ?? false
-    }
-
     var business: CaptionBusiness { captionsOnly ? .transcription : .translation }
     var serviceMode: String { business.rawValue.uppercased() }
 

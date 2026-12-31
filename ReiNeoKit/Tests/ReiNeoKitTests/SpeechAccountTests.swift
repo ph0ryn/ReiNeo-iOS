@@ -16,6 +16,20 @@ struct SpeechAccountTests {
         UserDefaults.standard.removePersistentDomain(forName: suite)
     }
 
+    @Test func incompleteTranslationPreferencesRequireReview() async throws {
+        defer { removePreferences() }
+        let settings = try #require(UserDefaults(suiteName: suite))
+        let incomplete = Data("""
+            {"captionInterimText":false,"captionDirection":"ahead",
+             "translation":{"source":"de-DE","target":"it-IT","bilingual":true}}
+            """.utf8)
+        settings.set(incomplete, forKey: "speech.preferences")
+        let runtime = try makeRuntime()
+        await runtime.restoreSpeech()
+        #expect(await runtime.state.speech.issue != nil)
+        #expect(await runtime.state.speech.preferences == SpeechPreferences())
+    }
+
     @Test func languageSettingsCanChangeOfflineWithoutStartingAudio() async throws {
         defer { removePreferences() }
         let runtime = try makeRuntime()

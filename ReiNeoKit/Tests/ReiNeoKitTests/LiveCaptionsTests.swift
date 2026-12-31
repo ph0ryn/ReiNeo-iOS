@@ -105,6 +105,15 @@ struct LiveCaptionsTests {
         #expect(try CaptionEvent(caption) == .start("s", captionsOnly: true))
     }
 
+    @Test(arguments: ["interimText", "direction", "captionsOnly"])
+    func captionSettingsRequireAllDisplayFields(missing: String) throws {
+        let data = try JSONEncoder().encode(CaptionSettings(transcribing: "ja-JP", interimText: false))
+        var fields = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        fields.removeValue(forKey: missing)
+        let incomplete = try JSONSerialization.data(withJSONObject: fields)
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(CaptionSettings.self, from: incomplete) }
+    }
+
     @Test func captionSettingsUseOneLanguageAndPersistDisplayChoices() throws {
         var preferences = SpeechPreferences()
         preferences.captionInterimText = false
