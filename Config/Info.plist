@@ -18,6 +18,10 @@
 	<array>
 		<string>B81D</string>
 	</array>
+	<key>NSAccessorySetupBluetoothCompanyIdentifiers</key>
+	<array>
+		<string>5716</string>
+	</array>
 	<key>NSAccessorySetupBluetoothNames</key>
 	<array>
 		<string>RayNeo iO</string>
