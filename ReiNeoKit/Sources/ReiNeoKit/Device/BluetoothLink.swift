@@ -86,8 +86,10 @@ final class BluetoothLink: NSObject {
             if connection != nil { return }
             let existing = discovered[target.id] ?? central.retrievePeripherals(withIdentifiers: [target.id]).first
             if let existing {
+                events.yield(.diagnostic("BLE open: cached peripheral"))
                 open(existing, central)
             } else {
+                events.yield(.diagnostic("BLE open: scanning for peripheral"))
                 central.scanForPeripherals(withServices: [Self.service])
             }
         }
@@ -119,7 +121,6 @@ final class BluetoothLink: NSObject {
         connection = id
         let peer = Peer(id: target.id, name: item.name ?? target.name)
         events.yield(.opened(id, peer))
-        readANCS(id)
         item.discoverServices([Self.service])
     }
 
@@ -162,8 +163,11 @@ final class BluetoothLink: NSObject {
     }
 
     func read(_ id: UUID) {
-        guard connection == id, let pairing = characteristics[Self.pairing] else { return }
-        peripheral?.readValue(for: pairing)
+        guard connection == id, let peripheral, let pairing = characteristics[Self.pairing] else {
+            events.yield(.diagnostic("BLE read skipped: missing connection or characteristic"))
+            return
+        }
+        peripheral.readValue(for: pairing)
     }
 
     func readANCS(_ id: UUID, requestPermission: Bool = false) {
@@ -175,16 +179,24 @@ final class BluetoothLink: NSObject {
     }
 
     func bond(_ id: UUID) {
-        guard connection == id, let pairing = characteristics[Self.pairing] else { return }
-        peripheral?.writeValue(Data([1]), for: pairing, type: .withResponse)
+        guard connection == id, let peripheral, let pairing = characteristics[Self.pairing] else {
+            events.yield(.diagnostic("BLE bond skipped: missing connection or characteristic"))
+            return
+        }
+        events.yield(.diagnostic("BLE bond write dispatched"))
+        peripheral.writeValue(Data([1]), for: pairing, type: .withResponse)
     }
 
     func subscribe(_ id: UUID) {
-        guard connection == id, let input = characteristics[Self.receive] else { return }
+        guard connection == id, let peripheral, let input = characteristics[Self.receive] else {
+            events.yield(.diagnostic("BLE subscribe skipped: missing connection or characteristic"))
+            return
+        }
         if input.isNotifying {
             events.yield(.input(id, .subscribed))
         } else {
-            peripheral?.setNotifyValue(true, for: input)
+            events.yield(.diagnostic("BLE subscribe dispatched"))
+            peripheral.setNotifyValue(true, for: input)
         }
     }
 
@@ -208,6 +220,14 @@ final class BluetoothLink: NSObject {
         }
     }
 
+    private func diagnostic(_ operation: String, error: Error?) {
+        if let error = error as NSError? {
+            events.yield(.diagnostic("\(operation): \(error.domain) \(error.code) \(error.localizedDescription)"))
+        } else {
+            events.yield(.diagnostic("\(operation): success"))
+        }
+    }
+
     private func validate(_ item: CBPeripheral, _ error: Error?) -> UUID? {
         guard item === peripheral, let id = connection else { return nil }
         if let error {
@@ -220,19 +240,23 @@ final class BluetoothLink: NSObject {
 
 extension BluetoothLink: @preconcurrency CBCentralManagerDelegate {
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        let problem: String
+        let problem: BluetoothUnavailable
         switch central.state {
         case .poweredOn:
+            events.yield(.diagnostic("Bluetooth state: poweredOn"))
             events.yield(.available)
             resume(central)
             return
-        case .poweredOff: problem = "Turn on Bluetooth in Settings to connect your glasses."
-        case .unauthorized: problem = "Allow Bluetooth access for ReiNeo in Settings."
-        case .unsupported: problem = "Bluetooth isn’t supported on this device."
-        case .resetting: problem = "Bluetooth is restarting."
-        case .unknown: return
-        @unknown default: problem = "Bluetooth is unavailable."
+        case .poweredOff: problem = .poweredOff
+        case .unauthorized: problem = .unauthorized
+        case .unsupported: problem = .unsupported
+        case .resetting: problem = .resetting
+        case .unknown:
+            events.yield(.diagnostic("Bluetooth state: unknown"))
+            return
+        @unknown default: problem = .other("Bluetooth is unavailable.")
         }
+        events.yield(.diagnostic("Bluetooth state: \(problem)"))
         clear()
         events.yield(.unavailable(problem))
     }
@@ -248,7 +272,6 @@ extension BluetoothLink: @preconcurrency CBCentralManagerDelegate {
                 let id = UUID()
                 connection = id
                 if let target { events.yield(.opened(id, target)) }
-                readANCS(id)
                 needsDiscovery = true
             }
         }
@@ -263,6 +286,7 @@ extension BluetoothLink: @preconcurrency CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didConnect item: CBPeripheral) {
+        events.yield(.diagnostic("BLE didConnect"))
         connected(item)
     }
 
@@ -283,6 +307,7 @@ extension BluetoothLink: @preconcurrency CBCentralManagerDelegate {
         _ central: CBCentralManager, didDisconnectPeripheral item: CBPeripheral,
         timestamp: CFAbsoluteTime, isReconnecting: Bool, error: Error?
     ) {
+        diagnostic("BLE didDisconnectPeripheral isReconnecting=\(isReconnecting)", error: error)
         guard item === peripheral else { return }
         let id = connection
         clear()
@@ -300,13 +325,14 @@ extension BluetoothLink: @preconcurrency CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didUpdateANCSAuthorizationFor peripheral: CBPeripheral) {
-        guard let id = validate(peripheral, nil) else { return }
+        guard notificationSharing != nil, let id = validate(peripheral, nil) else { return }
         readANCS(id)
     }
 }
 
 extension BluetoothLink: @preconcurrency CBPeripheralDelegate {
     func peripheral(_ item: CBPeripheral, didDiscoverServices error: Error?) {
+        diagnostic("BLE didDiscoverServices", error: error)
         guard let id = validate(item, error) else { return }
         guard let service = item.services?.first(where: { $0.uuid == Self.service }) else {
             events.yield(.problem(id, "The RayNeo Bluetooth service is missing."))
@@ -316,6 +342,7 @@ extension BluetoothLink: @preconcurrency CBPeripheralDelegate {
     }
 
     func peripheral(_ item: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        diagnostic("BLE didDiscoverCharacteristics", error: error)
         guard let id = validate(item, error), service.uuid == Self.service else { return }
         for characteristic in service.characteristics ?? [] {
             characteristics[characteristic.uuid] = characteristic
@@ -334,6 +361,7 @@ extension BluetoothLink: @preconcurrency CBPeripheralDelegate {
     func peripheral(
         _ item: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?
     ) {
+        diagnostic("BLE didUpdateNotificationStateFor notifying=\(characteristic.isNotifying)", error: error)
         guard let id = validate(item, error), characteristic.uuid == Self.receive else { return }
         guard characteristic.isNotifying else {
             events.yield(.problem(id, "The glasses stopped sending Bluetooth updates."))
@@ -349,13 +377,20 @@ extension BluetoothLink: @preconcurrency CBPeripheralDelegate {
             return
         }
         switch characteristic.uuid {
-        case Self.pairing: events.yield(.input(id, .status(data)))
+        case Self.pairing:
+            var summary = "EA8B60C5 read: \(data.count) bytes"
+            if let flags = data.dropFirst(6).first {
+                summary += ", pairState=\(flags & 0x0f), allowNewAccountBind=\(flags >> 4)"
+            }
+            events.yield(.diagnostic(summary))
+            events.yield(.input(id, .status(data)))
         case Self.receive: events.yield(.input(id, .bytes(.ble, data)))
         default: break
         }
     }
 
     func peripheral(_ item: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+        diagnostic("BLE didWriteValueFor bond", error: error)
         guard let id = validate(item, error), characteristic.uuid == Self.pairing else { return }
         events.yield(.input(id, .bonded))
     }

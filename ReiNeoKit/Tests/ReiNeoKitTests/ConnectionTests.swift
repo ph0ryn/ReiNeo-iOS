@@ -4,13 +4,42 @@ import Testing
 @testable import ReiNeoKit
 
 struct ConnectionTests {
+    @Test func idleRadioChangesAreSilentButSearchFailuresClearOnRecovery() async {
+        let runtime = GlassesRuntime()
+        await runtime.handle(.unavailable(.poweredOff))
+        #expect(await runtime.state.bluetoothUnavailable)
+        #expect(await runtime.state.issue == nil)
+        await runtime.handle(.available)
+        await runtime.findGlasses()
+        await runtime.handle(.unavailable(.poweredOff))
+        #expect(await runtime.state.issue == BluetoothUnavailable.poweredOff.message)
+        await runtime.handle(.available)
+        #expect(await runtime.state.issue == nil)
+        await runtime.findGlasses()
+        await runtime.handle(.unavailable(.resetting))
+        #expect(await runtime.state.issue == nil)
+    }
+
+    @Test(arguments: [BluetoothUnavailable.unauthorized, .unsupported, .other("Unavailable"), .poweredOff])
+    func registeredPairExpectsBluetoothAndRecoveryPreservesUnrelatedIssues(_ reason: BluetoothUnavailable) async {
+        let runtime = GlassesRuntime()
+        await runtime.restore(Registration(id: peer.id, name: peer.name, address: address, client: address, confirmed: true))
+        await runtime.handle(.unavailable(reason))
+        #expect(await runtime.state.issue == reason.message)
+        await runtime.report("Unrelated")
+        await runtime.handle(.available)
+        #expect(await runtime.state.issue == "Unrelated")
+    }
+
     @Test func pickerCannotRunWhileBluetoothIsOff() async throws {
         let g = ConnectedGlasses()
         try await g.connect()
         await g.runtime.setForeground(true)
-        await g.runtime.handle(.unavailable("Bluetooth is off"))
+        await g.runtime.handle(.unavailable(.poweredOff))
         #expect(await !g.runtime.state.canFindAccessory)
+        #expect(await g.runtime.state.issue == BluetoothUnavailable.poweredOff.message)
         await g.runtime.handle(.available)
+        #expect(await g.runtime.state.issue == nil)
         await g.runtime.handle(.waiting(g.peer.id))
         #expect(await g.runtime.state.canFindAccessory)
     }
@@ -237,7 +266,7 @@ struct ConnectionTests {
         await g.runtime.handle(.connectionOpportunity(g.peer.id))
         #expect(await g.runtime.state.retryAt == nil)
         #expect(await g.runtime.state.connection == .connecting(g.peer.name))
-        await g.runtime.handle(.unavailable("Off"))
+        await g.runtime.handle(.unavailable(.poweredOff))
         await g.runtime.handle(.connectionOpportunity(g.peer.id))
         #expect(await g.runtime.state.connection == .disconnected(g.peer.name))
     }
@@ -266,7 +295,7 @@ struct ConnectionTests {
         await runtime.reconnect()
         #expect(await runtime.state.retryAt == nil)
         await runtime.handle(.opened(UUID(), peer))
-        await runtime.handle(.unavailable("Bluetooth is off"))
+        await runtime.handle(.unavailable(.poweredOff))
         #expect(await runtime.state.retryAt == nil)
         #expect(await runtime.state.connection == .disconnected(peer.name))
         await runtime.handle(.available)
@@ -298,12 +327,15 @@ struct ConnectionTests {
         let runtime = GlassesRuntime()
         let partial = Registration(id: peer.id, name: peer.name, address: address, client: address, confirmed: false)
         await runtime.restore(partial)
+        await runtime.reconnect()
+        #expect(await runtime.state.incompletePairing == peer)
+        #expect(await runtime.state.issue == nil)
         let issue = await runtime.state.issue
         await runtime.handle(.failed(peer, "Previous attempt"))
         #expect(await runtime.state.issue == issue)
         let stale = UUID()
         await runtime.handle(.opened(stale, peer))
-        #expect(await runtime.state.connection == .disconnected(peer.name))
+        #expect(await runtime.state.connection == .unpaired)
         await runtime.request(.stopScan)
         var canceled = false
         for await command in runtime.output {

@@ -46,13 +46,18 @@ struct DeviceSessionTests {
 
     @Test func firstPairingPersistsTheClientBeforeStartingABond() throws {
         let session = DeviceSession(peer: peer, saved: nil, selected: true)
+        #expect(session.stepDescription == "checking pairing status")
         let actions = try session.accept(.status(address + [0] + Data(count: 6)))
         let saved = try #require(actions.compactMap { if case .save(let item) = $0 { item } else { nil } }.first)
         #expect(saved.address == address)
         #expect(saved.client.count == 6)
         #expect(!saved.confirmed)
         #expect(actions == [.save(saved), .bond])
+        #expect(session.stepDescription == "waiting for Bluetooth pairing")
+        let retry = DeviceSession(peer: peer, saved: saved, selected: true)
+        #expect(try retry.accept(.status(address + [0] + Data(count: 6))) == [.save(saved), .bond])
         #expect(try session.accept(.bonded) == [.subscribe])
+        #expect(session.stepDescription == "subscribing to BLE notifications")
         #expect(!session.isReady)
     }
 
@@ -63,11 +68,17 @@ struct DeviceSessionTests {
         #expect(!saved.confirmed)
         _ = try session.accept(.bonded)
         let hello = try session.accept(.subscribed)
+        let ignored = try Frame(number: 19, bus: 16, payload: TLV(0x17, [2]).encoded).encode()
+        #expect(try session.accept(.bytes(.ble, ignored)) == [.diagnostic("Ignored bus 16 tag 0x17")])
         let identity = TLV(0x11, TLV(17, address).encoded)
         let response = try Frame(number: 20, bus: 16, payload: identity.encoded).encode()
         let challenge = try session.accept(.bytes(.ble, response))
-        try #require(hello.count == 1 && challenge.count == 1)
-        for action in hello + challenge {
+        #expect(session.stepDescription == "authenticating with glasses")
+        #expect(hello.last == .diagnostic("Handshake sent 0x11"))
+        #expect(challenge.first == .diagnostic("Handshake received 0x11"))
+        #expect(challenge.last == .diagnostic("Handshake sent 0x18"))
+        try #require(hello.count == 2 && challenge.count == 3)
+        for action in [hello[0], challenge[1]] {
             guard case .write(.ble, let data) = action else {
                 Issue.record("Expected a BLE pairing frame")
                 return
@@ -77,15 +88,19 @@ struct DeviceSessionTests {
             #expect(frame.bus == 16 && !frame.needsAck)
         }
         #expect(session.delivery.pending == 0)
-        #expect(try session.accept(.bytes(.ble, confirmation(saved.client))) == [.readStatus])
+        let proof = try session.accept(.bytes(.ble, confirmation(saved.client)))
+        #expect(proof == [.diagnostic("Handshake received 0x19"), .readStatus])
+        #expect(session.stepDescription == "verifying registration")
         #expect(session.registration == saved)
         let incoming = Frame(number: 21, bus: 19, payload: Message(type: 1).encoded)
         #expect(try session.accept(.bytes(.ble, incoming.encode())).isEmpty)
         saved.confirmed = true
         #expect(try session.accept(.status(address + [2] + saved.client)) == [.save(saved), .needsAuthorization])
         #expect(!session.isReady)
+        #expect(session.stepDescription == "waiting for iOS authorization")
         #expect(try session.finishAuthorization() == [.ready, .deliver(.ble, incoming)])
         #expect(session.isReady)
+        #expect(session.stepDescription == "connected")
         #expect(session.expireRequests(at: .now.advanced(by: .seconds(6))) == 0)
         #expect(session.delivery.unconfirmed == 0)
     }
@@ -112,7 +127,7 @@ struct DeviceSessionTests {
         let identity = TLV(0x11, TLV(17, address).encoded)
         _ = try session.accept(.bytes(.ble, Frame(number: 4, bus: 16, payload: identity.encoded).encode()))
         let confirmation = try confirmation(client)
-        #expect(try session.accept(.bytes(.ble, confirmation)) == [.readStatus])
+        #expect(try session.accept(.bytes(.ble, confirmation)) == [.diagnostic("Handshake received 0x19"), .readStatus])
         #expect(!session.isReady)
         let result = try session.accept(.status(status))
         #expect(session.isReady)

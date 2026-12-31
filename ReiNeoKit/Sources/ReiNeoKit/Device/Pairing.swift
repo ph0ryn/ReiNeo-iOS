@@ -10,9 +10,22 @@ struct Registration: Codable, Equatable, Sendable {
     var confirmed: Bool
 }
 
+public struct SetupFailure: LocalizedError, Equatable, Sendable {
+    public let message: String
+    public let requiresExplanation: Bool
+    public var errorDescription: String? { message }
+}
+
 enum PairingError: LocalizedError, Equatable {
     case differentOwner, differentGlasses, registrationLost, selectionRequired
     case authenticationFailed, challenge, unexpectedState, randomFailed
+
+    var requiresExplanation: Bool {
+        switch self {
+        case .differentOwner, .differentGlasses, .challenge, .randomFailed, .unexpectedState: true
+        case .registrationLost, .selectionRequired, .authenticationFailed: false
+        }
+    }
 
     var errorDescription: String? {
         switch self {

@@ -12,10 +12,20 @@ public actor GlassesRuntime {
     let voice: VoiceClient
     let museConnector: MuseConnector
     private let logger = Logger(subsystem: "dev.ph0ryn.ReiNeo", category: "Runtime")
-    private var registration: Registration?
+    private var registration: Registration? {
+        didSet {
+            state.incompletePairing = registration.flatMap { $0.confirmed ? nil : Peer(id: $0.id, name: $0.name) }
+        }
+    }
+    private var bluetoothIssue: String?
+    private var setupFailure: SetupFailure?
+    private var setupID: UUID?
     private var unlinkReply: CheckedContinuation<Bool, Never>?
     var registeredPeer: UUID? { registration?.confirmed == true ? registration?.id : nil }
-    private var offlineConnection: Connection { registration.map { .disconnected($0.name) } ?? .unpaired }
+    private var offlineConnection: Connection {
+        guard let registration, registration.confirmed else { return .unpaired }
+        return .disconnected(registration.name)
+    }
     private var selected: Peer?
     private var expectedPeer: UUID? {
         guard state.discovery == .idle else { return nil }
@@ -128,8 +138,8 @@ public actor GlassesRuntime {
         if saved.confirmed {
             reconnect()
         } else {
-            state.connection = .disconnected(saved.name)
-            report("Complete pairing by selecting the glasses again.")
+            state.connection = .unpaired
+            recordDiagnostic("Incomplete pairing saved for \(saved.name)")
         }
     }
 
@@ -164,6 +174,11 @@ public actor GlassesRuntime {
         if state.diagnostics.count > 80 { state.diagnostics.removeFirst() }
     }
 
+    public func recordDiagnostic(_ text: String) {
+        log(text)
+        publish()
+    }
+
     func report(_ issue: String) {
         state.issue = issue
         log(issue)
@@ -171,6 +186,7 @@ public actor GlassesRuntime {
     }
 
     public func dismissIssue() {
+        bluetoothIssue = nil
         state.issue = nil
         publish()
     }
@@ -182,6 +198,36 @@ public actor GlassesRuntime {
         else { return nil }
         let peer = device?.peer ?? Peer(id: registration.id, name: registration.name)
         return UnlinkTarget(peer: peer, connection: device?.id)
+    }
+
+    public func discardIncompletePairing(
+        removeAccessory: (@MainActor @Sendable (UUID) async throws -> Void)? = nil
+    ) async {
+        guard active, !state.unlinking, selected == nil, device == nil, state.discovery == .idle,
+            !state.systemSetup.waitingForPicker, let registration, !registration.confirmed
+        else { return }
+        request(.cancelSelection(registration.id))
+        do {
+            try deleteRegistration()
+        } catch {
+            report("Couldn’t clear the incomplete pairing. " + error.localizedDescription)
+            return
+        }
+        self.registration = nil
+        let managed = state.systemSetup.hasAuthorizedAccessory
+        clearSystemSetup(for: registration.id)
+        state.connection = .unpaired
+        state.issue = nil
+        if managed {
+            publish()
+            do {
+                try await removeAccessory?(registration.id)
+            } catch {
+                log("iOS accessory removal failed. " + error.localizedDescription)
+                report("iOS didn’t confirm removal. Forget the glasses in Settings → Bluetooth if listed.")
+            }
+        }
+        recordDiagnostic("Cleared incomplete pairing")
     }
 
     public func unlink(
@@ -315,10 +361,24 @@ public actor GlassesRuntime {
         finishAuthorization: (@MainActor @Sendable (Data) async throws -> Void)? = nil
     ) async throws -> Data {
         try Task.checkCancellation()
-        guard registration == nil || registration?.id == id else { throw PairingError.differentGlasses }
+        guard registration == nil || registration?.id == id else {
+            throw SetupFailure(message: PairingError.differentGlasses.localizedDescription, requiresExplanation: true)
+        }
         guard !state.unlinking, device == nil, selected == nil, state.discovery == .idle,
             !state.systemSetup.waitingForPicker, !name.isEmpty
-        else { throw PairingError.unexpectedState }
+        else {
+            throw SetupFailure(message: PairingError.unexpectedState.localizedDescription, requiresExplanation: true)
+        }
+        let attempt = UUID()
+        setupID = attempt
+        setupFailure = nil
+        state.issue = nil
+        defer {
+            if setupID == attempt {
+                setupID = nil
+                setupFailure = nil
+            }
+        }
         let peer = Peer(id: id, name: registration?.name ?? name)
         selected = peer
         requiresSystemAuthorization = finishAuthorization != nil
@@ -328,6 +388,7 @@ public actor GlassesRuntime {
         connect(peer)
         for await _ in updates() {
             if Task.isCancelled { break }
+            guard setupID == attempt else { throw CancellationError() }
             if let finishAuthorization, let session = device, session.needsAuthorization, selected?.id == id {
                 guard let registration, registration.confirmed, registration.id == id else {
                     cancelSelection(id)
@@ -337,7 +398,8 @@ public actor GlassesRuntime {
                 do {
                     try await finishAuthorization(registration.address)
                     try Task.checkCancellation()
-                    guard device === session, selected?.id == id else { throw PairingError.unexpectedState }
+                    guard setupID == attempt else { throw CancellationError() }
+                    guard device === session, selected?.id == id else { throw authorizationFailure }
                     requiresSystemAuthorization = false
                     confirmSystemAccessory(id)
                     for action in try session.finishAuthorization() { try apply(action, to: session) }
@@ -357,13 +419,21 @@ public actor GlassesRuntime {
                 }
                 return registration.address
             }
-            guard selected?.id == id else { throw PairingError.authenticationFailed }
+            guard selected?.id == id else {
+                if finishAuthorization != nil { throw authorizationFailure }
+                throw PairingError.authenticationFailed
+            }
         }
-        if selected?.id == id {
+        if setupID == attempt, selected?.id == id {
             cancelSelection(id)
             publish()
         }
         throw CancellationError()
+    }
+
+    private var authorizationFailure: SetupFailure {
+        setupFailure ?? SetupFailure(message: PairingError.authenticationFailed.localizedDescription,
+            requiresExplanation: false)
     }
 
     func cancelSelection(_ id: UUID) {
@@ -373,8 +443,8 @@ public actor GlassesRuntime {
 
     private func selectionExpired(_ id: UUID) {
         guard !Task.isCancelled, device == nil, selected?.id == id else { return }
-        cancelSelection(id)
-        report("Couldn’t reach the selected glasses. Keep them nearby and try again.")
+        request(.cancelSelection(id))
+        fail("Couldn’t reach the selected glasses. Keep them nearby and try again.")
     }
 
     public func reconnect() {
@@ -386,10 +456,7 @@ public actor GlassesRuntime {
             request(.cancel(device.id))
             endConnection()
         }
-        guard registration.confirmed else {
-            report("Complete pairing by selecting the glasses again.")
-            return
-        }
+        guard registration.confirmed else { return }
         selected = nil
         connect(Peer(id: registration.id, name: registration.name))
     }
@@ -469,12 +536,21 @@ public actor GlassesRuntime {
         case .available:
             let wasUnavailable = state.bluetoothUnavailable
             state.bluetoothUnavailable = false
+            if let bluetoothIssue, state.issue == bluetoothIssue { state.issue = nil }
+            bluetoothIssue = nil
             if wasUnavailable && registration?.confirmed == true { reconnect() }
             log("Bluetooth available")
         case .unavailable(let reason):
+            let hadActiveWork = device != nil || selected != nil || state.discovery == .scanning
+            let expectsBluetooth = hadActiveWork || (registration?.confirmed == true && !state.systemSetup.requiresSelection)
             state.bluetoothUnavailable = true
+            let picker = recordSetupFailure(reason.message)
             endConnection()
-            report(reason)
+            log("Bluetooth unavailable: \(reason.message)")
+            if !picker, expectsBluetooth, reason != .resetting {
+                bluetoothIssue = reason.message
+                report(reason.message)
+            }
         case .found(let peer):
             guard state.discovery == .scanning, registration == nil || registration?.id == peer.id,
                 !state.nearby.contains(where: { $0.id == peer.id })
@@ -508,11 +584,10 @@ public actor GlassesRuntime {
             armDeadline(id: id, seconds: selected != nil ? 60 : 12)
         case .failed(let peer, let issue):
             guard device == nil, expectedPeer == peer.id else { return }
-            endConnection()
-            scheduleRetry()
-            report(issue)
+            fail(issue, retry: true)
         case .closed(let id, let reason):
             guard device?.id == id else { return }
+            _ = recordSetupFailure(reason)
             log(reason)
             endConnection()
             if registration?.confirmed == true { reconnect() }
@@ -533,7 +608,7 @@ public actor GlassesRuntime {
             } catch is DeviceSession.PendingInputOverflow {
                 fail("Too much data arrived before the glasses finished connecting.", retry: selected == nil)
             } catch {
-                fail(error.localizedDescription)
+                fail(error.localizedDescription, explain: (error as? PairingError)?.requiresExplanation == true)
             }
         case .accessoryPickerFailed(let peer, let reason):
             guard registeredPeer == peer, device == nil, state.canFindAccessory else { return }
@@ -581,6 +656,8 @@ public actor GlassesRuntime {
     private func apply(_ action: DeviceSession.Action, to session: DeviceSession, receipt: UInt16? = nil) throws {
         let id = session.id
         switch action {
+        case .diagnostic(let text):
+            log(text)
         case .save(let record):
             if requiresSystemAuthorization && record.confirmed {
                 requireSystemAuthorization(record.id)
@@ -601,6 +678,7 @@ public actor GlassesRuntime {
             armDeadline(id: id, seconds: 30)
             log("Registration verified. Waiting for iOS authorization")
         case .ready:
+            request(.readANCS(id))
             audio = AudioRouter(connection: id)
             verifyAnswerPeer(session.peer.id)
             deadline?.cancel()
@@ -671,21 +749,29 @@ public actor GlassesRuntime {
         }
     }
 
-    private func expire(_ id: UUID) {
+    func expire(_ id: UUID) {
         guard !Task.isCancelled, device?.id == id else { return }
         if state.unlinking {
             finishUnlinkRequest(confirmed: false)
             return
         }
-        guard device?.isReady != true else { return }
+        guard let device, !device.isReady else { return }
+        log("Connection timed out during \(device.stepDescription)")
         fail("The glasses didn’t finish connecting. Check that they’re powered on and nearby.", retry: true)
     }
 
-    private func fail(_ reason: String, retry: Bool = false) {
+    private func recordSetupFailure(_ reason: String, explain: Bool = false) -> Bool {
+        guard requiresSystemAuthorization, selected != nil else { return false }
+        setupFailure = SetupFailure(message: reason, requiresExplanation: explain)
+        return true
+    }
+
+    private func fail(_ reason: String, retry: Bool = false, explain: Bool = false) {
+        let picker = recordSetupFailure(reason, explain: explain)
         if let device { request(.cancel(device.id)) }
         endConnection()
         if retry { scheduleRetry() }
-        report(reason)
+        if picker { recordDiagnostic(reason) } else { report(reason) }
     }
 
     private func cancelRetry() {

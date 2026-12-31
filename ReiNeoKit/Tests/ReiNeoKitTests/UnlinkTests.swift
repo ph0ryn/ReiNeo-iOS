@@ -17,6 +17,33 @@ struct UnlinkTests {
         return g
     }
 
+    @Test(arguments: [true, false])
+    func discardRequiresForegroundAndSuccessfulLocalDeletion(succeeds: Bool) async throws {
+        defer { clean() }
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let runtime = GlassesRuntime(voice: speech.service.client, defaults: defaults) {
+            if !succeeds { throw Keychain.Failure(status: -1) }
+        }
+        let peer = Peer(id: UUID(), name: "Test")
+        await runtime.restore(Registration(id: peer.id, name: peer.name, address: Data(count: 6),
+            client: Data(count: 6), confirmed: false))
+        await runtime.reconcileSystemAccessories([peer.id])
+        await runtime.discardIncompletePairing()
+        #expect(await runtime.state.incompletePairing == peer)
+        await runtime.setForeground(true)
+        let (ids, removed) = AsyncStream<UUID>.makeStream()
+        await runtime.discardIncompletePairing { id in
+            #expect(await runtime.state.incompletePairing == nil)
+            removed.yield(id)
+        }
+        removed.finish()
+        #expect(await ids.reduce(into: []) { $0.append($1) } == (succeeds ? [peer.id] : []))
+        #expect(await runtime.state.incompletePairing == (succeeds ? nil : peer))
+        #expect(await runtime.state.systemSetup == (succeeds ? .unavailable : .verificationRequired(peer)))
+        #expect(await runtime.state.connection == .unpaired)
+        #expect(await (runtime.state.issue == nil) == succeeds)
+    }
+
     private func clean() { UserDefaults.standard.removePersistentDomain(forName: suite) }
 
     private func beginUnlink(_ g: ConnectedGlasses) async throws -> Task<Void, Never> {
@@ -77,6 +104,9 @@ struct UnlinkTests {
         await runtime.unlink(target) { _ in Issue.record("Unmanaged glasses have no iOS accessory to remove") }
 
         #expect(await runtime.state.connection == .unpaired)
+        await runtime.handle(.unavailable(.poweredOff))
+        #expect(await runtime.state.issue == nil)
+        await runtime.handle(.available)
         #expect(await runtime.registeredPeer == nil)
         #expect(await runtime.state.retryAt == nil)
         #expect(await runtime.state.systemSetup == .unavailable)
@@ -191,7 +221,7 @@ struct UnlinkTests {
         let g = try await glasses { throw Keychain.Failure(status: -1) }
         let runtime = g.runtime
         await runtime.confirmSystemAccessory(g.peer.id)
-        await runtime.handle(.unavailable("Bluetooth is off"))
+        await runtime.handle(.unavailable(.poweredOff))
         let target = try #require(await runtime.state.unlinkTarget)
         await runtime.unlink(target) { _ in Issue.record("Removed access despite a Keychain failure") }
         #expect(await runtime.state.issue?.contains("Keychain") == true)

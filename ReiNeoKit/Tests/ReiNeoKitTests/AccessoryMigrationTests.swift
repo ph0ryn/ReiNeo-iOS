@@ -162,6 +162,18 @@ struct AccessoryMigrationTests {
         await unconfirmed.restore(pending, allowMigration: true)
         #expect(await unconfirmed.state.systemSetup == .unavailable)
         #expect(await connections(unconfirmed).isEmpty)
+        await unconfirmed.reconcileSystemAccessories([peer.id])
+        #expect(await unconfirmed.state.systemSetup == .verificationRequired(peer))
+        await unconfirmed.reconcileSystemAccessories([])
+        #expect(await unconfirmed.state.systemSetup == .unavailable)
+        await unconfirmed.reconcileSystemAccessories([peer.id])
+        await unconfirmed.systemAccessoryRemoved(peer.id)
+        #expect(await unconfirmed.state.systemSetup == .unavailable)
+        #expect(await unconfirmed.state.incompletePairing == peer)
+        #expect(await unconfirmed.state.issue == nil)
+        let retry = try runtime()
+        await retry.restore(record)
+        #expect(await retry.state.systemSetup == .scheduled)
         let other = try runtime()
         let another = Peer(id: UUID(), name: peer.name)
         await other.restore(
@@ -184,7 +196,8 @@ struct AccessoryMigrationTests {
         #expect(await current.state.systemSetup == .authorizationRequired)
         await current.findGlasses()
         #expect(await current.state.connection == .disconnected(peer.name))
-        await #expect(throws: PairingError.differentGlasses) {
+        let mismatch = SetupFailure(message: PairingError.differentGlasses.localizedDescription, requiresExplanation: true)
+        await #expect(throws: mismatch) {
             try await current.setUpAccessory(id: UUID(), name: peer.name)
         }
         let setup = Task { try await current.setUpAccessory(id: peer.id, name: peer.name) }
@@ -301,7 +314,8 @@ struct AccessoryMigrationTests {
         await current.handle(.opened(UUID(), peer))
         #expect(await current.state.connection == .disconnected(peer.name))
         #expect(await current.state.systemSetup == .authorizationRequired)
-        await #expect(throws: PairingError.authenticationFailed) { try await setup.value }
+        await #expect(throws: SetupFailure.self) { try await setup.value }
+        #expect(await current.state.issue == nil)
     }
 
     @Test(arguments: [true, false])
@@ -357,6 +371,8 @@ struct AccessoryMigrationTests {
             #expect(await current.state.connection == .disconnected(peer.name))
             #expect(await current.state.systemSetup == .authorizationRequired)
             #expect(await current.state.info.battery == nil)
+            await current.handle(.unavailable(.poweredOff))
+            #expect(await current.state.issue == nil)
             await current.reconnect()
             #expect(await connections(current).isEmpty)
         }

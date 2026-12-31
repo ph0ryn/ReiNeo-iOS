@@ -4,6 +4,14 @@ import Testing
 @testable import ReiNeoKit
 
 struct NotificationTests {
+    @Test func sharingIsCheckedOnlyAfterAuthentication() async throws {
+        let g = ConnectedGlasses()
+        try await g.open()
+        #expect(await permissionCommands(g.runtime).reads.isEmpty)
+        try await g.authenticate()
+        #expect(await permissionCommands(g.runtime).reads == [g.id])
+    }
+
     private func permissionCommands(_ runtime: GlassesRuntime) async -> (reads: [UUID], requests: [UUID]) {
         await runtime.request(.stopScan)
         var reads: [UUID] = []

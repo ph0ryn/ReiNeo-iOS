@@ -29,6 +29,7 @@ final class DeviceSession {
     }
 
     enum Action: Equatable {
+        case diagnostic(String)
         case save(Registration)
         case bond, subscribe, readStatus, needsAuthorization, ready
         case write(Link, Data)
@@ -82,6 +83,18 @@ final class DeviceSession {
         self.requiresAuthorization = requiresAuthorization
         self.registration = saved
         self.identity = identity
+    }
+
+    var stepDescription: String {
+        switch step {
+        case .checking: "checking pairing status"
+        case .bonding: "waiting for Bluetooth pairing"
+        case .subscribing: "subscribing to BLE notifications"
+        case .authenticating: "authenticating with glasses"
+        case .verifying: "verifying registration"
+        case .authorizing: "waiting for iOS authorization"
+        case .ready: "connected"
+        }
     }
 
     var isReady: Bool { step == .ready }
@@ -163,7 +176,7 @@ final class DeviceSession {
             let exchange = Handshake(registration, identity: identity)
             handshake = exchange
             step = .authenticating
-            return [try pairingRequest(exchange.hello)]
+            return try pairingRequest(exchange.hello)
 
         case (.verifying, .status(let bytes)):
             let status = try PairingStatus(bytes)
@@ -199,8 +212,9 @@ final class DeviceSession {
 
     // Pairing uses its own TLV replies and handshake deadline. The glasses don't
     // send separate transport acknowledgments for these requests.
-    private func pairingRequest(_ field: TLV) throws -> Action {
-        try packet(bus: 16, payload: field.encoded, needsAck: false)
+    private func pairingRequest(_ field: TLV) throws -> [Action] {
+        let write = try packet(bus: 16, payload: field.encoded, needsAck: false)
+        return [write, .diagnostic("Handshake sent 0x\(String(field.tag, radix: 16))")]
     }
 
     func packet(
@@ -253,9 +267,15 @@ final class DeviceSession {
             if recent.count > 32 { recent.removeFirst() }
         }
         if frame.bus == 16 && link == .ble && step == .authenticating {
-            for field in try TLV.parse(frame.payload) where [0x11, 0x19, 0x21].contains(field.tag) {
+            for field in try TLV.parse(frame.payload) {
+                let tag = "0x\(String(field.tag, radix: 16))"
+                guard [0x11, 0x19, 0x21].contains(field.tag) else {
+                    actions.append(.diagnostic("Ignored bus 16 tag \(tag)"))
+                    continue
+                }
+                actions.append(.diagnostic("Handshake received \(tag)"))
                 if let reply = try handshake?.receive(field) {
-                    actions.append(try pairingRequest(reply))
+                    actions += try pairingRequest(reply)
                 }
                 if handshake?.authenticated == true {
                     step = .verifying

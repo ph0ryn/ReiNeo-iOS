@@ -35,7 +35,10 @@ public final class GlassesController {
             // During didFinishLaunching, scene-based apps always report background.
             // Sample the initial scene here without waiting for a view or an active state.
             await runtime.start(allowMigration: allowMigration())
-            if await runtime.state.systemSetup == .managed { onSystemAccess() }
+            let state = await runtime.state
+            if state.systemSetup == .managed || state.systemSetup.requiresSelection || state.incompletePairing != nil {
+                onSystemAccess()
+            }
             for await event in stream {
                 if case .closed(let id, _) = event { self?.accessory.stop(id) }
                 if case .unavailable = event { self?.accessory.stop() }

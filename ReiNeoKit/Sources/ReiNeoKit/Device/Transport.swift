@@ -16,10 +16,24 @@ public enum AccessoryState: Equatable, Sendable {
     }
 }
 
+enum BluetoothUnavailable: Equatable, Sendable {
+    case poweredOff, unauthorized, unsupported, resetting, other(String)
+
+    var message: String {
+        switch self {
+        case .poweredOff: "Turn on Bluetooth in Settings to connect your glasses."
+        case .unauthorized: "Allow Bluetooth access for ReiNeo in Settings."
+        case .unsupported: "Bluetooth isn’t supported on this device."
+        case .resetting: "Bluetooth is restarting."
+        case .other(let message): message
+        }
+    }
+}
+
 enum LinkEvent: Sendable {
     case connectionOpportunity(UUID)
     case waiting(UUID)
-    case unavailable(String)
+    case unavailable(BluetoothUnavailable)
     case available
     case found(Peer)
     case scanEnded
