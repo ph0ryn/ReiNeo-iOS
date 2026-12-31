@@ -238,19 +238,23 @@ extension GlassesRuntime {
     }
 
     public func moveScript(forward: Bool) {
-        guard let session = prompter, state.prompt.phase == .playing || state.prompt.phase == .paused,
-            let next = session.reader.move(from: state.prompt.position, forward: forward)
-        else { return }
-        setReadingPosition(next, session)
+        guard let session = prompter, state.prompt.phase == .playing || state.prompt.phase == .paused else { return }
+        setReadingPosition(session) { $0.move(from: state.prompt.position, forward: forward) }
         publish()
     }
 
-    private func setReadingPosition(_ position: PromptPosition, _ session: PromptSession) {
-        do {
-            let request = try PromptWire.command(8, document: session.script.id, position: position)
-            send(20, request.encoded, on: session.link)
-            state.prompt.position = position
-        } catch { state.prompt.issue = "Couldn’t send the new reading position." }
+    private func setReadingPosition(_ session: PromptSession, move: (inout PromptReader) -> PromptPosition?) {
+        var reader = session.reader
+        guard let position = move(&reader) else { return }
+        guard let request = try? PromptWire.command(8, document: session.script.id, position: position),
+            send(20, request.encoded, on: session.link) != nil
+        else {
+            state.prompt.issue = "Couldn’t send the new reading position."
+            return
+        }
+        session.reader = reader
+        state.prompt.position = position
+        state.prompt.issue = nil
     }
 
     func promptVoice(_ event: VoiceEvent, _ key: AudioSession) {
@@ -258,7 +262,7 @@ extension GlassesRuntime {
         switch event {
         case .ready: state.prompt.listening = true
         case .transcript(let text, _):
-            if let position = session.reader.hear(text) { setReadingPosition(position, session) }
+            setReadingPosition(session) { $0.hear(text) }
         case .finished:
             stopScript()
             state.prompt.issue = "Speech recognition ended."

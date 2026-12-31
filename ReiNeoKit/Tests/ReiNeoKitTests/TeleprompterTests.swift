@@ -3,6 +3,12 @@ import Testing
 
 @testable import ReiNeoKit
 
+extension GlassesRuntime {
+    fileprivate func setScriptSendBlocked(_ blocked: Bool) {
+        state.connection = blocked ? .unlinking("RayNeo") : .connected("RayNeo")
+    }
+}
+
 struct TeleprompterTests {
     let script = PromptScript(title: "Greeting", text: "Good morning!\nWelcome to Tokyo.\n東京へようこそ。")
     let idle = Message(
@@ -261,6 +267,28 @@ struct TeleprompterTests {
         try await g.receive(20, playing(4, for: script, mode: mode).encoded)
         try await g.receive(20, playing(for: script, mode: mode).encoded)
         #expect(await g.runtime.state.prompt.phase == .playing)
+    }
+
+    @Test func failedMovesPreserveReadingPositionAndAllowSpeechRetry() async throws {
+        let fixture = SpeechRuntimeTests()
+        let g = try await fixture.setup()
+        try await transfer(g, mode: .followSpeech)
+        let follow = try await fixture.service.call(0)
+        await follow.emit(.ready)
+        _ = try await g.messages(on: 20)
+        await g.runtime.setScriptSendBlocked(true)
+        await g.runtime.moveScript(forward: true)
+        #expect(await g.runtime.state.prompt.position == .start)
+        await follow.emit(.transcript("Welcome to Tokyo", final: true))
+        #expect(await g.runtime.state.prompt.position == .start)
+        #expect(try await g.messages(on: 20).isEmpty)
+        await g.runtime.setScriptSendBlocked(false)
+        await follow.emit(.transcript("Good morning", final: true))
+        #expect(await g.runtime.state.prompt.position.highlight == 12)
+        await follow.emit(.transcript("Welcome to Tokyo", final: true))
+        #expect(await g.runtime.state.prompt.position.page == 14)
+        #expect(try await g.messages(on: 20).map(\.type) == [8, 8])
+        await g.runtime.stopScript()
     }
 
     @Test func manualMoveReadsTheDisplayedPositionAndStillAcceptsMovesFromGlasses() async throws {
