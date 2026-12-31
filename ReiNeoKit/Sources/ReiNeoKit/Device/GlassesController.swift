@@ -58,9 +58,9 @@ public final class GlassesController {
         case .cancelSelection(let peer):
             accessory.stopWatching(peer)
             bluetooth.cancelSelection(peer)
-        case .connect(let peer):
+        case .connect(let peer, let reconnect):
             accessory.watch(peer)
-            bluetooth.connect(peer)
+            bluetooth.connect(peer, reconnect: reconnect)
         case .cancel(let id):
             accessory.stop(id)
             guard bluetooth.connection == id else { return }

@@ -231,7 +231,7 @@ Life Log をオンにするときは、バス 15 の `life_log_guide` の受領�
 
 ## バックグラウンド実行と接続の復元
 
-初回の機器選択はアプリターゲットの `GlassesSetup` が担当する。[AccessorySetupKit](https://developer.apple.com/documentation/accessorysetupkit/discovering-and-configuring-accessories) の選択結果をランタイムに渡し、登録の照合後に Bluetooth Classic への引き継ぎを iOS に要求する。既に Bluetooth 利用を許可している端末では、Core Bluetooth での探索も選べる。
+初回の機器選択はアプリターゲットの `GlassesSetup` が担当する。[AccessorySetupKit](https://developer.apple.com/documentation/accessorysetupkit/discovering-and-configuring-accessories) ではサービス UUID `B81D` だけで探索し、LE ペアリングを指定する。iOS が既に許可した機器は選択画面に出ないため、その識別子を直接ランタイムに渡し、新規選択時と同じように登録先を照合する。Bluetooth Classic への引き継ぎと自動再接続は登録済みの機器に再接続するときだけ要求する。既に Bluetooth 利用を許可している端末では、Core Bluetooth での探索も選べる。
 
 既に登録済みの機器は、利用者が移行を選んだときに限って [ASMigrationDisplayItem](https://developer.apple.com/documentation/accessorysetupkit/asmigrationdisplayitem) を単独で提示する。iOS は移行前に `CBCentralManager` を初期化すると選択画面を表示できない。[シーンを使うアプリの初期状態](https://developer.apple.com/documentation/uikit/uiapplication/applicationstate)は前面起動でもバックグラウンドになる。アプリの起動処理を抜けた後、受信タスクの開始時に前面かどうかを判定する。前面なら選択の完了、取消、提示失敗まで接続開始を保留する。前面に出る前に中断された場合は予約を残す。バックグラウンド起動では予約を維持して接続を先に復元する。
 

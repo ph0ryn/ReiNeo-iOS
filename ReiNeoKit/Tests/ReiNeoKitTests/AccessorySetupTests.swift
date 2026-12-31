@@ -86,14 +86,17 @@ struct AccessorySetupTests {
 
     enum Failure: CaseIterable { case owner, timeout, disconnect, radio, failed, unexpectedState }
 
-    @Test(arguments: Failure.allCases)
-    func pickerOwnsAttemptFailures(_ failure: Failure) async throws {
+    @Test(arguments: Failure.allCases, [false, true])
+    func pickerOwnsAttemptFailures(_ failure: Failure, approved: Bool) async throws {
         let g = ConnectedGlasses()
-        let setup = Task { try await g.runtime.setUpAccessory(id: g.peer.id, name: g.peer.name) { _ in } }
+        let setup = Task {
+            if approved { return try await g.runtime.setUpAccessory(id: g.peer.id, name: g.peer.name) }
+            return try await g.runtime.setUpAccessory(id: g.peer.id, name: g.peer.name) { _ in }
+        }
         defer { setup.cancel() }
         var output = g.runtime.output.makeAsyncIterator()
-        guard case .connect = await output.next() else {
-            Issue.record("Missing connection request")
+        guard case .connect(_, false) = await output.next() else {
+            Issue.record("Expected initial connection without reconnect options")
             return
         }
         if failure != .failed { await g.runtime.handle(.opened(g.id, g.peer)) }

@@ -111,6 +111,13 @@ final class GlassesSetup {
                 if let self, self.session === session { self.reconcileAccess(in: session) }
             }
             do {
+                if item.state == .authorized {
+                    _ = try await runtime.setUpAccessory(id: id, name: name, finishAuthorization: nil)
+                    try Task.checkCancellation()
+                    guard Self.authorizedAccessory(id, in: session) != nil else { throw SetupError.accessChanged }
+                    await runtime.confirmSystemAccessory(id)
+                    return
+                }
                 _ = try await runtime.setUpAccessory(id: id, name: name) { address in
                     try Task.checkCancellation()
                     if item.state == .awaitingAuthorization {
@@ -185,15 +192,29 @@ final class GlassesSetup {
         }
     }
 
+    private func logAccessories(_ event: String, in session: ASAccessorySession) {
+        let items = session.accessories
+        log("\(event) total=\(items.count) approved=\(items.count { $0.state == .authorized }) "
+            + "awaiting=\(items.count { $0.state == .awaitingAuthorization }) denied=\(items.count { $0.state == .unauthorized })")
+    }
+
     private func present(_ session: ASAccessorySession) {
+        logAccessories("present", in: session)
+        if migration == nil, let existing = session.accessories.first(where: {
+            $0.state == .authorized && $0.bluetoothIdentifier != nil
+        }) {
+            log("reusing approved accessory")
+            showing = false
+            verify(existing, in: session)
+            return
+        }
         if let migration, isAuthorized(migration, in: session) {
             finishMigration(authorized: true)
             return
         }
         let descriptor = ASDiscoveryDescriptor()
         descriptor.bluetoothServiceUUID = CBUUID(string: "B81D")
-        descriptor.bluetoothNameSubstring = "RayNeo iO"
-        descriptor.supportedOptions = [.bluetoothPairingLE, .bluetoothTransportBridging]
+        descriptor.supportedOptions = [.bluetoothPairingLE]
         guard
             let image = UIImage(
                 systemName: "eyeglasses",
@@ -212,7 +233,6 @@ final class GlassesSetup {
             item = existing
         } else {
             item = ASPickerDisplayItem(name: "RayNeo iO", productImage: icon, descriptor: descriptor)
-            item.setupOptions = [.confirmAuthorization]
         }
         session.showPicker(for: [item]) { [weak self] error in
             guard let error else { return }
@@ -245,7 +265,7 @@ final class GlassesSetup {
         guard let session else { return }
         switch event.eventType {
         case .activated:
-            log("activated approved=\(session.accessories.count { $0.state == .authorized })")
+            logAccessories("activated", in: session)
             activated = true
             if showing {
                 present(session)
@@ -300,6 +320,11 @@ final class GlassesSetup {
             if let message = pendingIssue {
                 pendingIssue = nil
                 issue = message
+            }
+            if setup == nil, migration == nil, session.accessories.isEmpty {
+                self.session = nil
+                activated = false
+                session.invalidate()
             }
         case .invalidated:
             log("invalidated", error: event.error)

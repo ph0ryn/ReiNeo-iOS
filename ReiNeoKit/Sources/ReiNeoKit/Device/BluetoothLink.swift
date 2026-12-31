@@ -13,6 +13,7 @@ final class BluetoothLink: NSObject {
     private var central: CBCentralManager?
     private var notificationSharing: ANCSConnection?
     private var target: Peer?
+    private var reconnect = false
     private var peripheral: CBPeripheral?
     private var characteristics: [CBUUID: CBCharacteristic] = [:]
     private var writes = WriteQueue()
@@ -39,7 +40,8 @@ final class BluetoothLink: NSObject {
         if central?.isScanning == true { central?.stopScan() }
     }
 
-    func connect(_ peer: Peer) {
+    func connect(_ peer: Peer, reconnect: Bool) {
+        self.reconnect = reconnect
         stopSearch()
         target = peer
         // Core Bluetooth keeps an out-of-range connection pending. Do not cancel
@@ -105,10 +107,10 @@ final class BluetoothLink: NSObject {
         case .disconnected:
             central.connect(
                 item,
-                options: [
+                options: reconnect ? [
                     CBConnectPeripheralOptionEnableTransportBridgingKey: true,
                     CBConnectPeripheralOptionEnableAutoReconnect: true,
-                ])
+                ] : nil)
         case .connecting, .disconnecting: break
         @unknown default: break
         }
@@ -318,7 +320,7 @@ extension BluetoothLink: @preconcurrency CBCentralManagerDelegate {
         if let id {
             events.yield(.closed(id, error?.localizedDescription ?? "Glasses disconnected"))
         } else if error == nil, let target, !isReconnecting {
-            connect(target)
+            connect(target, reconnect: reconnect)
         } else if let target {
             events.yield(.failed(target, "Disconnected while connecting."))
         }

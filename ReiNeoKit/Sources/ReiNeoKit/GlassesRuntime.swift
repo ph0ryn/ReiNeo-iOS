@@ -393,10 +393,7 @@ public actor GlassesRuntime {
                 }
                 return registration.address
             }
-            guard selected?.id == id else {
-                if finishAuthorization != nil { throw authorizationFailure }
-                throw PairingError.authenticationFailed
-            }
+            guard selected?.id == id else { throw authorizationFailure }
         }
         if setupID == attempt, let setupFailure { throw setupFailure }
         if setupID == attempt, selected?.id == id {
@@ -446,7 +443,7 @@ public actor GlassesRuntime {
         }
         state.connection = .connecting(peer.name)
         log("Connecting to glasses")
-        request(.connect(peer))
+        request(.connect(peer, reconnect: registration?.confirmed == true && registration?.id == peer.id))
         publish()
     }
 
@@ -737,7 +734,7 @@ public actor GlassesRuntime {
     }
 
     private func recordSetupFailure(_ reason: String, explain: Bool = false) -> Bool {
-        guard requiresSystemAuthorization, selected != nil else { return false }
+        guard setupID != nil, selected != nil else { return false }
         setupFailure = SetupFailure(message: reason, requiresExplanation: explain)
         return true
     }

@@ -31,7 +31,10 @@ struct AccessoryMigrationTests {
         var attempts: [Peer] = []
         for await item in runtime.output {
             if case .stopScan = item { break }
-            if case .connect(let peer) = item { attempts.append(peer) }
+            if case .connect(let peer, let reconnect) = item {
+                #expect(reconnect)
+                attempts.append(peer)
+            }
             if case .scan = item { Issue.record("Unexpected Bluetooth scan") }
         }
         return attempts

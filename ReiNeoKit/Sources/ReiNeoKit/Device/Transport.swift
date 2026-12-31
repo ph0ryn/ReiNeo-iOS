@@ -55,7 +55,7 @@ enum LinkEvent: Sendable {
 }
 
 enum LinkCommand: Sendable {
-    case connect(Peer)
+    case connect(Peer, reconnect: Bool)
     case scan, stopScan
     case cancel(UUID)
     case cancelSelection(UUID)
