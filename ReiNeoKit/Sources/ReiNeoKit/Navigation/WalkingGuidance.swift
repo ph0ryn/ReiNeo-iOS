@@ -70,7 +70,9 @@ struct WalkingGuidance {
             let elapsed = fix.time.timeIntervalSince(previous.time)
             if delta > 0.5, delta < 150, elapsed > 0, elapsed <= 5 {
                 if speed == nil, delta / elapsed <= 200 { speed = delta / elapsed }
-                if course == nil { course = previous.point.bearing(to: fix.point) }
+                if course == nil, delta > max(previous.accuracy, fix.accuracy) {
+                    course = previous.point.bearing(to: fix.point)
+                }
             }
         }
         return (speed, course)

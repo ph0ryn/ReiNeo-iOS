@@ -67,6 +67,26 @@ struct WalkingGuidanceTests {
         checkArrival(on: route, at: [a, a, middle, b, middle, a, a], remaining: [222, 222, 167, 111, 56, 0, 0])
     }
 
+    @Test(arguments: [false, true])
+    func backwardJitterBeforeTheTurnaroundKeepsTheOutboundLeg(hasCourse: Bool) throws {
+        let start = try GeoPoint(latitude: 0, longitude: 0)
+        let turn = try GeoPoint(latitude: 0.000270, longitude: 0)
+        let outbound = try GeoPoint(latitude: 0.000090, longitude: 0)
+        let jitter = try GeoPoint(latitude: 0.000081, longitude: 0)
+        var guidance = WalkingGuidance(route: try WalkingRoute(name: "Return", points: [start, turn, start]))
+        let noisy = fix(jitter, after: 9, accuracy: 25, course: hasCourse ? 180 : nil)
+        for (sample, remaining, heading) in [
+            (fix(start), 60, -1), (fix(outbound, after: 8), 50, -1), (noisy, 51, hasCourse ? 18000 : -1),
+            (fix(jitter, after: 10), 51, -1), (fix(jitter, after: 11), 51, -1),
+        ] {
+            #expect(guidance.update(sample, now: sample.time) == true)
+            let reading = guidance.current(now: sample.time)
+            #expect(reading.state == .following)
+            #expect(reading.remaining == remaining)
+            #expect(reading.headingHundredths == heading)
+        }
+    }
+
     @Test func sparseFixesAfterATurnaroundStillFollowTheReturnLegWithoutACourse() throws {
         let a = try GeoPoint(latitude: 35, longitude: 139)
         let b = try GeoPoint(latitude: 35.001, longitude: 139.001)
@@ -133,13 +153,28 @@ struct WalkingGuidanceTests {
             (0.000004, 0.0, -1, -1), (0, 0.002, -1, -1),
         ] {
             var path = WalkingGuidance(route: route)
-            _ = path.update(fix(route.points[0]), now: now)
+            _ = path.update(fix(route.points[0], accuracy: 0.5), now: now)
             let point = try GeoPoint(latitude: 35 + lat, longitude: 139.002 + lon)
             let sampleTime = now.addingTimeInterval(1)
-            #expect(path.update(fix(point, after: 1), now: sampleTime) == true)
+            #expect(path.update(fix(point, after: 1, accuracy: 0.5), now: sampleTime) == true)
             let reading = path.current(now: sampleTime)
             #expect(reading.headingHundredths == heading)
             #expect(reading.speedHundredths == speed)
+        }
+    }
+
+    @Test func inferredHeadingRequiresMovementBeyondBothAccuracyRadii() throws {
+        let route = try sample.path()
+        let point = try GeoPoint(latitude: 35.000010, longitude: 139.002)
+        for (first, second) in [(5.0, 5.0), (5.0, 0.5), (0.5, 5.0)] {
+            var guidance = WalkingGuidance(route: route)
+            let start = fix(route.points[0], accuracy: first)
+            let step = fix(point, after: 1, accuracy: second)
+            #expect(guidance.update(start, now: start.time) == true)
+            #expect(guidance.update(step, now: step.time) == true)
+            let reading = guidance.current(now: step.time)
+            #expect(reading.headingHundredths == -1)
+            #expect(reading.speedHundredths == 111)
         }
     }
 

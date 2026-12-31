@@ -131,8 +131,9 @@ struct WalkingGeometry {
             candidates.append((i, along, distance))
         }
 
-        // Only resolve overlaps within two metres of the closest point. A heading can
-        // move the match by one GPS accuracy radius either side of a missed turn.
+        // Allow for a missed turn by up to five metres on each leg. Poorer
+        // position accuracy must not give the heading more weight.
+        let headingWeight = 5.0
         var best = Match(distance: nearest, along: 0)
         var bestScore = Double.infinity
         for (i, along, distance) in candidates where distance <= nearest + tolerance {
@@ -140,7 +141,7 @@ struct WalkingGeometry {
             var score = abs(change)
             if let course, previous != nil {
                 let bearing = points[i - 1].bearing(to: points[i])
-                score -= fix.accuracy * cos((bearing - course) * .pi / 180)
+                score -= headingWeight * cos((bearing - course) * .pi / 180)
             } else if change < 0 {
                 // Opposite projections can differ slightly even on the same path.
                 score += tolerance
