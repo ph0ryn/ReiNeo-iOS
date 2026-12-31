@@ -66,19 +66,24 @@ extension ConnectedGlasses {
     }
 }
 
+private extension GlassesRuntime {
+    var downloadDeadline: ContinuousClock.Instant? { museLink?.streams[14]?.expiry.end }
+}
+
 struct MuseRuntimeTests {
     let suite = "ReiNeoTests.Muse." + UUID().uuidString
     let stream = SyntheticMuse()
     let caps = ["small.muse.main": "1.0.0.0"]
     let start = Muse.open(14, 0, host: "api.muse.ai", port: 443)
 
-    func runtime(_ service: SpeechService = SpeechService(), connector: MuseConnector? = nil) throws
-        -> GlassesRuntime
-    {
+    func runtime(
+        _ service: SpeechService = SpeechService(), connector: MuseConnector? = nil,
+        network: @escaping @Sendable () -> AsyncStream<Bool> = { AsyncStream { $0.finish() } }
+    ) throws -> GlassesRuntime {
         let cloud = RayNeoCloud(client: CloudTests().credentials) { _ in throw CloudError.cancelled }
         let settings = try #require(UserDefaults(suiteName: suite))
         return GlassesRuntime(
-            voice: service.client, cloud: cloud, defaults: settings, muse: connector ?? stream.connector)
+            voice: service.client, cloud: cloud, defaults: settings, muse: connector ?? stream.connector, network: network)
     }
 
     func cleanup() { UserDefaults.standard.removePersistentDomain(forName: suite) }
@@ -272,12 +277,17 @@ struct MuseRuntimeTests {
             let ack = try #require(frame.acknowledgment)
             await g.runtime.handle(.input(g.id, .bytes(.ble, try ack.encode())))
         }
+        let firstDeadline = try #require(await g.runtime.downloadDeadline)
         try await acknowledge(burst[1].frame)
+        #expect(await g.runtime.downloadDeadline == firstDeadline)
         let last = try #require(try await g.outgoingMuse(waitFor: 1).first)
         #expect(last.packet == .data(14, 9, Data([9])))
         for part in burst { try await acknowledge(part.frame) }
+        let lastDeadline = try #require(await g.runtime.downloadDeadline)
+        #expect(lastDeadline > firstDeadline)
         #expect(try await g.outgoingMuse().isEmpty)
         try await acknowledge(last.frame)
+        #expect(await g.runtime.downloadDeadline == nil)
         #expect(try await g.outgoingMuse(waitFor: 1).map(\.packet) == [.close(14, 0)])
         #expect(await g.runtime.state.muse.openStreams == 0)
     }
@@ -371,9 +381,8 @@ struct MuseRuntimeTests {
         let changes = AsyncStream<Bool>.makeStream()
         defer { changes.continuation.finish() }
         let next = SyntheticMuse()
-        var connector = MuseConnector { [stream] destination in destination == .api ? stream : next }
-        connector.network = { changes.stream }
-        let g = try ConnectedGlasses(runtime: runtime(connector: connector))
+        let connector = MuseConnector { [stream] destination in destination == .api ? stream : next }
+        let g = try ConnectedGlasses(runtime: runtime(connector: connector, network: { changes.stream }))
         try await g.connect()
         try await g.receive(6, CapabilityPacket.response("OK", caps).encoded())
         try await g.muse(.ready(true))

@@ -3,6 +3,7 @@ import OSLog
 
 public actor GlassesRuntime {
     public internal(set) var state = GlassesState()
+    private var handlingEvent = false
     private var observers: [UUID: AsyncStream<GlassesState>.Continuation] = [:]
     private let commands = AsyncStream<LinkCommand>.makeStream()
     private let savePairingClient: @Sendable (Data) throws -> Void
@@ -33,7 +34,7 @@ public actor GlassesRuntime {
     private var resumeAfterSearch = false
     private let deadline = SessionDeadline()
     private let registrationRetry = SessionDeadline()
-    private let deliveryCheck = SessionDeadline()
+    let deliveryCheck = SessionDeadline()
     private let retryTask = SessionDeadline()
     private var retryDelay = 2
     private(set) var active = false
@@ -46,7 +47,10 @@ public actor GlassesRuntime {
     var weatherRequest: WeatherRequest?
     var weatherCache = WeatherCache()
     let weatherRefresh = SessionDeadline()
-    var weatherOnline = true
+    private let network: @Sendable () -> AsyncStream<Bool>
+    private var networkTask: Task<Void, Never>?
+    private(set) var networkOnline: Bool?
+    var syncingWeather = false
     var pendingClock: Link?
     var lastClockUpdate: Message?
     var wakes: [WakeRequest] = []
@@ -61,6 +65,7 @@ public actor GlassesRuntime {
     var audio: AudioRouter?
     var voices: [AudioFeature: VoiceJob] = [:]
     var completions: [SpeechCompletion: SpeechCompletion.Progress] = [:]
+    var startupCapabilities = StartupCapabilities()
     var capabilityAnnouncement: Task<Void, Never>?
     var captions: TranslationSession?
     var lastCaptionPackets: (sid: String, count: Int)?
@@ -108,11 +113,13 @@ public actor GlassesRuntime {
         voice: VoiceClient, recordings: RecordingLibrary = RecordingLibrary(),
         cloud: RayNeoCloud = RayNeoCloud(vault: Keychain()), defaults: sending UserDefaults = .standard,
         muse: MuseConnector = .live, proxySession: URLSession = RejectRedirects.session,
+        network: @escaping @Sendable () -> AsyncStream<Bool> = GlassesRuntime.networkChanges,
         macStore: MacStore = .keychain,
         savePairingClient: @escaping @Sendable (Data) throws -> Void = { try Keychain().save($0, for: .pairingClient) },
         saveRegistration: @escaping @Sendable (Registration) throws -> Void = { try Keychain().save($0, for: .registration) },
         deleteRegistration: @escaping @Sendable () throws -> Void = { try Keychain().delete(.registration) }
     ) {
+        self.network = network
         self.macStore = macStore
         self.savePairingClient = savePairingClient
         self.saveRegistration = saveRegistration
@@ -125,6 +132,24 @@ public actor GlassesRuntime {
         state.lifeLog.lastReportedEnabled = defaults.bool(forKey: Self.lifeLogSwitchKey)
         self.defaults = defaults
         self.voice = voice
+    }
+
+    deinit { networkTask?.cancel() }
+
+    func updateNetworkMonitoring() {
+        guard syncingWeather || museLink != nil else {
+            networkTask?.cancel()
+            networkTask = nil
+            networkOnline = nil
+            return
+        }
+        guard networkTask == nil else { return }
+        networkTask = Task { [weak self, changes = network()] in
+            for await online in changes {
+                guard let self else { break }
+                await self.handle(.network(online))
+            }
+        }
     }
 
     nonisolated var output: AsyncStream<LinkCommand> { commands.stream }
@@ -190,6 +215,7 @@ public actor GlassesRuntime {
     func publish() {
         state.unlinkTarget = unlinkTarget
         state.microphoneOwner = audio?.owner
+        guard !handlingEvent else { return }
         for subscriber in observers.values { subscriber.yield(state) }
     }
 
@@ -502,9 +528,16 @@ public actor GlassesRuntime {
     }
 
     func handle(_ event: LinkEvent) {
+        if case .written(_, let link, _, let receipt) = event,
+            !state.mac.logs && (link != .mfi || receipt == nil)
+        {
+            return
+        }
         let previous = state
+        handlingEvent = true
         defer {
             if let device { updateDelivery(device) }
+            handlingEvent = false
             if previous != state { publish() }
         }
         switch event {
@@ -516,8 +549,12 @@ public actor GlassesRuntime {
             receiveLocation(update, id: id)
         case .weatherLocation(let id, let update):
             receiveWeatherLocation(update, id: id)
-        case .weatherNetwork(let online):
-            weatherNetworkChanged(online)
+        case .network(let online):
+            guard !Task.isCancelled, networkTask != nil, networkOnline != online else { return }
+            let wasOnline = weatherOnline
+            networkOnline = online
+            if syncingWeather && wasOnline != online { weatherNetworkChanged(online) }
+            updateMuseNetwork(online)
         case .waiting(let id):
             guard device == nil, selected == nil, let registration, registration.id == id,
                 case .connecting = state.connection
@@ -702,16 +739,19 @@ public actor GlassesRuntime {
             notifyMac()
             log("Glasses authenticated")
             sendForeground()
-            refresh()
-            startWeatherSync()
             reconnectWalk(to: session.peer.id)
-            retryMissingReports(id)
             scheduleCapabilityAnnouncement(id)
+        case .sync:
+            checkAccessory()
+            startInitialSync(id)
+            startWeatherSync()
         case .write(let link, let data):
             request(.write(id, link, data, receipt: receipt))
             updateDelivery(session)
         case .deliver(let link, let frame, let receivedAt):
+            let wasVerified = state.mfiVerified
             dispatch(frame, on: link, receivedAt: receivedAt)
+            if !wasVerified && state.mfiVerified { request(.accessoryVerified(id, receivedAt)) }
         case .rewindOverflow(let link, let frame):
             rejectEarlyRewind(frame, on: link)
         case .alsoReceivedOnBLE(let frame):
@@ -719,6 +759,8 @@ public actor GlassesRuntime {
             retryWakeOnBLE(frame)
         case .invalid(let link, let error):
             log("Dropped invalid \(link.rawValue) frame (\(error))")
+        case .acknowledged(let number, 6):
+            startupCapabilities.acknowledge(number)
         case .acknowledged(let number, 15):
             acknowledgeGuide(number)
         case .acknowledged(let number, 21):
@@ -736,6 +778,10 @@ public actor GlassesRuntime {
     private func updateDelivery(_ session: DeviceSession) {
         state.delivery = session.delivery
         checkSpeechDelivery(session)
+        guard session.delivery.pending > 0 else {
+            if deliveryCheck.end != nil { deliveryCheck.cancel() }
+            return
+        }
         guard deliveryCheck.end == nil, let due = session.nextDeadline else { return }
         let id = session.id
         deliveryCheck.arm(at: due) { [weak self] in
@@ -821,6 +867,8 @@ public actor GlassesRuntime {
         deliveryCheck.cancel()
         state.delivery = DeliveryReport()
         capabilityAnnouncement?.cancel()
+        capabilityAnnouncement = nil
+        startupCapabilities = StartupCapabilities()
         disconnectSpeech()
         disconnectWalk()
         disconnectMuse()
@@ -839,6 +887,7 @@ public actor GlassesRuntime {
         deadline.cancel()
         registrationRetry.cancel()
         initialSync?.cancel()
+        initialSync = nil
         if state.pendingChange != nil {
             finishVerification()
             report("Disconnected before the glasses confirmed the change.")

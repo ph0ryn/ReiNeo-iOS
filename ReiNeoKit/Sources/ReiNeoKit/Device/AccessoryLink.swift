@@ -24,6 +24,28 @@ struct AccessoryDescriptor {
     }
 }
 
+struct AccessoryBackoff {
+    private(set) var attempts = 0
+    private var openedAt: ContinuousClock.Instant?
+
+    mutating func opened(at time: ContinuousClock.Instant) { openedAt = time }
+
+    mutating func verified(at time: ContinuousClock.Instant) {
+        guard let openedAt, time >= openedAt else { return }
+        attempts = 0
+    }
+
+    mutating func closed(at time: ContinuousClock.Instant) {
+        if let openedAt, time - openedAt >= .seconds(30) { attempts = 0 }
+        openedAt = nil
+    }
+
+    mutating func nextDelay() -> Duration {
+        attempts = min(attempts + 1, 5)
+        return .seconds(min(1 << attempts, 30))
+    }
+}
+
 #if os(iOS)
 import ExternalAccessory
 
@@ -36,7 +58,7 @@ final class AccessoryLink: NSObject {
     private var session: EASession?
     private var streams: AccessoryStreams?
     private var retry: Task<Void, Never>?
-    private var attempts = 0
+    private var backoff = AccessoryBackoff()
     private var picking = false
 
     init(events: AsyncStream<LinkEvent>.Continuation) {
@@ -69,8 +91,13 @@ final class AccessoryLink: NSObject {
     func stop(_ id: UUID? = nil) {
         guard id == nil || target?.id == id else { return }
         target = nil
-        attempts = 0
         close()
+        backoff = AccessoryBackoff()
+    }
+
+    func verified(_ id: UUID, at time: ContinuousClock.Instant) {
+        guard target?.id == id else { return }
+        backoff.verified(at: time)
     }
 
     func pick(for peer: UUID) {
@@ -134,7 +161,7 @@ final class AccessoryLink: NSObject {
         {
         case .absent:
             close()
-            attempts = 0
+            backoff = AccessoryBackoff()
             events.yield(.accessory(target.id, pickerMessage.map(AccessoryState.unavailable) ?? .notFound))
         case .ambiguous:
             close()
@@ -145,7 +172,7 @@ final class AccessoryLink: NSObject {
                 .accessory(target.id, .unavailable("Your glasses haven’t offered a supported MFi protocol.")))
         case .authenticating:
             close()
-            if attempts < 4 {
+            if backoff.attempts < 4 {
                 events.yield(.accessory(target.id, .authenticating))
                 scheduleRetry()
             } else {
@@ -178,7 +205,7 @@ final class AccessoryLink: NSObject {
             guard let self, self.target?.id == id else { return }
             switch event {
             case .ready:
-                attempts = 0
+                backoff.opened(at: .now)
                 retry?.cancel()
                 events.yield(.accessory(id, .connected(proto)))
             case .received(let bytes):
@@ -200,6 +227,7 @@ final class AccessoryLink: NSObject {
 
     private func close() {
         retry?.cancel()
+        backoff.closed(at: .now)
         streams?.close()
         streams = nil
         session = nil
@@ -213,10 +241,9 @@ final class AccessoryLink: NSObject {
     }
 
     private func scheduleRetry() {
-        attempts += 1
-        let delay = min(1 << min(attempts, 5), 30)
+        let delay = backoff.nextDelay()
         retry = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            do { try await Task.sleep(for: delay) } catch { return }
             self?.changed()
         }
     }

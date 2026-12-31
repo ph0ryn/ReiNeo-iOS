@@ -70,6 +70,23 @@ public struct GlassesInfo: Sendable, Equatable {
     private(set) var hasStatus = false
     private(set) var hasSettings = false
     var hasCapabilities = false
+    private(set) var hasApps = false
+
+    // A partial general report is useful to its recipients but cannot replace the first full read.
+    var hasInitialStatus: Bool {
+        hasStatus && battery != nil && charging != nil && brightness != nil && automatic != nil
+            && microphoneActive != nil && canSetFocus && focusSchedule != nil
+    }
+
+    var hasInitialSettings: Bool {
+        hasSettings && model != nil && firmware != nil && language != nil && !languages.isEmpty
+            && microphone != nil && autoLock != nil && height != nil && distance != nil
+            && raiseToWake != nil && wakeAngle != nil && crownWake != nil
+            && naturalScroll != nil && doubleTap != nil && longPress != nil
+            && headGestures != nil && gestureMode != nil && storage != nil
+            && indicatorAutomatic != nil && indicatorBrightness != nil && privacy?["log_switch"] != nil
+            && assistantEnabled != nil && voiceWake != nil && wakeWord != nil && voiceLanguage != nil
+    }
 
     mutating func apply(_ message: Message) throws {
         let body = try message.object()
@@ -146,6 +163,7 @@ public struct GlassesInfo: Sendable, Equatable {
                     if !packages.contains(package) { packages.append(package) }
                 }
                 apps = packages
+                hasApps = true
             default: break
             }
         default: break

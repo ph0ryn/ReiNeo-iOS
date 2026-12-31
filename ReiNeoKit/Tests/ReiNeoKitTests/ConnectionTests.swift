@@ -380,6 +380,48 @@ struct ConnectionTests {
         #expect(await runtime.state.connection == .disconnected(peer.name))
     }
 
+    @Test func onlyLoggedWritesFromTheCurrentConnectionReachTheRecorder() async throws {
+        let g = ConnectedGlasses()
+        try await g.connect()
+        let (stream, writer) = AsyncStream<RelayInput>.makeStream()
+        await g.runtime.captureRelayInputs(writer)
+        await g.runtime.handle(.written(g.id, .ble, Data([0])))
+        await g.runtime.applyMac(try RelaySettings(key: Data(0..<32), logs: true))
+        await g.runtime.handle(.written(UUID(), .mfi, Data([1])))
+        await g.runtime.handle(.written(g.id, .mfi, Data([2])))
+        await g.runtime.handle(.written(g.id, .ble, Data([3])))
+        writer.finish()
+        var recorded: [Data] = []
+        for await event in stream {
+            if case .bytes(g.id, _, .written, let bytes, _) = event { recorded.append(bytes) }
+        }
+        #expect(recorded == [Data([2]), Data([3])])
+    }
+
+    @Test func onlyTheFirstValidMessageVerifiesAnOpenAccessory() async throws {
+        let g = ConnectedGlasses()
+        try await g.connect()
+        await g.runtime.handle(.accessory(g.id, .connected("test")))
+        func verifications() async -> Int {
+            await g.runtime.request(.stopScan)
+            var count = 0
+            for await command in g.runtime.output {
+                if case .stopScan = command { break }
+                if case .accessoryVerified(g.id, _) = command { count += 1 }
+            }
+            return count
+        }
+        try await g.receive(6, Data(), on: .mfi)
+        try await g.receive(15, GlassesSettingsTests().status.encoded)
+        #expect(await verifications() == 0)
+        for _ in 0..<2 { try await g.receive(15, GlassesSettingsTests().status.encoded, on: .mfi) }
+        #expect(await verifications() == 1)
+        await g.runtime.handle(.accessory(g.id, .disconnected))
+        await g.runtime.handle(.accessory(g.id, .connected("test")))
+        try await g.receive(15, GlassesSettingsTests().status.encoded, on: .mfi)
+        #expect(await verifications() == 1)
+    }
+
     @Test func accessoryWriteReceiptsOnlyCompleteWhenTheFinalByteIsAccepted() throws {
         var queue = WriteQueue()
         try queue.append(Data(0...9), receipt: 104)

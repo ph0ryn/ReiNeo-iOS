@@ -68,10 +68,13 @@ extension GlassesRuntime {
 
     func completeMuseWrite(_ number: UInt16, on link: Link) {
         guard let pipes = museLink?.streams.values,
-            let pipe = pipes.first(where: { $0.pending[number]?.link == link })
+            let pipe = pipes.first(where: { $0.pending[number]?.link == link }),
+            let receipt = pipe.pending.removeValue(forKey: number)
         else { return }
-        pipe.pending[number] = nil
-        if !pipe.remoteClosed { setMuseDeadline(pipe, at: pipe.pending.values.map(\.deadline).min()) }
+        if !pipe.remoteClosed, receipt.deadline == pipe.expiry.end {
+            let next = pipe.pending.values.lazy.map(\.deadline).min()
+            if next != receipt.deadline { setMuseDeadline(pipe, at: next) }
+        }
         pumpMuseDownloads()
     }
 

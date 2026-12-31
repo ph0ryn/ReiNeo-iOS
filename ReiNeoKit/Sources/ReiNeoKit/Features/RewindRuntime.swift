@@ -175,11 +175,11 @@ extension GlassesRuntime {
                 for message in try session.replies.finish() {
                     receipt = sendSpeech(29, on: session.link, message)
                 }
-                endRewind(after: receipt)
+                return endRewind(after: receipt)
             default: return
             }
+            publish()
         } catch { endRewind(.network) }
-        publish()
     }
 
     private func rememberRewind(_ id: String) {

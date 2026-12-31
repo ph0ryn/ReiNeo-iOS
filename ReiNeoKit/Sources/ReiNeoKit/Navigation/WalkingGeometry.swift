@@ -1,32 +1,46 @@
 import Foundation
 
 extension GeoPoint {
+    func distance(to other: Self) -> Double {
+        WalkingPosition(other).distance(from: self)
+    }
+}
+
+/// Use the destination latitude for each projection, including the position of a GPS fix.
+struct WalkingPosition: Equatable, Sendable {
     private static let radians = Double.pi / 180
     private static let radius = 6_371_000.0
+    let point: GeoPoint
+    private let cosine: Double
 
-    private func longitudeChange(to other: Self) -> Double {
-        let change = other.longitude - longitude
+    init(_ point: GeoPoint) {
+        self.point = point
+        cosine = cos(point.latitude * Self.radians)
+    }
+
+    private func longitudeChange(from origin: GeoPoint) -> Double {
+        let change = point.longitude - origin.longitude
         return (change > 180 ? change - 360 : change < -180 ? change + 360 : change) * Self.radians
     }
 
-    func offset(to other: Self) -> (east: Double, north: Double) {
+    fileprivate func offset(from origin: GeoPoint) -> (east: Double, north: Double) {
         (
-            longitudeChange(to: other) * cos(other.latitude * Self.radians) * Self.radius,
-            (other.latitude - latitude) * Self.radians * Self.radius
+            longitudeChange(from: origin) * cosine * Self.radius,
+            (point.latitude - origin.latitude) * Self.radians * Self.radius
         )
     }
 
-    func distance(to other: Self) -> Double {
-        let d = offset(to: other)
+    func distance(from origin: GeoPoint) -> Double {
+        let d = offset(from: origin)
         return hypot(d.east, d.north)
     }
 
     func bearing(to other: Self) -> Double {
-        let a = latitude * Self.radians
-        let b = other.latitude * Self.radians
-        let delta = longitudeChange(to: other)
-        let y = sin(delta) * cos(b)
-        let x = cos(a) * sin(b) - sin(a) * cos(b) * cos(delta)
+        let a = point.latitude * Self.radians
+        let b = other.point.latitude * Self.radians
+        let delta = other.longitudeChange(from: point)
+        let y = sin(delta) * other.cosine
+        let x = cosine * sin(b) - sin(a) * other.cosine * cos(delta)
         return (atan2(y, x) / Self.radians + 360).truncatingRemainder(dividingBy: 360)
     }
 }
@@ -77,18 +91,35 @@ struct WalkingGeometry {
         let distance: Double
         let along: Double
     }
-    let points: [GeoPoint]
-    let distances: [Double]
+    private struct Segment {
+        let east: Double
+        let north: Double
+        let square: Double
+        let bearing: Double
+    }
+
+    private let points: [GeoPoint]
+    let destination: WalkingPosition
+    private let segments: [Segment]
+    private let distances: [Double]
     let steps: [Step]
     var length: Double { distances[distances.count - 1] }
 
     init(_ route: WalkingRoute) {
-        let p = route.points
+        let p = route.points.map(WalkingPosition.init)
         var cumulative = [0.0]
+        var segments: [Segment] = []
+        segments.reserveCapacity(p.count - 1)
         for i in p.indices.dropFirst() {
-            cumulative.append(cumulative[i - 1] + p[i - 1].distance(to: p[i]))
+            let d = p[i].offset(from: p[i - 1].point)
+            segments.append(Segment(
+                east: d.east, north: d.north, square: d.east * d.east + d.north * d.north,
+                bearing: p[i - 1].bearing(to: p[i])))
+            cumulative.append(cumulative[i - 1] + hypot(d.east, d.north))
         }
-        points = p
+        self.segments = segments
+        points = route.points
+        destination = p[p.count - 1]
         distances = cumulative
         // Use a short baseline on both sides of a bend so dense GPX samples do not create a turn per point.
         var steps: [Step] = []
@@ -117,17 +148,14 @@ struct WalkingGeometry {
         let tolerance = 2.0
         var nearest = Double.infinity
         var candidates: [(segment: Int, along: Double, distance: Double)] = []
-        for i in points.indices.dropFirst() {
-            let a = points[i - 1]
-            let d = a.offset(to: points[i])
-            let q = a.offset(to: fix.point)
-            let square = d.east * d.east + d.north * d.north
-            guard square > 0 else { continue }
-            let t = max(0, min(1, (q.east * d.east + q.north * d.north) / square))
+        for (i, d) in segments.enumerated() {
+            guard d.square > 0 else { continue }
+            let q = fix.position.offset(from: points[i])
+            let t = max(0, min(1, (q.east * d.east + q.north * d.north) / d.square))
             let distance = hypot(q.east - t * d.east, q.north - t * d.north)
             nearest = min(nearest, distance)
             guard distance <= nearest + tolerance else { continue }
-            let along = distances[i - 1] + t * (distances[i] - distances[i - 1])
+            let along = distances[i] + t * (distances[i + 1] - distances[i])
             candidates.append((i, along, distance))
         }
 
@@ -140,7 +168,7 @@ struct WalkingGeometry {
             let change = along - (previous ?? 0)
             var score = abs(change)
             if let course, previous != nil {
-                let bearing = points[i - 1].bearing(to: points[i])
+                let bearing = segments[i].bearing
                 score -= headingWeight * cos((bearing - course) * .pi / 180)
             } else if change < 0 {
                 // Opposite projections can differ slightly even on the same path.

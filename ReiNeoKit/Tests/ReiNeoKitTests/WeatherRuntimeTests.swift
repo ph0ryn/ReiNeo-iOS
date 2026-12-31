@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 
 @testable import ReiNeoKit
@@ -38,7 +39,8 @@ struct WeatherRuntimeTests {
 
     private func glasses() -> ConnectedGlasses {
         let cloud = RayNeoCloud(client: CloudTests().credentials) { try await service.respond($0) }
-        return ConnectedGlasses(runtime: GlassesRuntime(voice: .live(cloud), cloud: cloud))
+        let runtime = GlassesRuntime(voice: .live(cloud), cloud: cloud, network: { AsyncStream { $0.finish() } })
+        return ConnectedGlasses(runtime: runtime)
     }
 
     private func connected(cancelInitialWeather: Bool = false) async throws -> ConnectedGlasses {
@@ -164,28 +166,71 @@ struct WeatherRuntimeTests {
         #expect(await locations(g).isEmpty)
     }
 
+    @Test func weatherAndMuseShareOneSubscriptionAndReplayTheCurrentPath() async throws {
+        let subscriptions = Mutex<[AsyncStream<Bool>.Continuation]>([])
+        let cloud = RayNeoCloud(client: CloudTests().credentials) { try await service.respond($0) }
+        let runtime = GlassesRuntime(voice: .live(cloud), cloud: cloud, network: {
+            AsyncStream { path in subscriptions.withLock { $0.append(path) } }
+        })
+        let g = ConnectedGlasses(runtime: runtime)
+        try await g.connect()
+        #expect(subscriptions.withLock { $0.isEmpty })
+        try await runtime.login(email: "test@example.net", password: "test")
+        let path = try #require(subscriptions.withLock { $0.first })
+        path.yield(false)
+        for _ in 0..<100 where await runtime.weatherOnline { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(await !runtime.weatherOnline)
+        try await g.muse(.ready(true))
+        let supported = try CapabilityPacket.response("OK", MuseRuntimeTests().caps).encoded()
+        try await g.receive(6, supported)
+        #expect(await runtime.state.muse.online == false)
+        let packets = try await g.outgoingMuse().map(\.packet)
+        #expect(packets.filter { $0 == .offline }.count == 1)
+        #expect(!packets.contains(.readyAck))
+        #expect(subscriptions.withLock { $0.count } == 1)
+        try await runtime.logout()
+        path.yield(true)
+        for await state in await runtime.updates() where state.muse.online == true { break }
+        try await g.receive(6, CapabilityPacket.response("OK", [:]).encoded())
+        guard case .terminated = path.yield(false) else {
+            Issue.record("Unused path still subscribed")
+            return
+        }
+        try await g.receive(6, supported)
+        #expect(subscriptions.withLock { $0.count } == 2)
+        #expect(await runtime.state.muse.online == nil)
+        let next = try #require(subscriptions.withLock { $0.last })
+        next.yield(false)
+        for await state in await runtime.updates() where state.muse.online == false { break }
+        await runtime.handle(.closed(g.id, "Lost connection"))
+        guard case .terminated = next.yield(true) else {
+            Issue.record("Disconnected path still subscribed")
+            return
+        }
+    }
+
     @Test func networkRecoveryUpdatesLocalWeatherOnlyWhileSignedInAndConnected() async throws {
         let g = try await connected(cancelInitialWeather: true)
-        await g.runtime.handle(.weatherNetwork(false))
+        await g.runtime.handle(.network(false))
         try await g.receive(15, DashboardTests().report(widgets: [], zones: []).encoded)
         await g.runtime.setForeground(true)
         #expect(await locations(g).isEmpty)
-        await g.runtime.handle(.weatherNetwork(true))
+        await g.runtime.handle(.network(true))
         let (first, _) = try #require(await locations(g).first)
         try await expectWeather(g, location: first)
-        await g.runtime.handle(.weatherNetwork(true))
+        await g.runtime.handle(.network(true))
         #expect(await locations(g).isEmpty)
-        await g.runtime.handle(.weatherNetwork(false))
+        await g.runtime.handle(.network(false))
         try await g.receive(15, request.encoded)
         let (offline, _) = try #require(await locations(g).first)
         try await expectWeather(g, location: offline)
-        await g.runtime.handle(.weatherNetwork(true))
+        await g.runtime.handle(.network(true))
         let (second, _) = try #require(await locations(g).first)
         try await expectWeather(g, location: second)
         #expect(await service.requests.count == 1)
         try await g.runtime.logout()
-        await g.runtime.handle(.weatherNetwork(false))
-        await g.runtime.handle(.weatherNetwork(true))
+        await g.runtime.handle(.network(false))
+        await g.runtime.handle(.network(true))
         #expect(await locations(g).isEmpty)
     }
 

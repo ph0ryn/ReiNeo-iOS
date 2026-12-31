@@ -59,6 +59,15 @@ struct WalkingGuidanceTests {
         }
     }
 
+    @Test(arguments: [1.0, -1.0])
+    func highLatitudeRouteCrossesTheDateLineOnTheShortArc(direction: Double) throws {
+        let start = try GeoPoint(latitude: 60, longitude: direction * 179.999)
+        let middle = try GeoPoint(latitude: 60, longitude: direction * 180)
+        let end = try GeoPoint(latitude: 60, longitude: direction * -179.999)
+        let route = try WalkingRoute(name: "Date line", points: [start, end])
+        checkArrival(on: route, at: [start, middle, end, end], remaining: [111, 56, 0, 0])
+    }
+
     @Test func outAndBackUsesMotionAtTheTurnAndConfirmsArrivalOnlyOnReturn() throws {
         let a = try GeoPoint(latitude: 0, longitude: 0)
         let b = try GeoPoint(latitude: 0.001, longitude: 0)

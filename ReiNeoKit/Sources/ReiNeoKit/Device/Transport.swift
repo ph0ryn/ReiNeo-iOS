@@ -53,7 +53,7 @@ enum LinkEvent: Sendable {
     case written(UUID, Link, Data, receipt: UInt16? = nil)
     case location(UUID, WalkLocationEvent)
     case weatherLocation(UUID, WeatherLocationEvent)
-    case weatherNetwork(Bool)
+    case network(Bool)
     case completionExpired(SpeechCompletion)
     case clockChanged
     case diagnostic(String)
@@ -72,6 +72,7 @@ enum LinkCommand: Sendable {
     case write(UUID, Link, Data, receipt: UInt16? = nil)
     case remoteWrite(PendingRemoteWrite, UUID, Data)
     case monitorAccessory(UUID, Peer, String?)
+    case accessoryVerified(UUID, ContinuousClock.Instant)
     case pickAccessory(UUID)
     case startLocation(UUID), stopLocation(UUID)
     case weatherLocation(UUID, WeatherLocation?, deadline: ContinuousClock.Instant), stopWeatherLocation(UUID)

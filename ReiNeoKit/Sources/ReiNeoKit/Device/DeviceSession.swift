@@ -32,7 +32,7 @@ final class DeviceSession {
         case diagnostic(String)
         case saveClient(Data)
         case save(Registration)
-        case subscribe, bond, readStatus, retryReadStatus, needsAuthorization, ready
+        case subscribe, bond, readStatus, retryReadStatus, needsAuthorization, ready, sync
         case write(Link, Data)
         case deliver(Link, Frame, ContinuousClock.Instant)
         case rewindOverflow(Link, Frame)
@@ -74,7 +74,7 @@ final class DeviceSession {
     private var requests: [UInt16: Request] = [:]
     private(set) var delivery = DeliveryReport()
     func awaitsAcknowledgment(_ number: UInt16) -> Bool { requests[number] != nil }
-    var nextDeadline: ContinuousClock.Instant? { requests.values.map(\.deadline).min() }
+    var nextDeadline: ContinuousClock.Instant? { requests.values.lazy.map(\.deadline).min() }
 
     init(
         id: UUID = UUID(), peer: Peer, saved: Registration?, selected: Bool,
@@ -129,6 +129,7 @@ final class DeviceSession {
         waiting.removeAll()
         earlyRewind = (0, 0)
         rejectedRewind = nil
+        actions.append(.sync)
         return actions
     }
 

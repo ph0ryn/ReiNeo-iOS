@@ -4,6 +4,22 @@ import Testing
 @testable import ReiNeoKit
 
 extension GlassesRuntime {
+    fileprivate var scheduledExpiry: ContinuousClock.Instant? { museVoice?.expiry.end }
+    fileprivate func exerciseVoiceDeadline() throws {
+        let speech = try #require(museVoice)
+        let first = try #require(speech.expiry.end)
+        timeMuseVoice(speech, after: .seconds(300))
+        #expect(speech.expiresAt == speech.deadline)
+        #expect(speech.expiry.end == first)
+        checkMuseExpiry(speech.session, now: first)
+        #expect(speech.expiry.end == speech.deadline)
+        timeMuseVoice(speech, after: .seconds(5))
+        #expect(speech.expiry.end == speech.expiresAt)
+        #expect(speech.expiresAt < first)
+        checkMuseExpiry(speech.session, now: speech.expiresAt)
+        #expect(speech.expiry.end == nil)
+    }
+
     fileprivate var activeInput: AudioFeature? { audio?.owner?.feature }
 }
 
@@ -26,6 +42,28 @@ struct MuseSpeechTests {
     }
     func end(_ total: UInt32, turn: UInt32 = 42) -> Muse {
         .voice(turn, total, flag: 2, audio: Data())
+    }
+
+    @Test func packetsExtendTheTurnWithoutReplacingTheScheduledCheck() async throws {
+        defer { setup.cleanup() }
+        let g = try await paired()
+        try await g.muse(sample(0))
+        let voice = try await cloud.call(0)
+        await voice.emit(.ready)
+        let scheduled = try #require(await g.runtime.scheduledExpiry)
+        for index: UInt32 in 1...17 { try await g.muse(sample(index)) }
+        #expect(await g.runtime.scheduledExpiry == scheduled)
+        await g.runtime.stopMuseVoice()
+        #expect(await g.runtime.scheduledExpiry == nil)
+    }
+
+    @Test func extendedCheckHonorsTheTotalLimitAndAShorterTimeout() async throws {
+        defer { setup.cleanup() }
+        let g = try await paired()
+        try await g.muse(sample(0))
+        try await g.runtime.exerciseVoiceDeadline()
+        #expect(await g.runtime.state.muse.voice == .idle)
+        #expect(await g.runtime.state.muse.voiceIssue == "Voice recognition timed out.")
     }
 
     @Test func relayWorksWithoutSignInButVoiceRequiresAnAccount() async throws {

@@ -28,12 +28,10 @@ extension GlassesInfo {
 final class MuseLink {
     let id = UUID()
     var accepting = true
-    var network: Task<Void, Never>?
     let expiry = SessionDeadline()
     var streams: [UInt32: MuseTunnel] = [:]
 
     deinit {
-        network?.cancel()
         for pipe in streams.values { pipe.stop() }
     }
 }
@@ -49,20 +47,19 @@ extension GlassesRuntime {
         else { return }
         state.muse.issue = nil
         guard sendMuse(.enabled(true)) != nil else { return }
-        let link = MuseLink()
-        museLink = link
+        museLink = MuseLink()
         refreshMuse()
-        if let pendingMuseReady { receiveMuse(.ready(true), on: pendingMuseReady) }
-        link.network = Task { [weak self, id = link.id, changes = museConnector.network()] in
-            for await online in changes {
-                guard !Task.isCancelled, let self else { break }
-                await self.updateMuseNetwork(online, id: id)
-            }
+        updateNetworkMonitoring()
+        state.muse.online = networkOnline
+        if let pendingMuseReady {
+            receiveMuse(.ready(true), on: pendingMuseReady)
+        } else if networkOnline == false {
+            sendMuse(.offline)
         }
     }
 
-    private func updateMuseNetwork(_ online: Bool, id: UUID) {
-        guard museLink?.id == id, state.muse.online != online else { return }
+    func updateMuseNetwork(_ online: Bool) {
+        guard museLink != nil, state.muse.online != online else { return }
         state.muse.online = online
         if !online {
             endMuseVoice(.network)
@@ -70,7 +67,6 @@ extension GlassesRuntime {
             state.muse.ready = false
             sendMuse(.offline)
         }
-        publish()
     }
 
     public func refreshMuse() {
@@ -130,6 +126,7 @@ extension GlassesRuntime {
         rejectedMuseVoice = nil
         closeMuseStreams()
         museLink = nil
+        updateNetworkMonitoring()
         state.muse = MuseState()
     }
 

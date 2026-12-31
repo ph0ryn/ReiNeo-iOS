@@ -15,6 +15,7 @@ final class MuseSpeech {
     let language: String
     let feed: AudioFeed
     let deadline = ContinuousClock.now.advanced(by: .seconds(210))
+    var expiresAt: ContinuousClock.Instant
     var window: MuseAudioWindow
     var transcript = MuseTranscript()
     var recorded: [Data] = []
@@ -24,6 +25,7 @@ final class MuseSpeech {
     let settle = SessionDeadline()
 
     init(_ source: Source, _ session: AudioSession, _ language: String, _ feed: AudioFeed) {
+        expiresAt = deadline
         self.source = source
         self.session = session
         self.language = language
@@ -181,10 +183,24 @@ extension GlassesRuntime {
         settleMuseVoice(speech, updated: false)
     }
 
-    private func timeMuseVoice(_ speech: MuseSpeech, after interval: Duration) {
-        let deadline = min(speech.deadline, .now.advanced(by: interval))
-        speech.expiry.arm(at: deadline) { [weak self, key = speech.session] in
-            await self?.finishMuseVoice(key, .timeout)
+    func timeMuseVoice(_ speech: MuseSpeech, after interval: Duration) {
+        speech.expiresAt = min(speech.deadline, .now.advanced(by: interval))
+        if let scheduled = speech.expiry.end, scheduled <= speech.expiresAt { return }
+        scheduleMuseExpiry(speech)
+    }
+
+    private func scheduleMuseExpiry(_ speech: MuseSpeech) {
+        speech.expiry.arm(at: speech.expiresAt) { [weak self, key = speech.session] in
+            await self?.checkMuseExpiry(key)
+        }
+    }
+
+    func checkMuseExpiry(_ key: AudioSession, now: ContinuousClock.Instant = .now) {
+        guard !Task.isCancelled, let speech = museVoice, speech.session == key else { return }
+        if now < speech.expiresAt {
+            scheduleMuseExpiry(speech)
+        } else {
+            endMuseVoice(.timeout)
         }
     }
 

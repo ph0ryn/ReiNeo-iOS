@@ -1,5 +1,24 @@
 import Foundation
 
+struct StartupCapabilities {
+    private var values: [String: String]?
+    private var pending: Set<UInt16> = []
+    private(set) var confirmed: [String: String]?
+
+    mutating func sent(_ number: UInt16, values: [String: String]) {
+        if self.values != values {
+            self.values = values
+            pending.removeAll()
+            confirmed = nil
+        }
+        pending.insert(number)
+    }
+
+    mutating func acknowledge(_ number: UInt16) {
+        if pending.remove(number) != nil { confirmed = values }
+    }
+}
+
 extension GlassesRuntime {
     public func showApps(_ packages: Set<String>, replacing expected: [String]) {
         let installed = state.info.apps
@@ -32,7 +51,12 @@ extension GlassesRuntime {
 
     func announceCapabilities() {
         guard state.connection.ready else { return }
-        do { send(6, try CapabilityPacket.update(appCapabilities).encoded()) } catch {
+        let values = appCapabilities
+        do {
+            if let number = send(6, try CapabilityPacket.update(values).encoded()), capabilityAnnouncement != nil {
+                startupCapabilities.sent(number, values: values)
+            }
+        } catch {
             log("Couldn’t send app capabilities.")
         }
     }
@@ -46,8 +70,10 @@ extension GlassesRuntime {
     }
 
     private func announceIfRegistered(_ id: UUID) {
-        guard device?.id == id else { return }
-        announceCapabilities()
+        guard !Task.isCancelled, device?.id == id else { return }
+        capabilityAnnouncement = nil
+        if startupCapabilities.confirmed != appCapabilities { announceCapabilities() }
+        startupCapabilities = StartupCapabilities()
     }
 
     func handleCapabilities(_ packet: CapabilityPacket, on link: Link) throws {
@@ -66,6 +92,7 @@ extension GlassesRuntime {
             state.info.hasCapabilities = true
             log("The glasses declined the capability request")
         }
+        finishInitialSyncIfComplete()
         try checkCaptionSetup()
         updateMuseLink()
         resumeVerifiedAnswers()
@@ -94,6 +121,7 @@ extension GlassesRuntime {
         var updated = state.info
         try updated.apply(message)
         state.info = updated
+        finishInitialSyncIfComplete()
         if message.type == 21 { try receiveLifeLogSetting(message) }
         if updated.microphone == false {
             stopCloudSpeech()
@@ -151,24 +179,40 @@ extension GlassesRuntime {
         } catch { report("Unable to request settings.") }
     }
 
-    func retryMissingReports(_ id: UUID) {
-        initialSync?.cancel()
+    func startInitialSync(_ id: UUID) {
+        let info = state.info
+        if !info.hasCapabilities { send(6, CapabilityPacket.queryBytes) }
+        if !info.hasInitialStatus { query(1) }
+        if !info.hasInitialSettings { query(4) }
+        if !info.hasApps { query(99) }
+        guard !receivedReports else { return }
         initialSync = Task { [weak self] in
-            for _ in 0..<2 {
+            for attempt in 1...2 {
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
-                guard let self, await self.requestMissing(id) else { return }
+                await self?.retryMissingReports(id, last: attempt == 2)
             }
         }
     }
 
-    private func requestMissing(_ id: UUID) -> Bool {
-        guard device?.id == id else { return false }
+    private var receivedReports: Bool {
+        let info = state.info
+        return info.hasStatus && info.hasSettings && info.hasCapabilities && info.hasApps
+    }
+
+    private func finishInitialSyncIfComplete() {
+        guard initialSync != nil, receivedReports else { return }
+        initialSync?.cancel()
+        initialSync = nil
+    }
+
+    private func retryMissingReports(_ id: UUID, last: Bool) {
+        guard !Task.isCancelled, device?.id == id else { return }
         let info = state.info
         if !info.hasStatus { query(1) }
         if !info.hasSettings { query(4) }
         if !info.hasCapabilities { send(6, CapabilityPacket.queryBytes) }
-        if info.apps.isEmpty { query(99) }
-        return !info.hasStatus || !info.hasSettings || !info.hasCapabilities || info.apps.isEmpty
+        if !info.hasApps { query(99) }
+        if last { initialSync = nil }
     }
 
     public func change(_ change: DeviceChange) {

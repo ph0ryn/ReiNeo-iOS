@@ -36,3 +36,23 @@ import Testing
     let unknown = AccessoryDescriptor(name: "Another accessory", serial: "", protocols: ["a"])
     #expect(AccessoryDescriptor.resolve([unknown], name: "RayNeo iO-1234", serial: "", supported: ["a"]) == .absent)
 }
+
+@Test func unstableMFiStreamsBackOffUntilVerifiedOrStable() {
+    var backoff = AccessoryBackoff()
+    let start = ContinuousClock.now
+    #expect(backoff.nextDelay() == .seconds(2))
+    for seconds in [4, 8, 16, 30, 30] {
+        backoff.opened(at: start)
+        backoff.verified(at: start - .seconds(1))
+        backoff.closed(at: start + .seconds(1))
+        #expect(backoff.nextDelay() == .seconds(seconds))
+    }
+    backoff.opened(at: start)
+    backoff.verified(at: start + .seconds(1))
+    backoff.closed(at: start + .seconds(2))
+    #expect(backoff.nextDelay() == .seconds(2))
+    #expect(backoff.nextDelay() == .seconds(4))
+    backoff.opened(at: start)
+    backoff.closed(at: start + .seconds(30))
+    #expect(backoff.nextDelay() == .seconds(2))
+}

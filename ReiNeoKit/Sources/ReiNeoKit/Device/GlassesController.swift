@@ -1,6 +1,5 @@
 #if os(iOS)
 import Foundation
-import Network
 import UIKit
 
 /// One ordered inbound queue for both control and audio. The app delegate owns this controller.
@@ -12,24 +11,17 @@ public final class GlassesController {
     private lazy var accessory = AccessoryLink(events: events.continuation)
     private var location: WalkLocationSource?
     private var weatherLocation: WeatherLocationSource?
-    private let weatherNetwork = NWPathMonitor()
     private var completions: [SpeechCompletion: UIBackgroundTaskIdentifier] = [:]
     private var receiving: Task<Void, Never>?
     private var writing: Task<Void, Never>?
 
     public init() {}
 
-    deinit { weatherNetwork.cancel() }
-
     public func start(
         allowMigration: @escaping @MainActor () -> Bool,
         onSystemAccess: @escaping @MainActor () -> Void
     ) {
         guard receiving == nil else { return }
-        weatherNetwork.pathUpdateHandler = { [events = events.continuation] path in
-            events.yield(.weatherNetwork(path.status != .unsatisfied))
-        }
-        weatherNetwork.start(queue: .global(qos: .utility))
         for name in [UIApplication.significantTimeChangeNotification, NSNotification.Name.NSSystemTimeZoneDidChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(clockChanged(_:)), name: name, object: nil)
         }
@@ -91,6 +83,7 @@ public final class GlassesController {
         case .monitorAccessory(let id, let peer, let serial):
             guard bluetooth.connection == id else { return }
             accessory.monitor(id, peer: peer, serial: serial)
+        case .accessoryVerified(let id, let time): accessory.verified(id, at: time)
         case .pickAccessory(let peer): accessory.pick(for: peer)
         case .beginCompletion(let job): beginCompletion(job)
         case .endCompletion(let job): endCompletion(job)

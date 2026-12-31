@@ -1,14 +1,15 @@
 import Foundation
 
 struct WalkingFix: Equatable, Sendable {
-    let point: GeoPoint
+    let position: WalkingPosition
+    var point: GeoPoint { position.point }
     let time: Date
     let accuracy: Double
     let speed: Double?
     let course: Double?
 
     init(point: GeoPoint, time: Date, accuracy: Double, speed: Double? = nil, course: Double? = nil) {
-        self.point = point
+        position = WalkingPosition(point)
         self.time = time
         self.accuracy = accuracy
         self.speed = speed
@@ -66,12 +67,12 @@ struct WalkingGuidance {
         var speed = fix.speed.flatMap { (0...200).contains($0) ? $0 : nil }
         var course = fix.course.flatMap { (0..<360).contains($0) ? $0 : nil }
         if let previous, previous.accuracy <= 40 {
-            let delta = fix.point.distance(to: previous.point)
+            let delta = previous.position.distance(from: fix.point)
             let elapsed = fix.time.timeIntervalSince(previous.time)
             if delta > 0.5, delta < 150, elapsed > 0, elapsed <= 5 {
                 if speed == nil, delta / elapsed <= 200 { speed = delta / elapsed }
                 if course == nil, delta > max(previous.accuracy, fix.accuracy) {
-                    course = previous.point.bearing(to: fix.point)
+                    course = previous.position.bearing(to: fix.position)
                 }
             }
         }
@@ -95,7 +96,7 @@ struct WalkingGuidance {
         let onPath = match.distance <= max(20, fix.accuracy * 1.5)
         let near =
             onPath && remaining <= 12 && fix.accuracy <= 15
-            && fix.point.distance(to: geometry.points[geometry.points.count - 1]) <= 12
+            && geometry.destination.distance(from: fix.point) <= 12
         // The destination icon is also the next maneuver throughout the final leg.
         // Require separate, recent, accurate fixes near the end before closing a walk.
         if !near {

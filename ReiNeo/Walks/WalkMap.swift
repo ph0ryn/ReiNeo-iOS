@@ -19,11 +19,12 @@ struct WalkMap: View {
         MapReader { reader in
             Map(position: $camera, interactionModes: [.pan, .zoom]) {
                 if points.count > 1 {
-                    MapPolyline(coordinates: points.map(\.coordinate))
+                    let coordinates = points.map(\.coordinate)
+                    MapPolyline(coordinates: coordinates)
                         .stroke(
                             .white.opacity(0.85),
                             style: StrokeStyle(lineWidth: 8, lineCap: .round, lineJoin: .round))
-                    MapPolyline(coordinates: points.map(\.coordinate))
+                    MapPolyline(coordinates: coordinates)
                         .stroke(.blue, style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
                 }
                 if let first = points.first {

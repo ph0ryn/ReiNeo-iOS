@@ -18,16 +18,6 @@ protocol MuseStream: Sendable {
 
 struct MuseConnector: Sendable {
     let open: @Sendable (MuseDestination) async throws -> any MuseStream
-    var network: @Sendable () -> AsyncStream<Bool> = { AsyncStream { $0.finish() } }
-
-    private static func changes() -> AsyncStream<Bool> {
-        AsyncStream(bufferingPolicy: .bufferingNewest(4)) { subscription in
-            let monitor = NWPathMonitor()
-            monitor.pathUpdateHandler = { path in subscription.yield(path.status != .unsatisfied) }
-            subscription.onTermination = { _ in monitor.cancel() }
-            monitor.start(queue: .global(qos: .utility))
-        }
-    }
 
     static let live = Self(
         open: { service in
@@ -48,7 +38,7 @@ struct MuseConnector: Sendable {
                 }
             }
             throw MuseConnectionError.disconnected
-        }, network: changes)
+        })
 }
 
 final class MuseSocket: MuseStream {

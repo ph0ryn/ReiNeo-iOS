@@ -47,8 +47,12 @@ final class WeatherRequest {
 }
 
 extension GlassesRuntime {
+    var weatherOnline: Bool { networkOnline != false }
+
     func startWeatherSync() {
         guard state.connection.ready, state.account.email != nil else { return }
+        syncingWeather = true
+        updateNetworkMonitoring()
         if state.dashboard.layout == nil { refreshDashboard() }
         pushCurrentWeather()
     }
@@ -73,8 +77,6 @@ extension GlassesRuntime {
     }
 
     func weatherNetworkChanged(_ online: Bool) {
-        guard online != weatherOnline else { return }
-        weatherOnline = online
         if online {
             pushCurrentWeather()
         } else if weatherRequest?.fetch != nil {
@@ -222,6 +224,8 @@ extension GlassesRuntime {
     }
 
     func resetWeather() {
+        syncingWeather = false
+        updateNetworkMonitoring()
         stopWeatherRequest()
         weatherRefresh.cancel()
         weatherCache = WeatherCache()
