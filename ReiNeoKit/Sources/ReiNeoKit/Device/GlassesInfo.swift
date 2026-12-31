@@ -62,7 +62,7 @@ public struct GlassesInfo: Sendable, Equatable {
     public var voiceLanguageModes: [String]? {
         assistant?.usesLanguageModes == true ? AssistantSettings.languages : nil
     }
-    public private(set) var lifeLog: Bool?
+    public internal(set) var lifeLog: Bool?
     public var caseBattery: Int? { chargingCase.battery }
     public private(set) var apps: [String] = []
     public internal(set) var capabilities: [String: String] = [:]

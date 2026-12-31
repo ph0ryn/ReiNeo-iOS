@@ -11,7 +11,7 @@ public struct LifeLogState: Sendable, Equatable {
 }
 
 extension GlassesState {
-    /// Display only. A previous connection's report must not block a new session.
+    /// Display only. A previous connection's setting must not block a new session.
     public var lifeLogSwitchOn: Bool {
         lifeLog.phase != .idle || (info.lifeLog ?? lifeLog.lastReportedEnabled)
     }
@@ -97,22 +97,29 @@ extension GlassesRuntime {
         switch body["cmd"] as? String {
         case "life_log_switch":
             guard let enabled = payload.flag("value") else { throw WireError.malformed }
-            defaults.set(enabled, forKey: Self.lifeLogSwitchKey)
-            state.lifeLog.lastReportedEnabled = enabled
+            saveLifeLogSwitch(enabled)
             if let pending = state.lifeLog.pending, pending == enabled || payload["mode"] as? Int == 1 {
                 cancelLifeLogChange()
                 if pending != enabled { lifeLogIssue("The switch changed on your glasses.") }
             }
             if !enabled { stopLifeLog() }
         case "life_log_switch_result":
-            guard state.lifeLog.pending != nil, lifeLogGuide == nil, let code = payload["value"] as? Int, code != 0
-            else {
-                return
-            }
+            guard let pending = state.lifeLog.pending, lifeLogGuide == nil, let code = payload.integer("value")
+            else { return }
             cancelLifeLogChange()
-            lifeLogIssue(LifeLogWire.switchError(code))
+            if code == 0 {
+                state.info.lifeLog = pending
+                saveLifeLogSwitch(pending)
+            } else {
+                lifeLogIssue(LifeLogWire.switchError(code))
+            }
         default: return
         }
+    }
+
+    private func saveLifeLogSwitch(_ enabled: Bool) {
+        defaults.set(enabled, forKey: Self.lifeLogSwitchKey)
+        state.lifeLog.lastReportedEnabled = enabled
     }
 
     private func expireLifeLogChange(_ id: UUID) {

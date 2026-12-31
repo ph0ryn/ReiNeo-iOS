@@ -8,7 +8,7 @@ struct LifeLogRuntimeTests {
     let speech = SpeechRuntimeTests()
     let wake = Message(type: 161)
     let enabled = Message(type: 21, text: #"{"cmd":"life_log_switch","payload":{"mode":1,"value":1}}"#)
-    let accepted = Message(type: 21, text: #"{"cmd":"life_log_switch_result","payload":{"value":0}}"#)
+    let accepted = Message(type: 21, text: #"{"cmd":"life_log_switch_result","payload":{"value":0,"mode":0,"data":""}}"#)
 
     private func makeRuntime() throws -> GlassesRuntime {
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -16,6 +16,36 @@ struct LifeLogRuntimeTests {
     }
 
     private func clean() { UserDefaults.standard.removePersistentDomain(forName: suite) }
+
+    @Test func successfulResultOnMFiConfirmsTheBLERequestWithoutASeparateSwitchReport() async throws {
+        defer { clean() }
+        let g = try await speech.setup(runtime: makeRuntime())
+        await g.runtime.handle(.accessory(g.id, .connected("fixture")))
+        await g.runtime.setLifeLog(true, delay: 2)
+        let guide = try await guideFrame(g)
+        try await g.input(.bytes(.mfi, #require(guide.acknowledgment).encode()))
+        let frames = try await g.frames(on: 15)
+        let request = try #require(frames.first)
+        #expect(try request.payload == LifeLogWire.change(true, delay: 2).encoded)
+        try await g.input(.bytes(.mfi, #require(request.acknowledgment).encode()))
+        #expect(await g.runtime.state.lifeLog.pending == true)
+        #expect(await !g.runtime.state.lifeLogSwitchOn)
+
+        try await g.receive(15, accepted.encoded, on: .mfi)
+        #expect(await g.runtime.state.info.lifeLog == true)
+        #expect(await g.runtime.state.lifeLogSwitchOn)
+        #expect(await g.runtime.state.lifeLog.pending == nil)
+        #expect(await g.runtime.state.lifeLog.issue == nil)
+        #expect(await g.runtime.state.lifeLog.phase == .idle)
+        #expect(await speech.service.calls.isEmpty)
+
+        await g.runtime.handle(.closed(g.id, "Disconnected"))
+        #expect(await g.runtime.state.info.lifeLog == nil)
+        #expect(await g.runtime.state.lifeLogSwitchOn)
+        let next = try ConnectedGlasses(runtime: makeRuntime(), peer: g.peer)
+        try await next.connect()
+        #expect(await next.runtime.state.lifeLogSwitchOn)
+    }
 
     @Test func lastReportedSwitchSurvivesReconnectWithoutSendingOrConfirmingIt() async throws {
         defer { clean() }
@@ -36,11 +66,15 @@ struct LifeLogRuntimeTests {
         await next.runtime.setLifeLog(false, delay: 2)
         #expect(try await next.messages(on: 15) == [LifeLogWire.change(false, delay: 2)])
         try await next.receive(15, accepted.encoded)
-        #expect(await next.runtime.state.lifeLogSwitchOn)
-        #expect(try await makeRuntime().state.lifeLogSwitchOn)
-        try await next.receive(15, Message.command(21, "life_log_switch", value: 0).encoded)
+        #expect(await next.runtime.state.info.lifeLog == false)
+        #expect(await next.runtime.state.lifeLog.pending == nil)
+        #expect(await next.runtime.state.lifeLog.issue == nil)
         #expect(await !next.runtime.state.lifeLogSwitchOn)
         #expect(try await !makeRuntime().state.lifeLogSwitchOn)
+
+        try await next.receive(15, enabled.encoded)
+        #expect(await next.runtime.state.info.lifeLog == true)
+        #expect(try await makeRuntime().state.lifeLogSwitchOn)
     }
 
     @Test func unreportedSessionShowsOnWithoutSavingOrBlockingTheNextStart() async throws {
@@ -60,16 +94,20 @@ struct LifeLogRuntimeTests {
         #expect(await g.runtime.state.lifeLog.pending == false)
     }
 
-    private func guideNumber(_ g: ConnectedGlasses) async throws -> UInt16 {
+    private func guideFrame(_ g: ConnectedGlasses) async throws -> Frame {
         let guide = try LifeLogWire.guide().encoded
         let frames = try await g.frames(on: 15)
-        return try #require(frames.first { $0.payload == guide }).number
+        return try #require(frames.first { $0.payload == guide })
     }
 
     @Test func onlyAStartRequestFromTheGlassesBeginsTranscription() async throws {
         defer { clean() }
         let g = try await speech.setup(runtime: makeRuntime())
-        try await g.receive(15, enabled.encoded)
+        try await g.receive(15, Message.command(21, "life_log_switch", value: 0).encoded)
+        await g.runtime.setLifeLog(true, delay: 2)
+        let guide = try await guideFrame(g)
+        try await g.input(.bytes(.ble, #require(guide.acknowledgment).encode()))
+        try await g.receive(15, accepted.encoded)
         #expect(await g.runtime.state.info.lifeLog == true)
         #expect(await speech.service.calls.isEmpty)
         #expect(await g.runtime.state.lifeLog.phase == .idle)
@@ -93,7 +131,7 @@ struct LifeLogRuntimeTests {
         #expect(await g.runtime.state.lifeLog.phase == .idle)
         try await g.receive(13, wake.encoded)
         #expect(await g.runtime.state.lifeLog.phase == .idle)
-        try await g.receive(15, Message.command(21, "life_log_switch", value: 0).encoded)
+        try await g.receive(15, accepted.encoded)
         #expect(await g.runtime.state.info.lifeLog == false)
         #expect(await g.runtime.state.lifeLog.pending == nil)
         try await g.receive(13, wake.encoded)
@@ -114,34 +152,51 @@ struct LifeLogRuntimeTests {
         #expect(await speech.service.calls.isEmpty)
     }
 
-    @Test func guideMustBeAcknowledgedAndAcceptanceIsNotAStateReport() async throws {
+    @Test func resultsAreIgnoredUntilTheSwitchRequestIsSent() async throws {
         defer { clean() }
         let g = try await speech.setup(runtime: makeRuntime())
-        await g.runtime.setLifeLog(true, delay: 4)
-        let guide = try await guideNumber(g)
-        let wrong = try Frame(number: guide, bus: 6, payload: Data(), isAck: true).encode()
-        await g.runtime.handle(.input(g.id, .bytes(.ble, wrong)))
-        #expect(try await g.messages(on: 15).isEmpty)
-        let right = try Frame(number: guide, bus: 15, payload: Data(), isAck: true).encode()
-        await g.runtime.handle(.input(g.id, .bytes(.ble, right)))
-        #expect(try await g.messages(on: 15) == [LifeLogWire.change(true, delay: 4)])
         try await g.receive(15, accepted.encoded)
+        #expect(await g.runtime.state.info.lifeLog == nil)
+        #expect(await g.runtime.state.lifeLog.issue == nil)
+        await g.runtime.setLifeLog(true, delay: 4)
+        let guide = try await guideFrame(g)
+        let wrong = try Frame(number: guide.number, bus: 6, payload: Data(), isAck: true).encode()
+        await g.input(.bytes(.ble, wrong))
+        try await g.receive(15, accepted.encoded)
+        #expect(try await g.messages(on: 15).isEmpty)
         #expect(await g.runtime.state.info.lifeLog == nil)
         #expect(await g.runtime.state.lifeLog.pending == true)
         #expect(try await !makeRuntime().state.lifeLogSwitchOn)
+        try await g.input(.bytes(.ble, #require(guide.acknowledgment).encode()))
+        #expect(try await g.messages(on: 15) == [LifeLogWire.change(true, delay: 4)])
         try await g.receive(15, enabled.encoded)
         #expect(await g.runtime.state.info.lifeLog == true)
         #expect(await g.runtime.state.lifeLog.pending == nil)
         #expect(await speech.service.calls.isEmpty)
     }
 
+    @Test func missingAndNonIntegerResultCodesLeaveTheRequestPending() async throws {
+        defer { clean() }
+        let g = try await speech.setup(runtime: makeRuntime())
+        await g.runtime.setLifeLog(false, delay: 2)
+        for payload in [[:], ["value": false], ["value": true], ["value": "0"], ["value": 0.5]] as [[String: Any]] {
+            let result = try Message(type: 21, object: ["cmd": "life_log_switch_result", "payload": payload])
+            try await g.receive(15, result.encoded)
+            #expect(await g.runtime.state.lifeLog.pending == false)
+            #expect(await g.runtime.state.info.lifeLog == nil)
+            #expect(await g.runtime.state.lifeLog.issue == nil)
+        }
+        try await g.receive(15, Message.command(21, "life_log_switch", value: 0).encoded)
+        #expect(await g.runtime.state.lifeLog.pending == nil)
+        #expect(await g.runtime.state.info.lifeLog == false)
+    }
+
     @Test func foldedGlassesRejectTheChangeWithoutSavingIt() async throws {
         defer { clean() }
         let g = try await speech.setup(runtime: makeRuntime())
         await g.runtime.setLifeLog(true, delay: 2)
-        let guide = try await guideNumber(g)
-        let ack = try Frame(number: guide, bus: 15, payload: Data(), isAck: true).encode()
-        await g.runtime.handle(.input(g.id, .bytes(.ble, ack)))
+        let guide = try await guideFrame(g)
+        try await g.input(.bytes(.ble, #require(guide.acknowledgment).encode()))
         try await g.receive(15, Message.command(21, "life_log_switch_result", value: 2).encoded)
         #expect(await g.runtime.state.lifeLog.pending == nil)
         #expect(await g.runtime.state.lifeLog.issue?.contains("temples") == true)
