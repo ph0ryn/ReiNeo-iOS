@@ -202,18 +202,44 @@ struct MaintenanceTests {
         #expect(await runtime.state.maintenance.version == nil)
     }
 
-    @Test func updateSlicesUseTheExactFileNameAndNeverReadPastTheBuffer() throws {
-        let body = try Message(type: 7, object: ["Name": "image", "Start": 2, "Size": 10])
-        let event = try FirmwareEvent(body)
-        #expect(event == .slice("image", 2, 10))
-        let files = ["image": Data([0, 1, 2, 3, 4])]
-        let reply = try event.reply(files: files)
-        #expect(reply.data == Data([2, 3, 4]))
-        #expect(try reply.object()["Size"] as? Int == 10)
-        #expect(throws: WireError.self) { try FirmwareEvent.slice("../image", 1, 2).reply(files: files) }
-        #expect(throws: WireError.self) { try FirmwareEvent.slice("image", 5, 1).reply(files: files) }
-        #expect(throws: WireError.self) { try FirmwareEvent.slice("image", 0, 0).reply(files: files) }
-        #expect(try FirmwareEvent(Message(type: 9)) == .installing)
-        #expect(try FirmwareEvent(Message(type: 10, object: ["errcode": -3])) == .failed("-3"))
+    @Test func malformedFirmwareMessagesCannotVerifyMFiEvenWithoutAPendingRead() async throws {
+        let g = ConnectedGlasses()
+        try await g.connect()
+        await g.runtime.handle(.accessory(g.id, .connected("test")))
+        let invalid = try [
+            Message(version: 0, type: 5), Message(type: 9, data: Data([0])),
+            Message(type: 1), Message(type: 2, object: ["BatteryLevel": false]), Message(type: 11),
+            Message(type: 3, object: ["Result": 2]), Message(type: 4),
+            Message(type: 5, text: "invalid"), Message(type: 6, object: ["OtaVersion": 1]),
+            Message(type: 7, object: ["Name": "image", "Start": -1, "Size": 1]),
+            Message(type: 7, object: ["Name": "image", "Start": 0, "Size": 0]),
+            Message(type: 8, object: ["Progress": 101]), Message(type: 8, object: ["Progress": true]),
+            Message(type: 9, text: "invalid"), Message(type: 10, text: "[]"), Message(type: 12),
+        ]
+        for message in invalid {
+            #expect(throws: (any Error).self) { try FirmwareEvent(message) }
+            try await g.receive(9, message.encoded, on: .mfi)
+        }
+        #expect(await !g.runtime.state.mfiVerified)
+    }
+
+    @Test func firmwareUpdatesAreRecognizedWithoutReplyingOrAdvancingTheRead() async throws {
+        let g = ConnectedGlasses()
+        try await g.connect()
+        await g.runtime.readMaintenanceInfo()
+        let pending = await g.runtime.state.maintenance
+        let updates = try [
+            Message(type: 3, object: ["Result": true]), Message(type: 4, object: ["Result": "0"]),
+            Message(type: 5), Message(type: 6, object: ["OtaVersion": "1.0.9.0"]),
+            Message(type: 7, object: ["Name": "image", "Start": 0, "Size": 10]),
+            Message(type: 8, object: ["Progress": 100]), Message(type: 9),
+            Message(type: 10, object: ["errcode": -3]),
+        ]
+        for message in updates {
+            #expect(try FirmwareEvent(message) == .update)
+            try await g.receive(9, message.encoded)
+        }
+        #expect(await g.runtime.state.maintenance == pending)
+        #expect(try await g.messages(on: 9).map(\.type) == [1, 2, 11])
     }
 }

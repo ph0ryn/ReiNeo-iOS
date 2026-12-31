@@ -56,8 +56,10 @@ extension GlassesRuntime {
     }
 
     func handleMaintenance(_ message: Message) throws {
+        // Successful dispatch verifies the MFi link even outside a maintenance read.
+        let event = try FirmwareEvent(message)
         guard state.maintenance.checking else { return }
-        switch try FirmwareEvent(message) {
+        switch event {
         case .version(let value):
             guard state.maintenance.pending.remove(.version) != nil else { return }
             state.maintenance.version = value
@@ -78,7 +80,7 @@ extension GlassesRuntime {
         case .idle(let idle):
             state.maintenance.pending.remove(.idle)
             state.maintenance.idle = idle
-        default: return
+        case .update: return
         }
         if !state.maintenance.checking {
             maintenanceTimer?.cancel()
