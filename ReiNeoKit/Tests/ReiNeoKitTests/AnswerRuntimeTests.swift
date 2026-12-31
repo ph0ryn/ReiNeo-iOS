@@ -3,6 +3,12 @@ import Testing
 
 @testable import ReiNeoKit
 
+extension GlassesRuntime {
+    fileprivate func startProvisionalHint() throws {
+        _ = try answers?.hints.receive(.init(id: "a", question: "First?"), now: .now.advanced(by: .seconds(-14)))
+    }
+}
+
 struct AnswerRuntimeTests {
     let fixture = SpeechRuntimeTests()
     private let capabilities = CapabilityPacket.response(
@@ -51,6 +57,75 @@ struct AnswerRuntimeTests {
         #expect(await fixture.service.calls.count == 1)
     }
 
+    @Test func silenceReleasesTheNextCompletedAnswer() async throws {
+        let g = try await setup()
+        try await g.receive(23, start.encoded)
+        let call = try await fixture.service.call(0)
+        await call.emit(.ready)
+        try await g.runtime.startProvisionalHint()
+        await call.emit(.hint(.init(id: "b", question: "Next?", answer: "Done", final: true)))
+        #expect(await g.runtime.state.answers.answer.isEmpty)
+        let until = ContinuousClock.now.advanced(by: .seconds(3))
+        while await g.runtime.state.answers.answer.isEmpty, ContinuousClock.now < until {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await g.runtime.state.answers.answer == "Done")
+        let sent = try await g.messages(on: 23).filter { $0.type == 5 }
+        #expect(try sent.map { try $0.object().nested("content")?["segment_id"] as? String } == ["b"])
+        await g.runtime.stopAnswers()
+    }
+
+    @Test(arguments: [true, false])
+    func pendingHintsDoNotSurviveStopOrReconnect(stop: Bool) async throws {
+        let g = try await setup()
+        try await g.receive(23, start.encoded)
+        let call = try await fixture.service.call(0)
+        await call.emit(.ready)
+        try await g.runtime.startProvisionalHint()
+        await call.emit(.hint(.init(id: "b", answer: "Stale", final: true)))
+        if stop {
+            await g.runtime.stopAnswers()
+            try await g.receive(23, start.encoded)
+        } else {
+            await fixture.service.fail(0, with: .disconnected)
+        }
+        let next = try await fixture.service.call(1)
+        await next.emit(.ready)
+        try await Task.sleep(for: .milliseconds(1100))
+        #expect(await g.runtime.state.answers.phase == .listening)
+        #expect(await g.runtime.state.answers.answer.isEmpty)
+        #expect(try await g.messages(on: 23).allSatisfy { $0.type != 5 })
+        await g.runtime.stopAnswers()
+    }
+
+    @Test func expiredConfirmationCannotApproveOrCancelARepeatedSessionID() async throws {
+        let g = try await setup()
+        let request = try Message(type: 1, object: ["sid": "chat", "code": 33])
+        try await g.receive(23, request.encoded)
+        let first = try #require(await g.runtime.state.answers.confirmation)
+        await g.runtime.answerTimeout("chat")
+        #expect(await g.runtime.state.answers.confirmation == nil)
+        try await g.receive(23, request.encoded)
+        let next = try #require(await g.runtime.state.answers.confirmation)
+        #expect(next.id != first.id)
+        await g.runtime.confirmAnswers(true, id: first.id)
+        await g.runtime.confirmAnswers(false, id: first.id)
+        #expect(await g.runtime.state.answers.confirmation == next)
+        #expect(await g.runtime.state.answers.phase == .confirming)
+        await g.runtime.confirmAnswers(false, id: next.id)
+        #expect(await g.runtime.state.answers.phase == .idle)
+    }
+
+    @Test func changingOneSettingPreservesOtherRecentEdits() async throws {
+        let suite = "ReiNeoTests." + UUID().uuidString
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let runtime = GlassesRuntime(voice: fixture.service.client, defaults: defaults)
+        await runtime.updateAnswers(\.direction, to: .ahead)
+        await runtime.updateAnswers(\.timeout, to: 10)
+        #expect(await runtime.state.answers.settings == AnswerSettings(language: "ja-JP", direction: .ahead, timeout: 10))
+    }
+
     @Test func switchingFromTranslationRequiresConsentAndStopsSharedAssistantOnlyAfterApproval() async throws {
         let g = try await setup()
         try await g.receive(19, fixture.start.encoded)
@@ -62,11 +137,17 @@ struct AnswerRuntimeTests {
         try await g.receive(23, start.encoded)
         #expect(await g.runtime.state.answers.phase == .confirming)
         try await g.receive(23, AnswerWire.confirm("abandoned", accepted: true).encoded)
-        await g.runtime.confirmAnswers(false)
+        let previous = try #require(await g.runtime.state.answers.confirmation)
+        #expect(previous.replacesTranslation)
+        await g.runtime.confirmAnswers(false, id: previous.id)
         #expect(await g.runtime.state.answers.phase == .idle)
         #expect(captions.feed.isOpen && assistant.feed.isOpen)
         try await g.receive(23, Message(type: 1, object: ["sid": "next", "code": 33]).encoded)
-        await g.runtime.confirmAnswers(true)
+        let current = try #require(await g.runtime.state.answers.confirmation)
+        await g.runtime.confirmAnswers(true, id: previous.id)
+        #expect(await g.runtime.state.answers.confirmation == current)
+        #expect(captions.feed.isOpen && assistant.feed.isOpen)
+        await g.runtime.confirmAnswers(true, id: current.id)
         let chat = try await fixture.service.call(2)
         await chat.emit(.ready)
         #expect(!captions.feed.isOpen && !assistant.feed.isOpen)
@@ -79,7 +160,8 @@ struct AnswerRuntimeTests {
     @Test func phoneChecksItsStartResultAndDoesNotReuseAnEarlierApproval() async throws {
         let g = try await setup()
         await g.runtime.startAnswers()
-        let id = try #require(await g.runtime.state.answers.id)
+        let request = try #require(try await g.messages(on: 23).first { $0.type == 1 })
+        let id = try #require(try request.object()["sid"] as? String)
         #expect(await g.runtime.state.answers.phase == .waitingForGlasses)
         try await g.receive(23, Message(type: 2, object: ["sid": "old", "code": 1]).encoded)
         #expect(await fixture.service.calls.isEmpty)

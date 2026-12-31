@@ -62,8 +62,8 @@ struct AnswersView: View {
                 }
                 .accessibilityIdentifier("answers-language")
                 Picker("Listen To", selection: setting(\.direction)) {
-                    Text("Group").tag(AnswerSettings.Direction.around)
-                    Text("In Front").tag(AnswerSettings.Direction.ahead)
+                    Text("Group").tag(PickupDirection.around)
+                    Text("In Front").tag(PickupDirection.ahead)
                 }
                 Picker("Show Answers For", selection: setting(\.timeout)) {
                     ForEach(AnswerSettings.timeouts, id: \.self) { seconds in
@@ -90,13 +90,11 @@ struct AnswersView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func setting<T>(_ key: WritableKeyPath<AnswerSettings, T>) -> Binding<T> {
+    private func setting<T: Sendable>(_ key: WritableKeyPath<AnswerSettings, T> & Sendable) -> Binding<T> {
         Binding(
             get: { state.settings[keyPath: key] },
             set: { newValue in
-                var updated = state.settings
-                updated[keyPath: key] = newValue
-                Task { await model.runtime.updateAnswers(updated) }
+                Task { await model.runtime.updateAnswers(key, to: newValue) }
             })
     }
 }

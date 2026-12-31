@@ -1,13 +1,17 @@
 import Foundation
 
+public struct AnswerConfirmation: Equatable, Sendable {
+    public let id = UUID()
+    public let replacesTranslation: Bool
+}
+
 public struct AnswersState: Equatable, Sendable {
     public enum Phase: Sendable, Equatable {
         case idle, confirming, waitingForGlasses, connecting, listening, paused, reconnecting, checkingSession
     }
     public internal(set) var phase: Phase = .idle
     public internal(set) var settings = AnswerSettings(language: "ja-JP")
-    public internal(set) var id: String?
-    public internal(set) var replacesTranslation = false
+    public internal(set) var confirmation: AnswerConfirmation?
     public internal(set) var issue: String?
     public internal(set) var question = ""
     public internal(set) var answer = ""
@@ -35,7 +39,9 @@ extension GlassesRuntime {
         }
     }
 
-    public func updateAnswers(_ settings: AnswerSettings) {
+    public func updateAnswers<T: Sendable>(_ key: WritableKeyPath<AnswerSettings, T> & Sendable, to value: T) {
+        var settings = state.answers.settings
+        settings[keyPath: key] = value
         guard settings.valid else {
             answerIssue("Choose a supported language and display duration.")
             return
@@ -57,8 +63,7 @@ extension GlassesRuntime {
             if settings.language != previous.language, state.answers.phase == .listening {
                 audio?.stopListening(key)
                 audio?.listen(key)
-                state.answers.phase = .connecting
-                startVoice(answerPlan, for: key)
+                connectAnswers(session, key)
             } else if settings.language != previous.language || settings.direction != previous.direction {
                 sendSpeech(23, on: session.link, try AnswerWire.result(session.id, code: 1, settings: settings))
             }

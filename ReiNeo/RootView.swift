@@ -113,14 +113,17 @@ struct RootView: View {
         }
         .alert(
             "Start Conversation Assist?",
-            isPresented: Binding(get: { model.state.answers.phase == .confirming }, set: { _ in })
-        ) {
-            Button("Cancel", role: .cancel) { Task { await model.runtime.confirmAnswers(false) } }
-            Button(model.state.answers.replacesTranslation ? "End Current Session & Start" : "Start") {
-                Task { await model.runtime.confirmAnswers(true) }
+            isPresented: Binding(get: { model.state.answers.confirmation != nil }, set: { _ in }),
+            presenting: model.state.answers.confirmation
+        ) { confirmation in
+            Button("Cancel", role: .cancel) {
+                Task { await model.runtime.confirmAnswers(false, id: confirmation.id) }
             }
-        } message: {
-            if model.state.answers.replacesTranslation {
+            Button(confirmation.replacesTranslation ? "End Current Session & Start" : "Start") {
+                Task { await model.runtime.confirmAnswers(true, id: confirmation.id) }
+            }
+        } message: { confirmation in
+            if confirmation.replacesTranslation {
                 Text(
                     "This will end the current captions or translation and any question using its audio. Conversation Assist will send audio from your glasses to RayNeo."
                 )

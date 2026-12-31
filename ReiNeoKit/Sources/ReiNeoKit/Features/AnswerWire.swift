@@ -5,15 +5,14 @@ public enum PickupDirection: String, Codable, Sendable {
 }
 
 public struct AnswerSettings: Codable, Sendable, Equatable {
-    public typealias Direction = PickupDirection
     public static let languages = [
         "en-US", "fr-FR", "de-DE", "es-ES", "it-IT", "zh-CN", "yue-CN", "ja-JP", "ko-KR", "pl-PL",
     ]
     public static let timeouts = [5, 8, 10]
     public var language: String
-    public var direction: Direction
+    public var direction: PickupDirection
     public var timeout: Int
-    public init(language: String, direction: Direction = .around, timeout: Int = 8) {
+    public init(language: String, direction: PickupDirection = .around, timeout: Int = 8) {
         self.language = language
         self.direction = direction
         self.timeout = timeout

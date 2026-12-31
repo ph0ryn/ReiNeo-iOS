@@ -110,6 +110,15 @@ struct AnswerWireTests {
         #expect(try queue.receive(.init(id: "a", answer: "late", final: true)).isEmpty)
     }
 
+    @Test func lateUpdateCannotReviveAnExpiredAnswer() throws {
+        var queue = HintBuffer(streaming: true)
+        let now = ContinuousClock.now
+        _ = try queue.receive(.init(id: "a", answer: "part"), now: now)
+        _ = try queue.receive(.init(id: "b", answer: "done", final: true), now: now)
+        let parts = try queue.receive(.init(id: "a", answer: "late"), now: now.advanced(by: .seconds(15)))
+        #expect(parts.map(\.answer) == ["part", "done"])
+    }
+
     @Test func timeoutDrainsTheEarlierAnswerAndDropsAnUnansweredQuestion() throws {
         var queue = HintBuffer(streaming: true)
         let now = ContinuousClock.now

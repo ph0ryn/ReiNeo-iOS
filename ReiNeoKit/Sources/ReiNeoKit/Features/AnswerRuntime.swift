@@ -9,7 +9,7 @@ final class AnswerSession {
     var audio: AudioSession?
     var replacing: AudioSession?
     var hints: HintBuffer
-    var timeout: Task<Void, Never>?
+    let timeout = SessionDeadline()
     var sequence: Int?
     var segment: String?
     var userPaused = false
@@ -47,7 +47,6 @@ extension GlassesRuntime {
         guard let peer = device?.peer.id else { return }
         let session = AnswerSession(id, peer: peer, link: link, start: origin, streaming: state.info.streamsAnswers)
         answers = session
-        state.answers.id = id
         state.answers.issue = nil
         if audio?.owner?.feature == .captions || Self.answerConfirmations.contains(code) {
             let reason = Self.answerConfirmations.contains(code) ? code : 33
@@ -66,7 +65,7 @@ extension GlassesRuntime {
 
     private func promptAnswerSwitch(_ session: AnswerSession) {
         session.replacing = audio?.owner
-        state.answers.replacesTranslation = session.replacing?.feature == .captions
+        state.answers.confirmation = AnswerConfirmation(replacesTranslation: session.replacing?.feature == .captions)
         state.answers.phase = .confirming
         expireAnswers(session, after: .seconds(20))
     }
@@ -77,11 +76,12 @@ extension GlassesRuntime {
         expireAnswers(session, after: .seconds(10))
     }
 
-    public func confirmAnswers(_ accepted: Bool) {
-        confirmAnswers(accepted, fromPhone: true)
+    public func confirmAnswers(_ accepted: Bool, id: UUID) {
+        guard state.answers.confirmation?.id == id else { return }
+        confirmAnswers(accepted)
     }
 
-    private func confirmAnswers(_ accepted: Bool, fromPhone: Bool) {
+    func confirmAnswers(_ accepted: Bool, fromPhone: Bool = true) {
         guard let session = answers, state.answers.phase == .confirming else { return }
         guard accepted, session.replacing == audio?.owner else {
             if (fromPhone || accepted) && session.start != .phone {
@@ -90,7 +90,7 @@ extension GlassesRuntime {
             endAnswers(reason: nil)
             return
         }
-        state.answers.replacesTranslation = false
+        state.answers.confirmation = nil
         if session.start == .phone {
             requestAnswers(session)
         } else {
@@ -102,14 +102,12 @@ extension GlassesRuntime {
 
     private func expireAnswers(_ session: AnswerSession, after delay: Duration) {
         let id = session.id
-        session.timeout?.cancel()
-        session.timeout = Task { [weak self] in
-            do { try await Task.sleep(for: delay) } catch { return }
+        session.timeout.arm(after: delay) { [weak self] in
             await self?.answerTimeout(id)
         }
     }
 
-    private func answerTimeout(_ id: String) {
+    func answerTimeout(_ id: String) {
         guard !Task.isCancelled, answers?.id == id else { return }
         if state.answers.phase == .confirming {
             confirmAnswers(false)
@@ -196,14 +194,12 @@ extension GlassesRuntime {
             session.audio = start.session
             session.replacing = nil
             replacedAudio(start.ended)
-            session.timeout?.cancel()
+            session.timeout.cancel()
             if paused {
                 state.answers.phase = .paused
                 audio.pause(start.session)
             } else {
-                state.answers.phase = .connecting
-                startVoice(answerPlan, for: start.session)
-                expireAnswers(session, after: .seconds(20))
+                connectAnswers(session, start.session)
             }
         } catch {
             endAnswers(reason: 2)
@@ -211,12 +207,19 @@ extension GlassesRuntime {
         }
     }
 
+    func connectAnswers(_ session: AnswerSession, _ key: AudioSession) {
+        state.answers.phase = .connecting
+        startVoice(answerPlan, for: key)
+        expireAnswers(session, after: .seconds(20))
+    }
+
     func answerEvent(_ event: VoiceEvent, _ key: AudioSession) {
         guard let session = answers, session.audio == key else { return }
         switch event {
         case .ready:
-            session.timeout?.cancel()
+            session.timeout.cancel()
             session.hints = HintBuffer(streaming: state.info.streamsAnswers)
+            session.segment = nil
             let settings = state.answers.settings
             if !session.started && session.start == .confirm {
                 sendSpeech(23, on: session.link, try AnswerWire.confirm(session.id, accepted: true))
@@ -234,20 +237,40 @@ extension GlassesRuntime {
             log("Conversation Assist started listening")
         case .hint(let hint):
             do {
-                for part in try session.hints.receive(hint) {
-                    sendSpeech(23, on: session.link, try AnswerWire.text(session.id, part))
-                    if part.segment != nil && session.segment == part.segment {
-                        state.answers.answer += part.answer
-                    } else {
-                        state.answers.question = part.question
-                        state.answers.answer = part.answer
-                        session.segment = part.segment
-                    }
-                }
+                displayAnswers(try session.hints.receive(hint), session, key)
             } catch { failVoice(key, "Conversation Assist returned an invalid answer.") }
         case .finished: endAnswers(reason: 2)
         default: break
         }
+    }
+
+    private func displayAnswers(_ parts: [AnswerPart], _ session: AnswerSession, _ key: AudioSession) {
+        for part in parts {
+            sendSpeech(23, on: session.link, try AnswerWire.text(session.id, part))
+            if part.segment != nil && session.segment == part.segment {
+                state.answers.answer += part.answer
+            } else {
+                state.answers.question = part.question
+                state.answers.answer = part.answer
+                session.segment = part.segment
+            }
+        }
+        guard let deadline = session.hints.deadline else {
+            session.timeout.cancel()
+            return
+        }
+        if session.timeout.end != deadline {
+            session.timeout.arm(at: deadline) { [weak self] in
+                await self?.drainAnswers(key)
+            }
+        }
+    }
+
+    private func drainAnswers(_ key: AudioSession) {
+        guard !Task.isCancelled, let session = answers, session.audio == key, state.answers.phase == .listening
+        else { return }
+        displayAnswers(session.hints.drain(now: .now), session, key)
+        publish()
     }
 
     public func pauseAnswers() { pauseAnswers(fromPhone: true) }
@@ -256,7 +279,7 @@ extension GlassesRuntime {
         guard let session = answers, let key = session.audio, session.started,
             state.answers.phase != .paused
         else { return }
-        session.timeout?.cancel()
+        session.timeout.cancel()
         session.userPaused = fromPhone
         cancelVoice(.answers)
         audio?.pause(key)
@@ -275,9 +298,7 @@ extension GlassesRuntime {
         session.sendResume = fromPhone
         session.sequence = nil
         audio?.resume(key)
-        state.answers.phase = .connecting
-        startVoice(answerPlan, for: key)
-        expireAnswers(session, after: .seconds(20))
+        connectAnswers(session, key)
         publish()
     }
 
@@ -287,16 +308,15 @@ extension GlassesRuntime {
 
     func endAnswers(reason: Int?) {
         guard let session = answers else { return }
-        session.timeout?.cancel()
+        session.timeout.cancel()
         cancelVoice(.answers)
         if let key = session.audio { audio?.end(key) }
         if let reason, device?.peer.id == session.peer, state.answers.phase != .checkingSession {
             sendSpeech(23, on: session.link, try CaptionWire.control(session.id, reason: reason))
         }
         answers = nil
-        state.answers.id = nil
         state.answers.phase = .idle
-        state.answers.replacesTranslation = false
+        state.answers.confirmation = nil
         state.answers.question = ""
         state.answers.answer = ""
         log("Conversation Assist ended")
@@ -305,7 +325,7 @@ extension GlassesRuntime {
 
     func disconnectAnswers() {
         guard let session = answers else { return }
-        session.timeout?.cancel()
+        session.timeout.cancel()
         guard session.started else {
             endAnswers(reason: nil)
             return

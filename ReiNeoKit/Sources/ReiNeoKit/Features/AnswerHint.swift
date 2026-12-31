@@ -37,13 +37,15 @@ struct HintBuffer {
         let segment: String
         var question = ""
         var answer = ""
-        var updated: ContinuousClock.Instant
+        var expires: ContinuousClock.Instant
         var sent = false
         var final = false
     }
     let streaming: Bool
     private var pending: [Pending] = []
     private var completed: [String] = []
+
+    var deadline: ContinuousClock.Instant? { pending.first?.expires }
 
     init(streaming: Bool) { self.streaming = streaming }
 
@@ -54,22 +56,30 @@ struct HintBuffer {
             guard !hint.question.isEmpty || !hint.answer.isEmpty else { return [] }
             return [AnswerPart(question: hint.question, answer: hint.answer, segment: nil, final: hint.final)]
         }
-        guard hint.id.isEmpty || !completed.contains(hint.id) else { return [] }
+        // Expire the previous turn before a late delta can extend its lifetime.
+        var parts: [AnswerPart] = []
+        if let deadline, now >= deadline { parts = drain(now: now) }
+        guard hint.id.isEmpty || !completed.contains(hint.id) else { return parts }
+        let expires = now.advanced(by: .seconds(15))
         if !pending.contains(where: { $0.id == hint.id }) {
             guard pending.count < 64 else { throw WireError.tooLarge }
-            pending.append(Pending(id: hint.id, segment: hint.id.isEmpty ? UUID().compact : hint.id, updated: now))
+            pending.append(Pending(id: hint.id, segment: hint.id.isEmpty ? UUID().compact : hint.id, expires: expires))
         }
-        guard let index = pending.firstIndex(where: { $0.id == hint.id }), !pending[index].final else { return [] }
+        guard let index = pending.firstIndex(where: { $0.id == hint.id }),
+            !pending[index].final, now < pending[index].expires
+        else { return parts }
         if !hint.question.isEmpty, !pending[index].sent { pending[index].question = hint.question }
         guard pending[index].answer.utf8.count + hint.answer.utf8.count <= 65536 else { throw WireError.tooLarge }
         pending[index].answer += hint.answer
         pending[index].final = hint.final
-        pending[index].updated = now
+        pending[index].expires = expires
+        return parts + drain(now: now)
+    }
 
+    mutating func drain(now: ContinuousClock.Instant) -> [AnswerPart] {
         var result: [AnswerPart] = []
         while let head = pending.first {
-            let interrupted = !head.final && now - head.updated >= .seconds(15)
-            let flush = head.final || interrupted
+            let flush = head.final || now >= head.expires
             var answer = head.answer.unicodeScalars[...]
             var sent = head.sent
             while !answer.isEmpty {
