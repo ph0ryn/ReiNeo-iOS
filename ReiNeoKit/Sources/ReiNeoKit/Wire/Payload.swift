@@ -24,34 +24,14 @@ enum Payload: Equatable, Sendable {
         default: self = .opaque(bus, bytes)
         }
     }
-
-    var bus: UInt8 {
-        switch self {
-        case .capabilities: 6
-        case .message(let bus, _), .transfer(let bus, _), .opaque(let bus, _): bus
-        case .pairing: 16
-        case .developer: 26
-        case .muse: 28
-        }
-    }
-
-    func encoded() throws -> Data {
-        switch self {
-        case .capabilities(let value): try value.encoded()
-        case .message(_, let message): message.encoded
-        case .pairing(let items): Data(items.flatMap(\.encoded))
-        case .transfer(_, let packet): try packet.encoded()
-        case .developer(let record): try record.encoded()
-        case .muse(let message): try message.encoded()
-        case .opaque(_, let data): data
-        }
-    }
 }
 
 enum CapabilityPacket: Equatable, Sendable {
     case query
     case response(String, [String: String])
     case update([String: String])
+
+    static let queryBytes = Data(#"{"type":1}"#.utf8)
 
     private struct Body: Codable {
         var type: Int
@@ -98,12 +78,14 @@ enum CapabilityPacket: Equatable, Sendable {
     }
 
     func encoded() throws -> Data {
-        let value: Body =
-            switch self {
-            case .query: Body(type: 1)
-            case .response(let result, let data): Body(type: 2, ret: result, capabilities: try Self.checked(data))
-            case .update(let data): Body(type: 3, capabilities: try Self.checked(data))
-            }
+        let value: Body
+        switch self {
+        case .query: return Self.queryBytes
+        case .response(let result, let data):
+            value = Body(type: 2, ret: result, capabilities: try Self.checked(data))
+        case .update(let data):
+            value = Body(type: 3, capabilities: try Self.checked(data))
+        }
         let data = try JSONEncoder().encode(value)
         guard data.count <= 8192 else { throw WireError.tooLarge }
         return data

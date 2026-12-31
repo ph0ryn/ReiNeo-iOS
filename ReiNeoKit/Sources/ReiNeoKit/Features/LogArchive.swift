@@ -32,7 +32,7 @@ enum LogArchive {
         let blockSize = 1 << (16 + 2 * Int((descriptor >> 4) - 4))
         var expected: UInt64?
         if flags & 8 != 0 {
-            let size = try buffer.littleEndian(UInt64.self)
+            let size = try buffer.little(UInt64.self)
             guard size <= limit else { throw WireError.tooLarge }
             expected = size
         }
@@ -40,13 +40,13 @@ enum LogArchive {
         guard buffer.popFirst() == checksum else { throw WireError.checksum }
         var scratch = Data(count: min(blockSize, limit) + 1)
         while true {
-            let size = try buffer.littleEndian(UInt32.self)
+            let size = try buffer.little(UInt32.self)
             if size == 0 { break }
             let length = Int(size & 0x7fff_ffff)
             guard length <= blockSize else { throw WireError.tooLarge }
             let block = try buffer.take(length)
             if flags & 0x10 != 0 {
-                guard try buffer.littleEndian(UInt32.self) == xxh32(block) else { throw WireError.checksum }
+                guard try buffer.little(UInt32.self) == xxh32(block) else { throw WireError.checksum }
             }
             if size & 0x8000_0000 != 0 {
                 guard block.count <= limit - result.count else { throw WireError.tooLarge }
@@ -67,7 +67,7 @@ enum LogArchive {
             }
         }
         if flags & 4 != 0 {
-            guard try buffer.littleEndian(UInt32.self) == xxh32(result) else { throw WireError.checksum }
+            guard try buffer.little(UInt32.self) == xxh32(result) else { throw WireError.checksum }
         }
         guard expected == nil || expected == UInt64(result.count) else { throw WireError.malformed }
         return result
@@ -114,12 +114,5 @@ enum LogArchive {
             result = (result ^ (result >> 13)) &* p3
             return result ^ (result >> 16)
         }
-    }
-}
-
-extension Data {
-    fileprivate mutating func littleEndian<T: FixedWidthInteger>(_ type: T.Type) throws -> T {
-        let bytes = try take(MemoryLayout<T>.size)
-        return T(littleEndian: bytes.withUnsafeBytes { $0.loadUnaligned(as: T.self) })
     }
 }

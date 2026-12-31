@@ -5,14 +5,20 @@ import Testing
 struct ProtocolTests {
     @Test func businessPayloadFormatsStayDistinct() throws {
         let plain = Data(#"{"type":1}"#.utf8)
+        #expect(CapabilityPacket.queryBytes == plain)
+        #expect(try CapabilityPacket.query.encoded() == plain)
         #expect(try Payload(bus: 6, bytes: plain) == .capabilities(.query))
         #expect(try Payload(bus: 16, bytes: Data([31,0,1,2])) == .pairing([TLV(31,[2])]))
         #expect(try Payload(bus: 28, bytes: Data([3,1,0,1])) == .muse(.readyAck))
         let bytes = Message(type: 3, data: Data([8,9])).encoded
         for bus: UInt8 in [9,11,13,14,15,19,20,21,22,23,25,27,29,32] {
-            let message = try Payload(bus: bus, bytes: bytes)
-            #expect(message == .message(bus, Message(type: 3, data: Data([8,9]))))
-            #expect(try message.encoded() == bytes)
+            guard case .message(let receivedBus, let message) = try Payload(bus: bus, bytes: bytes) else {
+                Issue.record("Expected a message on bus \(bus)")
+                continue
+            }
+            #expect(receivedBus == bus)
+            #expect(message == Message(type: 3, data: Data([8,9])))
+            #expect(message.encoded == bytes)
         }
         for bus: UInt8 in [0,1,2,3,4,5,7,8,10,12,24,30,31,33,99] {
             #expect(try Payload(bus: bus, bytes: bytes) == .opaque(bus, bytes))
@@ -86,4 +92,20 @@ struct ProtocolTests {
         #expect(throws: WireError.self) { try Muse(bytes.dropLast()) }
     }
     #expect(throws: WireError.self) { try Muse.token("bad").encoded() }
+}
+
+extension SLPRecord {
+    func split(maximum: Int, identity: UInt32) throws -> [SLPRecord] {
+        try validate()
+        guard fragment == nil else { throw WireError.malformed }
+        if encodedSize <= maximum { return [self] }
+        guard maximum > 44 else { throw WireError.tooLarge }
+        let count = maximum - 44
+        return stride(from: 0, to: body.count, by: count).map { offset in
+            var part = self
+            part.fragment = Fragment(identity: identity, total: UInt32(body.count), offset: UInt32(offset))
+            part.body = Data(body.dropFirst(offset).prefix(count))
+            return part
+        }
+    }
 }

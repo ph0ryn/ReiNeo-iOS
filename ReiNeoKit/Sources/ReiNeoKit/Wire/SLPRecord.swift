@@ -48,20 +48,6 @@ struct SLPRecord: Equatable, Sendable {
         bytes.append(body)
         return bytes
     }
-
-    func split(maximum: Int, identity: UInt32) throws -> [SLPRecord] {
-        try validate()
-        guard fragment == nil else { throw WireError.malformed }
-        if encodedSize <= maximum { return [self] }
-        guard maximum > 44 else { throw WireError.tooLarge }
-        let count = maximum - 44
-        return stride(from: 0, to: body.count, by: count).map { offset in
-            var part = self
-            part.fragment = Fragment(identity: identity, total: UInt32(body.count), offset: UInt32(offset))
-            part.body = Data(body.dropFirst(offset).prefix(count))
-            return part
-        }
-    }
 }
 
 extension SLPRecord {
