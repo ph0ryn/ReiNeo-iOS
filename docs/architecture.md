@@ -237,11 +237,13 @@ Life Log をオンにするときは、バス 15 の `life_log_guide` の受領�
 
 iOS の管理対象になった機器は、起動時に許可済みの一覧と照合し、実行中も削除を監視する。許可を取り消した機器の登録は Keychain に残し、通信を止める。再認可には同じ機器の選択と登録先の照合が必要になる。 iOS が許可を確定してからアプリが記録するまでの間に中断されると、既に許可されたグラスが新規候補に出ないことがある。利用者が `Finish Setup` を選び、許可済みの識別子、本体の登録先、iOS の最新の許可を照合するまで通常の通信を保留する。
 
+新規選択時だけ [confirmAuthorization](https://developer.apple.com/documentation/accessorysetupkit/aspickerdisplayitem/setupoptions-swift.struct/confirmauthorization) を指定する。初回のペアリングと再ペアリングでは、BLE 通知を購読してバス 16 の認証を済ませてから、保護された特性への書き込みで iOS にペアリングを要求する。書き込み後に登録先を照合し、同じ機器がまだ未登録（`pairState=0`）か新規登録を許可した状態なら、接続の制限時間 60 秒以内に 250 ミリ秒間隔で最大 20 回読み直す。通常の再接続では認証後すぐに登録先を照合する。
+
 グラス用の端末識別子（6 バイト）は、初回のペアリングで乱数から生成し、グラスに送る前にこの iPhone の Keychain に保存する。機器登録やクラウド用の識別子とは別の項目にし、設定の中断や登録の解除後も残す。旧版の確定済み登録があれば、その識別子を引き継ぐ。読み出しや保存に失敗した場合や、保存済みの値が一致しない場合は接続を中止する。
 
 グラスが登録済み（`pairState=2`）でも、新規登録の許可（`allowNewAccountBind=1`）があればペアリングモードとして扱う。利用者が機器を選んだ場合だけ、この iPhone の端末識別子で初回と同じペアリングを行う。グラスが報告した以前の登録先は端末識別子に使わない。許可フラグだけでは登録完了とせず、認証後に同じ機器から通常の登録済み状態と端末識別子の一致を読み取る。
 
-端末識別子だけでは自動接続しない。利用者が選んだグラスが登録済みの場合、本体の登録先がこの端末識別子と一致するときだけ再接続の手順で認証する。グラスが提示した機器情報と認証応答を確認し、登録先を再読み出しして照合する。iOS が追加の認可を求める場合は [finishAuthorization](https://developer.apple.com/documentation/accessorysetupkit/asaccessorysession/finishauthorization(for:settings:completionhandler:)) の成功も待つ。照合と必要な認可が済んでから登録情報を Keychain に保存する。待機中の接続は機能、MFi、Mac に渡さない。旧バージョンが残した未確定の登録は起動時に削除する。
+端末識別子だけでは自動接続しない。利用者が選んだグラスが登録済みの場合、本体の登録先がこの端末識別子と一致するときだけ再接続の手順で認証する。iOS が追加の認可を求める場合は [finishAuthorization](https://developer.apple.com/documentation/accessorysetupkit/asaccessorysession/finishauthorization(for:settings:completionhandler:)) の成功も待つ。照合と必要な認可が済んでから登録情報を Keychain に保存する。待機中の接続は機能、MFi、Mac に渡さない。旧バージョンが残した未確定の登録は起動時に削除する。
 
 「Unlink Glasses」は登録済みグラスの BLE 接続を認証した後だけ表示する。確定時には、確認画面を開いたときの機器と接続を照合する。通常通知の転送をオフにする要求に続けて、バス 16 で受領確認付きの `0x14`（値なし）を送る。同じ接続の `0x15` または `0x17`（値が 1 バイトの `0`）を最長 2 秒待つ。通信 ACK だけでは解除を確認できない。
 

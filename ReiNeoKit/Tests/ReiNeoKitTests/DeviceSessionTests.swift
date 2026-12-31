@@ -44,7 +44,7 @@ struct DeviceSessionTests {
     let address = Data([2, 3, 4, 5, 6, 7])
     let client = Data([2, 4, 6, 8, 10, 12])
 
-    @Test func firstPairingSavesOnlyTheClientBeforeBonding() throws {
+    @Test func firstPairingSubscribesWithOnlyAnInMemoryRegistration() throws {
         let session = DeviceSession(peer: peer, saved: nil, selected: true)
         #expect(session.stepDescription == "checking pairing status")
         #expect(!TraceCapture.sensitive(session.stepDescription))
@@ -53,10 +53,7 @@ struct DeviceSessionTests {
         #expect(saved.address == address)
         #expect(saved.client.count == 6)
         #expect(!saved.confirmed)
-        #expect(actions == [.saveClient(saved.client), .bond])
-        #expect(session.stepDescription == "waiting for Bluetooth pairing")
-        #expect(!TraceCapture.sensitive(session.stepDescription))
-        #expect(try session.accept(.bonded) == [.subscribe])
+        #expect(actions == [.saveClient(saved.client), .subscribe])
         #expect(session.stepDescription == "subscribing to BLE notifications")
         #expect(!TraceCapture.sensitive(session.stepDescription))
         #expect(!session.isReady)
@@ -67,11 +64,10 @@ struct DeviceSessionTests {
         let session = DeviceSession(peer: peer, saved: nil, selected: true,
             requiresAuthorization: requiresAuthorization, pairingClient: client)
         let previous = Data(repeating: flags == 0 ? 0 : 9, count: 6)
-        #expect(try session.accept(.status(address + [flags] + previous)) == [.bond])
+        #expect(try session.accept(.status(address + [flags] + previous)) == [.subscribe])
         var saved = try #require(session.registration)
         #expect(saved.client == client)
         #expect(!saved.confirmed)
-        _ = try session.accept(.bonded)
         let hello = try session.accept(.subscribed)
         let ignored = try Frame(number: 19, bus: 16, payload: TLV(0x17, [2]).encoded).encode()
         #expect(try session.accept(.bytes(.ble, ignored)) == [.diagnostic("Ignored bus 16 tag 0x17")])
@@ -101,10 +97,15 @@ struct DeviceSessionTests {
         }
         #expect(session.delivery.pending == 0)
         let proof = try session.accept(.bytes(.ble, confirmation(saved.client)))
-        #expect(proof == [.diagnostic("Handshake received 0x19"), .readStatus])
+        #expect(proof == [.diagnostic("Handshake received 0x19"), .bond])
+        #expect(session.stepDescription == "waiting for Bluetooth pairing")
+        #expect(!TraceCapture.sensitive(session.stepDescription))
+        #expect(try session.accept(.bonded) == [.readStatus])
         #expect(session.stepDescription == "verifying registration")
         #expect(!TraceCapture.sensitive(session.stepDescription))
+        #expect(try session.accept(.status(address + [flags] + previous)) == [.retryReadStatus])
         #expect(session.registration == saved)
+        #expect(!session.isReady)
         let incoming = Frame(number: 21, bus: 19, payload: Message(type: 1).encoded)
         #expect(try session.accept(.bytes(.ble, incoming.encode())).isEmpty)
         saved.confirmed = true
@@ -133,6 +134,63 @@ struct DeviceSessionTests {
         let digest = SHA256.hash(data: nonce + client + address + salt)
         let proof = TLV(0x19, TLV(16, nonce).encoded + TLV(17, digest).encoded)
         return try Frame(number: 5, bus: 16, payload: proof.encoded).encode()
+    }
+
+    @Test func certificatePairingWaitsForTheMatchingSessionBeforeBonding() throws {
+        let identity = AppIdentity(certificate: Data([1, 2, 3]), privateKey: P256.Signing.PrivateKey())
+        let session = DeviceSession(peer: peer, saved: nil, selected: true, identity: identity, pairingClient: client)
+        #expect(try session.accept(.status(address + [0] + Data(count: 6))) == [.subscribe])
+        #expect(try session.accept(.subscribed).last == .diagnostic("Handshake sent 0x11"))
+        let id = Data([1, 2, 3, 4])
+        let fields = [TLV(17, address), TLV(20, "XYZ".utf8), TLV(28, Data(count: 16)), TLV(29, id)]
+        let challenge = TLV(0x11, fields.flatMap(\.encoded))
+        let frame = Frame(number: 1, bus: 16, payload: challenge.encoded)
+        #expect(try session.accept(.bytes(.ble, frame.encode())).last == .diagnostic("Handshake sent 0x20"))
+        func reply(_ sessionID: Data) throws -> DeviceSession.Input {
+            let result = TLV(0x21, TLV(16, [0]).encoded + TLV(17, sessionID).encoded)
+            return .bytes(.ble, try Frame(number: 2, bus: 16, payload: result.encoded).encode())
+        }
+        #expect(try session.accept(reply(Data(count: 4))) == [.diagnostic("Handshake received 0x21")])
+        #expect(try session.accept(reply(id)) == [.diagnostic("Handshake received 0x21"), .bond])
+        #expect(try session.accept(.bonded) == [.readStatus])
+    }
+
+    private func verifyingSession(firstPairing: Bool = true) throws -> DeviceSession {
+        let saved = Registration(id: peer.id, name: peer.name, address: address, client: client, confirmed: true)
+        let session = DeviceSession(peer: peer, saved: saved, selected: true)
+        let initial = address + [firstPairing ? 0 : 2] + client
+        #expect(try session.accept(.status(initial)) == [.subscribe])
+        _ = try session.accept(.subscribed)
+        let identity = TLV(0x11, TLV(17, address).encoded)
+        _ = try session.accept(.bytes(.ble, Frame(number: 1, bus: 16, payload: identity.encoded).encode()))
+        let proof = try session.accept(.bytes(.ble, confirmation(client)))
+        #expect(proof == [.diagnostic("Handshake received 0x19"), firstPairing ? .bond : .readStatus])
+        if firstPairing { #expect(try session.accept(.bonded) == [.readStatus]) }
+        return session
+    }
+
+    @Test func initialReadbackBoundsRetriesAndRejectsMismatchedRegistrations() throws {
+        let session = try verifyingSession()
+        let pending = DeviceSession.Input.status(address + [0] + Data(count: 6))
+        for _ in 0..<20 {
+            #expect(try session.accept(pending) == [.retryReadStatus])
+            #expect(!session.isReady)
+            #expect(session.registration?.confirmed == false)
+        }
+        #expect(throws: PairingError.authenticationFailed) { try session.accept(pending) }
+        #expect(!session.isReady)
+        #expect(throws: PairingError.differentOwner) {
+            try verifyingSession().accept(.status(address + [2] + address))
+        }
+        #expect(throws: PairingError.differentGlasses) {
+            try verifyingSession().accept(.status(client + [0] + client))
+        }
+        #expect(throws: PairingError.unexpectedState) {
+            try verifyingSession().accept(.status(address + [1] + client))
+        }
+        #expect(throws: PairingError.registrationLost) {
+            try verifyingSession(firstPairing: false).accept(pending)
+        }
     }
 
     @Test func earlyMessagesAreAcknowledgedButOnlyDeliveredAfterVerification() throws {

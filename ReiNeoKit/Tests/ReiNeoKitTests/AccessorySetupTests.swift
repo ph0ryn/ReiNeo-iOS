@@ -41,22 +41,11 @@ struct AccessorySetupTests {
         if let message { #expect(!TraceCapture.sensitive(message)) }
     }
 
-    enum Stage: CaseIterable { case bonding, authenticating, verifying, authorizing }
+    enum Stage: CaseIterable { case authenticating, bonding, verifying, authorizing }
 
-    @Test(arguments: Stage.allCases)
-    func failedFirstPairingLeavesNoRegistration(_ stage: Stage) async throws {
-        let g = ConnectedGlasses(runtime: GlassesRuntime(voice: SpeechService().client,
-            savePairingClient: { _ in },
-            saveRegistration: { _ in Issue.record("Saved an unfinished pairing") }))
+    private func startPairing(_ g: ConnectedGlasses, through stage: Stage) async throws {
         let fixture = DeviceSessionTests()
         let address = fixture.address
-        let setup = Task {
-            try await g.runtime.setUpAccessory(id: g.peer.id, name: g.peer.name) { verified in
-                #expect(verified == address)
-                throw CancellationError()
-            }
-        }
-        defer { setup.cancel() }
         var output = g.runtime.output.makeAsyncIterator()
         guard case .connect = await output.next() else {
             Issue.record("Missing connection request")
@@ -64,16 +53,29 @@ struct AccessorySetupTests {
         }
         await g.runtime.handle(.opened(g.id, g.peer))
         await g.input(.status(address + [0] + Data(count: 6)))
-        if stage != .bonding {
-            await g.input(.bonded)
-            await g.input(.subscribed)
+        await g.input(.subscribed)
+        if stage == .authenticating { return }
+        let client = try #require(await g.runtime.pairingClient)
+        try await g.receive(16, TLV(0x11, TLV(17, address).encoded).encoded)
+        await g.input(.bytes(.ble, try fixture.confirmation(client)))
+        if stage == .bonding { return }
+        await g.input(.bonded)
+        if stage == .authorizing { await g.input(.status(address + [2] + client)) }
+    }
+
+    @Test(arguments: Stage.allCases)
+    func failedFirstPairingLeavesNoRegistration(_ stage: Stage) async throws {
+        let g = ConnectedGlasses(runtime: GlassesRuntime(voice: SpeechService().client,
+            savePairingClient: { _ in },
+            saveRegistration: { _ in Issue.record("Saved an unfinished pairing") }))
+        let setup = Task {
+            try await g.runtime.setUpAccessory(id: g.peer.id, name: g.peer.name) { verified in
+                #expect(verified == DeviceSessionTests().address)
+                throw CancellationError()
+            }
         }
-        if stage == .verifying || stage == .authorizing {
-            let client = try #require(await g.runtime.pairingClient)
-            try await g.receive(16, TLV(0x11, TLV(17, address).encoded).encoded)
-            await g.input(.bytes(.ble, try fixture.confirmation(client)))
-            if stage == .authorizing { await g.input(.status(address + [2] + client)) }
-        }
+        defer { setup.cancel() }
+        try await startPairing(g, through: stage)
         if stage == .authorizing {
             await #expect(throws: CancellationError.self) { try await setup.value }
         } else {
@@ -82,6 +84,60 @@ struct AccessorySetupTests {
         }
         #expect(await g.runtime.registeredPeer == nil)
         #expect(await g.runtime.state.connection == .unpaired)
+    }
+
+    enum Readback: CaseIterable { case registered, cancelled, disconnected, replaced, timedOut, readError }
+
+    @Test(arguments: Readback.allCases)
+    func pendingRegistrationReadIsBoundToTheCurrentSetup(_ result: Readback) async throws {
+        let suite = "ReiNeoTests.Pairing." + UUID().uuidString
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let g = ConnectedGlasses(runtime: GlassesRuntime(voice: SpeechService().client,
+            defaults: try #require(UserDefaults(suiteName: suite)),
+            savePairingClient: { _ in },
+            saveRegistration: { record in #expect(result == .registered && record.confirmed) }))
+        let address = DeviceSessionTests().address
+        let setup = Task {
+            try await g.runtime.setUpAccessory(id: g.peer.id, name: g.peer.name) { verified in
+                #expect(result == .registered && verified == address)
+            }
+        }
+        defer { setup.cancel() }
+        try await startPairing(g, through: .verifying)
+        let client = try #require(await g.runtime.pairingClient)
+        await g.input(.status(address + [0] + Data(count: 6)))
+        #expect(await g.runtime.registeredPeer == nil)
+        #expect(await !g.runtime.state.connection.ready)
+        switch result {
+        case .cancelled: setup.cancel()
+        case .disconnected: await g.runtime.handle(.closed(g.id, "Disconnected"))
+        case .replaced: await g.runtime.handle(.opened(UUID(), g.peer))
+        case .timedOut: await g.runtime.expire(g.id)
+        case .readError: await g.runtime.handle(.problem(g.id, "Bluetooth read failed"))
+        case .registered: break
+        }
+        if result == .cancelled {
+            await #expect(throws: CancellationError.self) { try await setup.value }
+        } else if result != .registered {
+            await #expect(throws: SetupFailure.self) { try await setup.value }
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        await g.runtime.request(.stopScan)
+        var reads: [UUID] = []
+        for await command in g.runtime.output {
+            if case .stopScan = command { break }
+            if case .read(let id) = command { reads.append(id) }
+        }
+        if result == .registered {
+            #expect(reads == [g.id, g.id])
+            await g.input(.status(address + [2] + client))
+            #expect(try await setup.value == address)
+            #expect(await g.runtime.state.connection.ready)
+        } else {
+            #expect(reads == [g.id])
+            #expect(await g.runtime.registeredPeer == nil)
+            #expect(await g.runtime.state.connection == .unpaired)
+        }
     }
 
     enum Failure: CaseIterable { case owner, timeout, disconnect, radio, failed, unexpectedState }

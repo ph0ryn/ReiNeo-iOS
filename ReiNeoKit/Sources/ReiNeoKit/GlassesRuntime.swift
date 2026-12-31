@@ -34,6 +34,7 @@ public actor GlassesRuntime {
     private var requiresSystemAuthorization = false
     private var resumeAfterSearch = false
     private var deadline: Task<Void, Never>?
+    private var registrationRetry: Task<Void, Never>?
     private var deliveryCheck: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
     private var retryDelay = 2
@@ -596,6 +597,10 @@ public actor GlassesRuntime {
             fail(issue, retry: true)
         case .input(let id, let input):
             guard let device, device.id == id else { return }
+            if case .status = input {
+                registrationRetry?.cancel()
+                registrationRetry = nil
+            }
             if case .bytes(.mfi, _) = input {
                 guard case .connected = state.accessory else { return }
             }
@@ -675,6 +680,11 @@ public actor GlassesRuntime {
         case .readStatus:
             log("Proof verified. Checking registration")
             request(.read(id))
+        case .retryReadStatus:
+            registrationRetry = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                await self?.retryRegistrationRead(id)
+            }
         case .needsAuthorization:
             armDeadline(id: id, seconds: 30)
             log("Registration verified. Waiting for iOS approval")
@@ -740,6 +750,11 @@ public actor GlassesRuntime {
             log("No transport acknowledgment for \(count) message(s)")
             publish()
         }
+    }
+
+    private func retryRegistrationRead(_ id: UUID) {
+        guard !Task.isCancelled, device?.id == id else { return }
+        request(.read(id))
     }
 
     private func armDeadline(id: UUID, seconds: Int) {
@@ -824,6 +839,8 @@ public actor GlassesRuntime {
         state.toDos.items.removeAll()
         cancelRetry()
         deadline?.cancel()
+        registrationRetry?.cancel()
+        registrationRetry = nil
         initialSync?.cancel()
         if state.pendingChange != nil {
             finishVerification()

@@ -244,6 +244,7 @@ final class GlassesSetup {
             item = existing
         } else {
             item = ASPickerDisplayItem(name: "RayNeo iO", productImage: icon, descriptor: descriptor)
+            item.setupOptions = [.confirmAuthorization]
         }
         session.showPicker(for: [item]) { [weak self] error in
             guard let error else { return }

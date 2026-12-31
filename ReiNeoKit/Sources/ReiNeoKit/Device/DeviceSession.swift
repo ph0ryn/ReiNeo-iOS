@@ -32,7 +32,7 @@ final class DeviceSession {
         case diagnostic(String)
         case saveClient(Data)
         case save(Registration)
-        case bond, subscribe, readStatus, needsAuthorization, ready
+        case subscribe, bond, readStatus, retryReadStatus, needsAuthorization, ready
         case write(Link, Data)
         case deliver(Link, Frame)
         case rewindOverflow(Link, Frame)
@@ -42,7 +42,7 @@ final class DeviceSession {
     }
 
     private enum Step {
-        case checking, bonding, subscribing, authenticating, verifying, authorizing, ready
+        case checking, subscribing, authenticating, bonding, verifying, authorizing, ready
     }
 
     let id: UUID
@@ -55,6 +55,7 @@ final class DeviceSession {
     private var handshake: Handshake?
     private var step = Step.checking
     private var isFirstPairing = false
+    private var verificationRetries = 0
     private var decoders: [Link: FrameDecoder] = [:]
     private var next: UInt16 = 0
     var lastNumber: UInt16 { next }
@@ -176,12 +177,8 @@ final class DeviceSession {
                     id: peer.id, name: peer.name, address: status.address,
                     client: client, confirmed: false)
             }
-            step = isFirstPairing ? .bonding : .subscribing
-            return actions + [isFirstPairing ? .bond : .subscribe]
-
-        case (.bonding, .bonded):
             step = .subscribing
-            return [.subscribe]
+            return actions + [.subscribe]
 
         case (.subscribing, .subscribed):
             guard let registration else { throw PairingError.selectionRequired }
@@ -190,11 +187,19 @@ final class DeviceSession {
             step = .authenticating
             return try pairingRequest(exchange.hello(reconnecting: !isFirstPairing))
 
+        case (.bonding, .bonded):
+            step = .verifying
+            return [.readStatus]
+
         case (.verifying, .status(let bytes)):
             let status = try PairingStatus(bytes)
-            guard let record = registration,
-                try status.action(for: record, selected: false) == .authenticate
-            else { throw PairingError.authenticationFailed }
+            guard let record = registration else { throw PairingError.authenticationFailed }
+            // The pairing write can complete before the glasses publish the new owner.
+            if try status.action(for: record, selected: isFirstPairing) == .bond {
+                guard verificationRetries < 20 else { throw PairingError.authenticationFailed }
+                verificationRetries += 1
+                return [.retryReadStatus]
+            }
             if requiresAuthorization {
                 step = .authorizing
                 return [.needsAuthorization]
@@ -282,8 +287,9 @@ final class DeviceSession {
                     actions += try pairingRequest(reply)
                 }
                 if handshake?.authenticated == true {
-                    step = .verifying
-                    actions.append(.readStatus)
+                    // RNLink must start pairing before iOS completes the BLE bond for ANCS.
+                    step = isFirstPairing ? .bonding : .verifying
+                    actions.append(isFirstPairing ? .bond : .readStatus)
                 }
             }
         } else if isReady {
