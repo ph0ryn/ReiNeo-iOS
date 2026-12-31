@@ -1,11 +1,14 @@
 import Foundation
 import Network
+import SQLite3
 import Testing
 
 @testable import ReiNeoKit
 
 struct RelayServerTests {
     let key = Data(0..<32)
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    var file: URL { root.appending(path: "mac-link-v2.sqlite") }
 
     private func waitForRelaying(_ runtime: GlassesRuntime) async throws -> UInt16 {
         for await state in await runtime.updates() {
@@ -25,11 +28,123 @@ struct RelayServerTests {
         return try await socket.sendAndReceive(request, timeout: .seconds(5))
     }
 
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func liveAuthorizationRejectsLogsBeforeConfigureIsConsumed(revoke: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let runtime = GlassesRuntime()
+        let settings = try RelaySettings(key: key, logs: true)
+        let generation = await runtime.applyMac(settings)
+        let (stream, writer) = AsyncStream<RelayInput>.makeStream()
+        let service = RelayService(
+            runtime: runtime, file: file, environment: .loopback(),
+            isLogsAuthorized: { expected in await runtime.canShareLogs(generation: expected) })
+        let task = Task { await service.process(stream) }
+        defer {
+            writer.finish()
+            task.cancel()
+        }
+        writer.yield(.configure(generation, settings))
+        let port = try await waitForRelaying(runtime)
+        let request = RelayRequest(op: .logs(after: .now, limit: nil))
+        let first = try await clientSend(port: port, key: key, request: request)
+        guard case .logs = first.result else {
+            Issue.record("Expected authorized logs")
+            return
+        }
+
+        // Keep the new configuration out of the service stream to simulate a recorder backlog.
+        await runtime.applyMac(try RelaySettings(key: key, control: true, logs: !revoke))
+        let reply = try await clientSend(port: port, key: key, request: request)
+        guard case .error(.stale, _, nil) = reply.result else {
+            Issue.record("Expected stale authorization, got \(reply)")
+            return
+        }
+    }
+
+    @Test func unavailableConfigurationPreservesLogsAndCursor() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let before: JournalRead
+        do {
+            let journal = try TraceJournal(file: file)
+            try journal.append([TraceRecord(id: UUID(), time: .now, connection: nil, kind: .diagnostic)])
+            before = try journal.read(after: .oldest)
+        }
+        let runtime = GlassesRuntime()
+        let (stream, writer) = AsyncStream<RelayInput>.makeStream()
+        writer.yield(.configure(UUID(), nil))
+        writer.yield(.configure(UUID(), try RelaySettings(key: key, logs: true)))
+        writer.yield(.configure(UUID(), nil))
+        writer.finish()
+        await RelayService(runtime: runtime, file: file, environment: .loopback()).process(stream)
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        #expect(try TraceJournal(file: file).read(after: .oldest) == before)
+    }
+
+    @Test func failedWriteIsReportedAlongsideStoredStatistics() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let runtime = GlassesRuntime()
+        let (stream, writer) = AsyncStream<RelayInput>.makeStream()
+        await runtime.captureRelayInputs(writer)
+        await runtime.applyMac(try RelaySettings(key: key, logs: true))
+        let record = TraceRecord(id: UUID(), time: .now, connection: nil, kind: .deviceLog)
+        writer.yield(.deviceLogs([record]))
+        writer.yield(.deviceLogs([record]))
+        writer.yield(.refresh)
+        writer.finish()
+        await RelayService(runtime: runtime, file: file, environment: .loopback()).process(stream)
+        let mac = await runtime.state.mac
+        #expect(mac.logError != nil)
+        #expect(mac.stats.count == 1)
+    }
+
+    @Test func failedDeletePreservesStoredRowsAndReportsTheFailure() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let record = TraceRecord(id: UUID(), time: .now, connection: nil, kind: .deviceLog)
+        try TraceJournal(file: file).append([record])
+        var db: OpaquePointer?
+        try #require(sqlite3_open_v2(file.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK)
+        defer { sqlite3_close(db) }
+        let trigger = "CREATE TRIGGER reject_delete BEFORE DELETE ON trace BEGIN SELECT RAISE(ABORT, 'blocked'); END"
+        try #require(sqlite3_exec(db, trigger, nil, nil, nil) == SQLITE_OK)
+
+        let runtime = GlassesRuntime()
+        let (stream, writer) = AsyncStream<RelayInput>.makeStream()
+        await runtime.captureRelayInputs(writer)
+        await runtime.applyMac(nil)
+        writer.yield(.clearLogs)
+        writer.yield(.refresh)
+        writer.finish()
+        await RelayService(runtime: runtime, file: file, environment: .loopback()).process(stream)
+        let mac = await runtime.state.mac
+        #expect(mac.logError != nil)
+        #expect(mac.stats.count == 1)
+        #expect(try TraceJournal(file: file).statistics().count == 1)
+    }
+
+    @Test func gapBreaksPartialFramesAndPreservesSubsequentFrames() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let runtime = GlassesRuntime()
+        let id = UUID()
+        let frame = try Frame(number: 4, bus: 15, payload: GlassesSettingsTests().status.encoded).encode()
+        let (stream, writer) = AsyncStream<RelayInput>.makeStream()
+        writer.yield(.configure(UUID(), try RelaySettings(key: key, logs: true)))
+        writer.yield(.bytes(id, .ble, .received, frame.prefix(4), .now))
+        writer.yield(.gap(2))
+        writer.yield(.bytes(id, .ble, .received, Data(frame.dropFirst(4)), .now))
+        writer.yield(.bytes(id, .ble, .received, frame, .now))
+        writer.finish()
+        await RelayService(runtime: runtime, file: file, environment: .loopback()).process(stream)
+        guard case .page(let page) = try TraceJournal(file: file).read(after: .oldest) else {
+            Issue.record("Expected a page after the gap")
+            return
+        }
+        #expect(page.dropped == 2)
+        #expect(page.records.compactMap(\.record.bytes) == [frame])
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func serverServesLogsAndSendOverTLSPSKAndRejectsWrongKey() async throws {
-        let root = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: root) }
-        let file = root.appending(path: "mac-link-v2.sqlite")
 
         let glasses = ConnectedGlasses()
         try await glasses.connect()
@@ -119,9 +234,7 @@ struct RelayServerTests {
 
     @Test(.timeLimit(.minutes(1)))
     func disablingLogsRejectsLogsRequestWhileControlRemainsAvailable() async throws {
-        let root = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: root) }
-        let file = root.appending(path: "mac-link-v2.sqlite")
 
         let runtime = GlassesRuntime()
         let (stream, writer) = AsyncStream<RelayInput>.makeStream()
@@ -154,9 +267,7 @@ struct RelayServerTests {
 
     @Test(.timeLimit(.minutes(1)))
     func remoteEndpointFilterBlocksDisallowedPeers() async throws {
-        let root = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: root) }
-        let file = root.appending(path: "mac-link-v2.sqlite")
 
         let runtime = GlassesRuntime()
         let (stream, writer) = AsyncStream<RelayInput>.makeStream()
@@ -181,9 +292,7 @@ struct RelayServerTests {
 
     @Test(.timeLimit(.minutes(1)), arguments: [true, false])
     func splitFramesSurviveControlChangesOnlyWhileLogsStayOn(continuous: Bool) async throws {
-        let root = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: root) }
-        let file = root.appending(path: "mac-link-v2.sqlite")
 
         let runtime = GlassesRuntime()
         let id = UUID()
@@ -218,9 +327,7 @@ struct RelayServerTests {
 
     @Test(.timeLimit(.minutes(1)))
     func restartingServiceWithSameKeyPreservesExistingLogsAndGeneration() async throws {
-        let root = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: root) }
-        let file = root.appending(path: "mac-link-v2.sqlite")
         let settings = try RelaySettings(key: key, control: false, logs: true)
 
         let firstGeneration: UUID
@@ -268,5 +375,25 @@ struct RelayServerTests {
         }
         #expect(page.generation == firstGeneration)
         #expect(page.records.contains { $0.record.text == "Persisted across restart" })
+    }
+}
+
+private extension GlassesRuntime {
+    func canShareLogs(generation: UUID) -> Bool {
+        macRelay.generation == generation && macRelay.settings?.logs == true
+    }
+}
+
+private extension RelayNetworkEnvironment {
+    static func loopback(allowRemote: @escaping @Sendable (NWEndpoint) -> Bool = { _ in true }) -> Self {
+        Self(
+            resolve: { TailscaleInterface(name: "lo0", index: 1, address: "127.0.0.1") },
+            bind: { key, _, _, _ in
+                let params = RelaySocket.parameters(
+                    key: key, localEndpoint: .hostPort(host: .ipv4(.loopback), port: .any))
+                return try NWListener(using: params)
+            },
+            allowRemote: allowRemote,
+            usePathMonitor: false)
     }
 }

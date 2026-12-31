@@ -81,6 +81,9 @@ struct RelayProtocolTests {
         #expect(TailscaleNetwork.resolve([]) == .none)
         #expect(TailscaleNetwork.resolve([one]) == .found(one))
         #expect(TailscaleNetwork.resolve([one, two]) == .ambiguous([one, two]))
+        #expect(try TailscaleNetwork.selectedInterface([one]) == one)
+        #expect(throws: RelayBindError.self) { try TailscaleNetwork.selectedInterface([]) }
+        #expect(throws: RelayBindError.self) { try TailscaleNetwork.selectedInterface([one, two]) }
 
         let allowed = NWEndpoint.hostPort(host: .ipv4(try #require(IPv4Address("100.100.1.5"))), port: 50000)
         let dns = NWEndpoint.hostPort(host: .ipv4(try #require(IPv4Address("100.100.100.100"))), port: 50000)

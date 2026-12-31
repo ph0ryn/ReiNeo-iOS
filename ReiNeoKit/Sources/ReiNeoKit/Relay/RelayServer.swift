@@ -1,70 +1,27 @@
 import Foundation
 import Network
 
-package struct RelayEndpointBinding: Sendable {
-    package let address: String
-    package let port: UInt16
-    package let listener: NWListener
-}
+struct RelayNetworkEnvironment: Sendable {
+    let resolve: @Sendable () throws -> TailscaleInterface
+    let bind: @Sendable (Data, UInt16, TailscaleInterface, [NWInterface]) throws -> NWListener
+    let allowRemote: @Sendable (NWEndpoint) -> Bool
+    let usePathMonitor: Bool
 
-package struct RelayBindError: LocalizedError, Sendable {
-    package let message: String
-    package var errorDescription: String? { message }
-}
-
-package struct RelayNetworkEnvironment: Sendable {
-    package let resolveAddress: @Sendable () -> Result<String, RelayBindError>
-    package let bind: @Sendable (_ key: Data, _ port: UInt16, _ interfaces: [NWInterface]) throws -> RelayEndpointBinding
-    package let allowRemote: @Sendable (_ endpoint: NWEndpoint) -> Bool
-    package let usePathMonitor: Bool
-
-    package static var live: Self {
-        Self(
-            resolveAddress: {
-                switch TailscaleNetwork.resolve() {
-                case .found(let iface): return .success(iface.address)
-                case .none: return .failure(RelayBindError(message: "Tailscale isn’t connected on this iPhone."))
-                case .ambiguous(let list):
-                    let ips = list.map(\.address).joined(separator: ", ")
-                    return .failure(RelayBindError(message: "Multiple Tailscale interfaces detected (\(ips))."))
-                }
-            },
-            bind: { key, port, availableInterfaces in
-                let iface: TailscaleInterface
-                switch TailscaleNetwork.resolve() {
-                case .found(let found): iface = found
-                case .none: throw RelayBindError(message: "Tailscale isn’t connected on this iPhone.")
-                case .ambiguous(let list):
-                    let ips = list.map(\.address).joined(separator: ", ")
-                    throw RelayBindError(message: "Multiple Tailscale interfaces detected (\(ips)).")
-                }
-                guard let ipv4 = IPv4Address(iface.address), let nwPort = NWEndpoint.Port(rawValue: port) else {
-                    throw RelayBindError(message: "Invalid Tailscale bind endpoint \(iface.address):\(port).")
-                }
-                let matched = availableInterfaces.first { $0.index == Int(iface.index) || $0.name == iface.name }
-                let params = RelaySocket.parameters(
-                    key: key,
-                    localEndpoint: .hostPort(host: .ipv4(ipv4), port: nwPort),
-                    interface: matched)
-                let listener = try NWListener(using: params)
-                return RelayEndpointBinding(address: iface.address, port: port, listener: listener)
-            },
-            allowRemote: { TailscaleNetwork.isAllowedRemote($0) },
-            usePathMonitor: true)
-    }
-
-    package static func loopback(allowRemote: @escaping @Sendable (NWEndpoint) -> Bool = { _ in true }) -> Self {
-        Self(
-            resolveAddress: { .success("127.0.0.1") },
-            bind: { key, _, _ in
-                let params = RelaySocket.parameters(
-                    key: key, localEndpoint: .hostPort(host: .ipv4(.loopback), port: .any))
-                let listener = try NWListener(using: params)
-                return RelayEndpointBinding(address: "127.0.0.1", port: 0, listener: listener)
-            },
-            allowRemote: allowRemote,
-            usePathMonitor: false)
-    }
+    static let live = Self(
+        resolve: { try TailscaleNetwork.selectedInterface() },
+        bind: { key, port, iface, availableInterfaces in
+            guard let ipv4 = IPv4Address(iface.address), let nwPort = NWEndpoint.Port(rawValue: port) else {
+                throw RelayBindError(message: "Invalid Tailscale bind endpoint \(iface.address):\(port).")
+            }
+            let matched = availableInterfaces.first { $0.index == Int(iface.index) || $0.name == iface.name }
+            let params = RelaySocket.parameters(
+                key: key,
+                localEndpoint: .hostPort(host: .ipv4(ipv4), port: nwPort),
+                interface: matched)
+            return try NWListener(using: params)
+        },
+        allowRemote: { TailscaleNetwork.isAllowedRemote($0) },
+        usePathMonitor: true)
 }
 
 /// Owns the iPhone Mac Link listener and the SQLite trace journal off the Bluetooth/UI event loop.
@@ -75,26 +32,27 @@ actor RelayService {
         let direction: TraceRecord.Kind
     }
 
+    private struct Listener {
+        let id = UUID()
+        let socket: NWListener
+        let interface: TailscaleInterface
+        let key: Data
+        let port: UInt16
+        var ready = false
+    }
+
     private weak var runtime: GlassesRuntime?
     private let file: URL
-    private let cleanLegacyDB: Bool
-    private let retentionBytes: Int64
     private let environment: RelayNetworkEnvironment
     private let maxConnections = 8
-    private let requestTimeout: Duration
+    private let isLogsAuthorized: (@Sendable (UUID) async -> Bool)?
 
     private var journal: TraceJournal?
     private var captures: [CaptureKey: TraceCapture] = [:]
     private var settings: RelaySettings?
-    private var initialized = false
     private var generation = UUID()
 
-    private var listener: NWListener?
-    private var listenerID: UUID?
-    private var listenerReady = false
-    private var listenerKey: Data?
-    private var listenerAddress: String?
-    private var listenerPort: UInt16?
+    private var listener: Listener?
     private var detectedAddress: String?
 
     private var pathMonitor: NWPathMonitor?
@@ -106,37 +64,27 @@ actor RelayService {
 
     init(
         runtime: GlassesRuntime,
-        file: URL? = nil,
-        retentionBytes: Int64 = RelayProtocol.defaultRetentionBytes,
+        file: URL = LocalStorage.Category.logs.directory.appending(path: "mac-link-v2.sqlite"),
         environment: RelayNetworkEnvironment = .live,
-        requestTimeout: Duration = .seconds(10)
+        isLogsAuthorized: (@Sendable (UUID) async -> Bool)? = nil
     ) {
         self.runtime = runtime
-        if let file {
-            self.file = file
-            self.cleanLegacyDB = false
-        } else {
-            self.file = LocalStorage.Category.logs.directory.appending(path: "mac-link-v2.sqlite")
-            self.cleanLegacyDB = true
-        }
-        self.retentionBytes = retentionBytes
+        self.file = file
         self.environment = environment
-        self.requestTimeout = requestTimeout
+        self.isLogsAuthorized = isLogsAuthorized
     }
 
     func process(_ stream: AsyncStream<RelayInput>) async {
-        if cleanLegacyDB {
-            let legacy = LocalStorage.Category.logs.directory.appending(path: "mac.sqlite")
-            try? TraceJournal.destroy(file: legacy)
-        }
         startPathMonitor()
-        reconcileAddressOnly()
-        await reportStatus()
+        await refresh()
 
         for await item in stream {
             switch item {
             case .configure(let nextGeneration, let nextSettings):
-                await handleConfigure(nextGeneration, nextSettings)
+                if nextSettings?.continuesLogging(from: settings) != true { captures.removeAll() }
+                generation = nextGeneration
+                settings = nextSettings
+                await refresh()
             case .glasses(let active, let mfi):
                 handleGlasses(active: active, mfi: mfi)
             case .diagnostic(let entry):
@@ -162,23 +110,24 @@ actor RelayService {
                 if !records.isEmpty { await reportStatus() }
             case .gap(let count):
                 guard settings?.logs == true else { continue }
-                recordDrop(count)
+                // A gap has no link or direction, so every partial frame is suspect.
+                finishCaptures(dropped: count)
                 await reportStatus()
             case .foreground, .refresh:
-                await handleRefresh()
+                await refresh()
             case .clearLogs:
-                await handleClearLogs()
+                captures.removeAll()
+                wipeJournal()
+                await reportStatus()
             }
         }
         shutdown()
     }
 
-    var currentPort: UInt16? { listenerReady ? listenerPort : nil }
-
     private func shutdown() {
         stopPathMonitor()
         stopListener()
-        finishCaptures(discard: false)
+        finishCaptures()
         journal = nil
     }
 
@@ -200,76 +149,7 @@ actor RelayService {
 
     private func pathChanged(_ interfaces: [NWInterface]) async {
         availableInterfaces = interfaces
-        await handleRefresh()
-    }
-
-    private func handleConfigure(_ nextGeneration: UUID, _ nextSettings: RelaySettings?) async {
-        let first = !initialized
-        initialized = true
-        let previous = settings
-        generation = nextGeneration
-        settings = nextSettings
-
-        let keyChanged = previous?.key != nextSettings?.key
-        let loggingContinues = nextSettings?.continuesLogging(from: previous) == true
-
-        if first {
-            if nextSettings == nil {
-                stopListener()
-                finishCaptures(discard: true)
-                destroyJournalWithoutRecreating()
-            }
-        } else if nextSettings == nil {
-            stopListener()
-            finishCaptures(discard: true)
-            destroyJournalWithoutRecreating()
-        } else if keyChanged {
-            stopListener()
-            finishCaptures(discard: true)
-            wipeJournal()
-        } else if !loggingContinues {
-            finishCaptures(discard: true)
-        }
-
-        if let nextSettings, nextSettings.enabled {
-            let needsRestart =
-                listener == nil
-                || !listenerReady
-                || listenerKey != nextSettings.key
-                || listenerPort != nextSettings.port
-            if needsRestart {
-                startListener(key: nextSettings.key, port: nextSettings.port)
-            } else {
-                reconcileAddressOnly()
-                if detectedAddress != listenerAddress {
-                    startListener(key: nextSettings.key, port: nextSettings.port)
-                }
-            }
-        } else {
-            stopListener()
-            serverError = nil
-            reconcileAddressOnly()
-        }
-        await reportStatus()
-    }
-
-    private func handleRefresh() async {
-        reconcileAddressOnly()
-        guard let settings, settings.enabled else {
-            serverError = nil
-            await reportStatus()
-            return
-        }
-        if listener == nil || !listenerReady || detectedAddress != listenerAddress {
-            startListener(key: settings.key, port: settings.port)
-        }
-        await reportStatus()
-    }
-
-    private func handleClearLogs() async {
-        finishCaptures(discard: true)
-        wipeJournal()
-        await reportStatus()
+        await refresh()
     }
 
     private func handleGlasses(active: UUID?, mfi: Bool) {
@@ -283,99 +163,84 @@ actor RelayService {
         }
     }
 
-    private func finishCaptures(discard: Bool) {
+    private func finishCaptures(dropped: Int = 0) {
         let active = captures
         captures.removeAll()
-        guard !discard, settings?.logs == true else { return }
-        for (_, var capture) in active {
-            append(capture.finish())
+        guard settings?.logs == true else { return }
+        let remaining = active.values.flatMap { capture in
+            var capture = capture
+            return capture.finish()
         }
+        append(remaining, dropped: dropped)
     }
 
-    private func reconcileAddressOnly() {
-        switch environment.resolveAddress() {
-        case .success(let address): detectedAddress = address
-        case .failure: detectedAddress = nil
-        }
-    }
-
-    private func startListener(key: Data, port: UInt16) {
-        stopListener()
+    private func refresh() async {
+        detectedAddress = nil
         do {
-            let bound = try environment.bind(key, port, availableInterfaces)
-            let token = UUID()
-            listener = bound.listener
-            listenerID = token
-            listenerReady = false
-            listenerKey = key
-            listenerAddress = bound.address
-            listenerPort = bound.port
-            detectedAddress = bound.address
+            let interface = try environment.resolve()
+            detectedAddress = interface.address
+            try reconcileListener(on: interface)
             serverError = nil
-
-            bound.listener.stateUpdateHandler = { [weak self] state in
-                Task { await self?.listenerStateChanged(state, id: token) }
-            }
-            bound.listener.newConnectionHandler = { [weak self] connection in
-                Task { await self?.accept(connection, listenerID: token) }
-            }
-            bound.listener.start(queue: .global(qos: .utility))
         } catch {
-            listener = nil
-            listenerID = nil
-            listenerReady = false
-            listenerKey = nil
-            listenerAddress = nil
-            listenerPort = nil
-            reconcileAddressOnly()
+            stopListener()
             serverError = error.localizedDescription
         }
+        await reportStatus()
+    }
+
+    private func reconcileListener(on interface: TailscaleInterface) throws {
+        guard let settings, settings.enabled else {
+            stopListener()
+            return
+        }
+        if let listener, listener.interface == interface, listener.key == settings.key, listener.port == settings.port {
+            return
+        }
+        stopListener()
+        let socket = try environment.bind(settings.key, settings.port, interface, availableInterfaces)
+        let binding = Listener(socket: socket, interface: interface, key: settings.key, port: settings.port)
+        let token = binding.id
+        listener = binding
+        socket.stateUpdateHandler = { [weak self] state in
+            Task { await self?.listenerStateChanged(state, id: token) }
+        }
+        socket.newConnectionHandler = { [weak self] connection in
+            Task { await self?.accept(connection, listenerID: token) }
+        }
+        socket.start(queue: .global(qos: .utility))
     }
 
     private func stopListener() {
-        listener?.stateUpdateHandler = nil
-        listener?.newConnectionHandler = nil
-        listener?.cancel()
+        listener?.socket.stateUpdateHandler = nil
+        listener?.socket.newConnectionHandler = nil
+        listener?.socket.cancel()
         listener = nil
-        listenerID = nil
-        listenerReady = false
-        listenerKey = nil
-        listenerAddress = nil
-        listenerPort = nil
         for socket in activeSockets.values { socket.cancel() }
         activeSockets.removeAll()
     }
 
     private func listenerStateChanged(_ state: NWListener.State, id: UUID) async {
-        guard id == listenerID, let listener else { return }
+        guard id == listener?.id else { return }
         switch state {
         case .ready:
-            listenerReady = true
-            if let assigned = listener.port?.rawValue { listenerPort = assigned }
+            listener?.ready = true
             serverError = nil
-            await reportStatus()
         case .failed(let error):
             stopListener()
-            reconcileAddressOnly()
             serverError = "Mac Link couldn’t listen (\(error.localizedDescription))."
-            await reportStatus()
         case .waiting(let error):
             stopListener()
-            reconcileAddressOnly()
             serverError = "Mac Link listener isn’t ready (\(error.localizedDescription))."
-            await reportStatus()
         case .cancelled:
-            if id == listenerID {
-                listenerReady = false
-                await reportStatus()
-            }
+            stopListener()
         default:
-            break
+            return
         }
+        await reportStatus()
     }
 
     private func accept(_ connection: NWConnection, listenerID id: UUID) {
-        guard id == listenerID, listenerReady, settings?.enabled == true else {
+        guard id == listener?.id, listener?.ready == true, settings?.enabled == true else {
             connection.cancel()
             return
         }
@@ -402,7 +267,7 @@ actor RelayService {
             Task { await self.releaseConnection(connectionID) }
         }
         do {
-            let timeout = requestTimeout
+            let timeout = Duration.seconds(10)
             let request = try await socket.withTimeout(timeout) {
                 try await socket.receive(RelayRequest.self)
             }
@@ -421,7 +286,7 @@ actor RelayService {
     }
 
     private func isValidLocalEndpoint(_ endpoint: NWEndpoint) -> Bool {
-        guard let expected = listenerAddress,
+        guard let expected = listener?.interface.address,
             let actual = TailscaleNetwork.ipv4String(from: endpoint)
         else { return true }
         return actual == expected
@@ -450,23 +315,24 @@ actor RelayService {
             return await runtime.performRemoteSend(
                 id: request.id, link: link, bytes: bytes, expectedGeneration: expectedGeneration)
         case .logs(let after, let limit):
-            return readLogs(id: request.id, after: after, limit: limit, expectedGeneration: expectedGeneration)
+            let stale = RelayResponse(
+                id: request.id,
+                result: .error(code: .stale, message: "Mac Link settings changed.", resume: nil))
+            guard expectedGeneration == generation else { return stale }
+            guard settings?.logs == true else {
+                return RelayResponse(
+                    id: request.id,
+                    result: .error(code: .disabled, message: "Log sharing is turned off on this iPhone.", resume: nil))
+            }
+            let response = readLogs(id: request.id, after: after, limit: limit)
+            if let isLogsAuthorized {
+                guard await isLogsAuthorized(expectedGeneration), expectedGeneration == generation else { return stale }
+            }
+            return response
         }
     }
 
-    private func readLogs(
-        id: UUID, after: LogsAfter, limit: Int?, expectedGeneration: UUID
-    ) -> RelayResponse {
-        guard expectedGeneration == generation else {
-            return RelayResponse(
-                id: id,
-                result: .error(code: .stale, message: "Mac Link settings changed.", resume: nil))
-        }
-        guard settings?.logs == true else {
-            return RelayResponse(
-                id: id,
-                result: .error(code: .disabled, message: "Log sharing is turned off on this iPhone.", resume: nil))
-        }
+    private func readLogs(id: UUID, after: LogsAfter, limit: Int?) -> RelayResponse {
         do {
             let store = try openJournal()
             let read = try store.read(after: after, limit: limit ?? RelayProtocol.defaultLogLimit)
@@ -502,34 +368,17 @@ actor RelayService {
 
     private func openJournal() throws -> TraceJournal {
         if let journal { return journal }
-        let opened = try TraceJournal(file: file, retentionBytes: retentionBytes)
+        let opened = try TraceJournal(file: file)
         journal = opened
         return opened
     }
 
-    private func append(_ records: [TraceRecord]) {
-        guard !records.isEmpty else { return }
+    private func append(_ records: [TraceRecord], dropped: Int = 0) {
+        guard !records.isEmpty || dropped > 0 else { return }
         do {
-            try openJournal().append(records)
-            logError = nil
-        } catch {
-            logError = error.localizedDescription
-        }
-    }
-
-    private func recordDrop(_ count: Int) {
-        do {
-            try openJournal().recordDropped(count)
-            logError = nil
-        } catch {
-            logError = error.localizedDescription
-        }
-    }
-
-    private func destroyJournalWithoutRecreating() {
-        journal = nil
-        do {
-            try TraceJournal.destroy(file: file)
+            let store = try openJournal()
+            try store.recordDropped(dropped)
+            try store.append(records)
             logError = nil
         } catch {
             logError = error.localizedDescription
@@ -537,34 +386,27 @@ actor RelayService {
     }
 
     private func wipeJournal() {
-        if let journal {
-            do {
-                try journal.reset()
-                logError = nil
-                return
-            } catch {
-                self.journal = nil
-            }
-        }
         do {
-            try TraceJournal.destroy(file: file)
-            journal = try TraceJournal(file: file, retentionBytes: retentionBytes)
+            if let journal {
+                try journal.reset()
+            } else {
+                try TraceJournal.destroy(file: file)
+            }
             logError = nil
         } catch {
-            journal = nil
             logError = error.localizedDescription
         }
     }
 
     private func reportStatus() async {
         let stats: LogStatistics?
+        var statsError: String?
         if FileManager.default.fileExists(atPath: file.path) || journal != nil {
             do {
                 stats = try openJournal().statistics()
-                logError = nil
             } catch {
                 stats = nil
-                logError = error.localizedDescription
+                statsError = error.localizedDescription
             }
         } else {
             stats = LogStatistics()
@@ -573,20 +415,20 @@ actor RelayService {
         let status: MacState.Status
         if settings?.enabled != true {
             status = .off
-        } else if listenerReady {
+        } else if listener?.ready == true {
             status = .relaying
         } else {
             status = .unavailable
         }
 
-        let reportedPort = listenerReady ? (listenerPort ?? settings?.port) : settings?.port
+        let reportedPort = listener?.ready == true ? listener?.socket.port?.rawValue : nil
         await runtime?.updateMacStatus(
             status,
             address: detectedAddress,
-            port: reportedPort ?? RelayProtocol.defaultPort,
+            port: reportedPort ?? settings?.port ?? RelayProtocol.defaultPort,
             stats: stats,
             serverError: settings?.enabled == true ? serverError : nil,
-            logError: logError,
+            logError: logError ?? statsError,
             generation: generation)
     }
 }

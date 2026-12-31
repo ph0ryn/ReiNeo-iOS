@@ -2,6 +2,11 @@ import Darwin
 import Foundation
 import Network
 
+package struct RelayBindError: LocalizedError, Sendable {
+    package let message: String
+    package var errorDescription: String? { message }
+}
+
 package struct TailscaleInterface: Sendable, Equatable, Hashable {
     package let name: String
     package let index: UInt32
@@ -61,6 +66,16 @@ package enum TailscaleNetwork {
         case 0: .none
         case 1: .found(candidates[0])
         default: .ambiguous(candidates)
+        }
+    }
+
+    package static func selectedInterface(_ candidates: [TailscaleInterface] = interfaces()) throws -> TailscaleInterface {
+        switch resolve(candidates) {
+        case .found(let interface): return interface
+        case .none: throw RelayBindError(message: "Tailscale isn’t connected on this iPhone.")
+        case .ambiguous(let list):
+            let ips = list.map(\.address).joined(separator: ", ")
+            throw RelayBindError(message: "Multiple Tailscale interfaces detected (\(ips)).")
         }
     }
 
