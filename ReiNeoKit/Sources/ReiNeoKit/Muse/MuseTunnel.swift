@@ -45,7 +45,10 @@ extension GlassesRuntime {
         guard let museLink else { return }
         switch message {
         case .open(let id, _, let host, let port):
-            guard state.muse.ready, let destination = MuseDestination(host, port: port) else {
+            // After an iPhone app restart, the glasses can reopen a stream without repeating ready.
+            guard museLink.accepting, state.muse.online != false,
+                let destination = MuseDestination(host, port: port)
+            else {
                 rejectMuseOpen(id, code: 1, on: link)
                 return
             }

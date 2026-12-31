@@ -26,6 +26,7 @@ extension GlassesInfo {
 
 final class MuseLink {
     let id = UUID()
+    var accepting = true
     var network: Task<Void, Never>?
     var expiry: Task<Void, Never>?
     var streams: [UInt32: MuseTunnel] = [:]
@@ -46,10 +47,10 @@ extension GlassesRuntime {
         guard state.info.supportsMuse, state.connection.ready,
             registeredPeer == device?.peer.id, museLink == nil
         else { return }
+        state.muse.issue = nil
+        guard sendMuse(.enabled(true)) != nil else { return }
         let link = MuseLink()
         museLink = link
-        state.muse.issue = nil
-        sendMuse(.enabled(true))
         refreshMuse()
         if let pendingMuseReady { receiveMuse(.ready(true), on: pendingMuseReady) }
         link.network = Task { [weak self, id = link.id, changes = museConnector.network()] in
@@ -62,16 +63,12 @@ extension GlassesRuntime {
 
     private func updateMuseNetwork(_ online: Bool, id: UUID) {
         guard museLink?.id == id, state.muse.online != online else { return }
-        let old = state.muse.online
         state.muse.online = online
         if !online {
             endMuseVoice(.network)
             closeMuseStreams()
             state.muse.ready = false
             sendMuse(.offline)
-        } else if old == false {
-            sendMuse(.enabled(true))
-            sendMuse(.getStatus)
         }
         publish()
     }
@@ -153,7 +150,7 @@ extension GlassesRuntime {
     }
 
     func receiveMuse(_ message: Muse, on link: Link) {
-        guard museLink != nil else {
+        guard let museLink else {
             if case .ready(let ready) = message { pendingMuseReady = ready ? link : nil }
             return
         }
@@ -161,7 +158,7 @@ extension GlassesRuntime {
         case .ready(let ready):
             pendingMuseReady = nil
             if ready && state.muse.online != false {
-                state.muse.ready = sendMuse(.readyAck, on: link) != nil
+                state.muse.ready = museLink.accepting && sendMuse(.readyAck, on: link) != nil
             } else {
                 state.muse.ready = false
                 endMuseVoice()
@@ -170,6 +167,7 @@ extension GlassesRuntime {
             }
         case .status(let enabled, let status):
             state.muse.status = status
+            if let enabled { museLink.accepting = enabled }
             if enabled == false {
                 state.muse.ready = false
                 endMuseVoice()

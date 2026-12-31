@@ -118,6 +118,41 @@ struct MuseRuntimeTests {
         #expect(await !same.runtime.state.muse.ready)
     }
 
+    @Test func aRelaunchedRelayAcceptsTheGlassesNextOpenWithoutAnotherReady() async throws {
+        defer { cleanup() }
+        let g = try ConnectedGlasses(runtime: runtime())
+        try await g.connect()
+        try await g.receive(6, CapabilityPacket.response("OK", caps).encoded())
+        _ = try await g.outgoingMuse()
+
+        try await g.muse(.close(133, 0))
+        try await g.muse(.status(enabled: nil, state: 4))
+        try await g.muse(.status(enabled: nil, state: 3))
+        try await g.muse(.open(134, 0, host: "api.muse.ai", port: 443))
+        #expect(try await g.outgoingMuse(waitFor: 1).map(\.packet) == [.opened(134, true)])
+        #expect(stream.services.withLock { $0 } == [.api])
+        #expect(await g.runtime.state.muse.openStreams == 1)
+        #expect(await !g.runtime.state.muse.ready)
+
+        try await g.muse(.ready(true))
+        #expect(try await g.outgoingMuse().map(\.packet) == [.readyAck])
+        #expect(await g.runtime.state.muse.openStreams == 1)
+    }
+
+    @Test func aDisabledRelayOrAnUnapprovedDestinationStillRejectsOpen() async throws {
+        defer { cleanup() }
+        let g = try ConnectedGlasses(runtime: runtime())
+        try await g.connect()
+        try await g.receive(6, CapabilityPacket.update(caps).encoded())
+        _ = try await g.outgoingMuse()
+        try await g.muse(.open(14, 0, host: "api.muse.ai", port: 80))
+        #expect(try await g.outgoingMuse().map(\.packet) == [.opened(14, false), .error(14, 1)])
+        try await g.muse(.status(enabled: false, state: 0))
+        try await g.muse(start)
+        #expect(try await g.outgoingMuse().map(\.packet) == [.opened(14, false), .error(14, 1)])
+        #expect(stream.services.withLock { $0.isEmpty })
+    }
+
     @Test func setupDistinguishesStoredTokenPairingAndCurrentRelayReadiness() async throws {
         defer { cleanup() }
         let g = try await setup()
@@ -265,11 +300,12 @@ struct MuseRuntimeTests {
         #expect(await !g.runtime.state.muse.ready)
     }
 
-    @Test func goingOfflineEndsSocketsAndRequiresANewReadySignalOnRecovery() async throws {
+    @Test func goingOfflineEndsSocketsAndRecoveryAcceptsOpenWithoutRestartingTheRelay() async throws {
         defer { cleanup() }
         let changes = AsyncStream<Bool>.makeStream()
         defer { changes.continuation.finish() }
-        var connector = stream.connector
+        let next = SyntheticMuse()
+        var connector = MuseConnector { [stream] destination in destination == .api ? stream : next }
         connector.network = { changes.stream }
         let g = try ConnectedGlasses(runtime: runtime(connector: connector))
         try await g.connect()
@@ -284,9 +320,15 @@ struct MuseRuntimeTests {
         #expect(stream.cancelled.withLock { $0 })
         #expect(await !g.runtime.state.muse.ready)
         #expect(await g.runtime.state.muse.openStreams == 0)
+        let reopen = Muse.open(15, 0, host: "hatch.metaaivm.com", port: 443)
+        try await g.muse(reopen)
+        #expect(try await g.outgoingMuse().map(\.packet) == [.opened(15, false), .error(15, 1)])
         changes.continuation.yield(true)
-        #expect(try await g.outgoingMuse(waitFor: 2).map(\.packet) == [.enabled(true), .getStatus])
+        for await state in await g.runtime.updates() where state.muse.online == true { break }
+        #expect(try await g.outgoingMuse().isEmpty)
         #expect(await !g.runtime.state.muse.ready)
+        try await g.muse(reopen)
+        #expect(try await g.outgoingMuse(waitFor: 1).map(\.packet) == [.opened(15, true)])
         try await g.muse(.ready(true))
         #expect(try await g.outgoingMuse().map(\.packet) == [.readyAck])
     }
