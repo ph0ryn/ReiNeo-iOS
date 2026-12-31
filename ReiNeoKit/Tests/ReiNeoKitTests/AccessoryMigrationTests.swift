@@ -20,7 +20,7 @@ struct AccessoryMigrationTests {
 
     func request() async throws {
         let current = try runtime()
-        await current.restore(record)
+        try await current.restorePairing(registration: record, client: record.client)
         await current.setForeground(true)
         await current.scheduleAccessoryMigration(true)
         #expect(await current.state.systemSetup == .scheduled)
@@ -61,7 +61,7 @@ struct AccessoryMigrationTests {
         await current.reconnect()
         #expect(await connections(current).isEmpty)
         let next = try runtime()
-        await next.restore(record)
+        try await next.restorePairing(registration: record, client: record.client)
         #expect(await next.state.connection == .disconnected(peer.name))
         #expect(await connections(next).isEmpty)
     }
@@ -83,7 +83,7 @@ struct AccessoryMigrationTests {
         #expect(await current.state.hasClassicIdentifier == true)
         #expect(await current.state.connection.ready)
         let next = try runtime()
-        await next.restore(record)
+        try await next.restorePairing(registration: record, client: record.client)
         #expect(await next.state.systemSetup == .managed)
     }
 
@@ -133,7 +133,7 @@ struct AccessoryMigrationTests {
         defer { clean() }
         try await request()
         let launch = try runtime()
-        await launch.restore(record, allowMigration: true)
+        try await launch.restorePairing(registration: record, client: record.client, allowMigration: true)
         #expect(await launch.state.systemSetup == .presenting(peer))
         await launch.findGlasses()
         await launch.reconnect()
@@ -144,7 +144,7 @@ struct AccessoryMigrationTests {
         #expect(await connections(launch) == [peer])
         #expect(await launch.state.systemSetup == .managed)
         let next = try runtime()
-        await next.restore(record, allowMigration: true)
+        try await next.restorePairing(registration: record, client: record.client, allowMigration: true)
         #expect(await next.state.systemSetup == .managed)
         #expect(await connections(next) == [peer])
     }
@@ -153,10 +153,10 @@ struct AccessoryMigrationTests {
         defer { clean() }
         try await request()
         let interrupted = try runtime()
-        await interrupted.restore(record, allowMigration: true)
+        try await interrupted.restorePairing(registration: record, client: record.client, allowMigration: true)
         #expect(await interrupted.state.systemSetup == .presenting(peer))
         let relaunch = try runtime()
-        await relaunch.restore(record, allowMigration: true)
+        try await relaunch.restorePairing(registration: record, client: record.client, allowMigration: true)
         #expect(await relaunch.state.systemSetup == .presenting(peer))
         #expect(await connections(relaunch).isEmpty)
         #expect(await relaunch.beginAccessoryMigration(id: peer.id))
@@ -164,7 +164,7 @@ struct AccessoryMigrationTests {
         await relaunch.completeAccessoryMigration(id: peer.id, authorized: false)
         #expect(await connections(relaunch) == [peer])
         let next = try runtime()
-        await next.restore(record, allowMigration: true)
+        try await next.restorePairing(registration: record, client: record.client, allowMigration: true)
         #expect(await next.state.systemSetup == .available)
     }
 
@@ -172,13 +172,13 @@ struct AccessoryMigrationTests {
         defer { clean() }
         try await request()
         let launch = try runtime()
-        await launch.restore(record, allowMigration: false)
+        try await launch.restorePairing(registration: record, client: record.client, allowMigration: false)
         #expect(await connections(launch) == [peer])
         #expect(await launch.state.systemSetup == .scheduled)
         await launch.setForeground(true)
         await launch.scheduleAccessoryMigration(false)
         let next = try runtime()
-        await next.restore(record, allowMigration: true)
+        try await next.restorePairing(registration: record, client: record.client, allowMigration: true)
         #expect(await next.state.systemSetup == .available)
         #expect(await connections(next) == [peer])
     }
@@ -187,12 +187,12 @@ struct AccessoryMigrationTests {
         defer { clean() }
         try await request()
         let launch = try runtime()
-        await launch.restore(record, allowMigration: true)
+        try await launch.restorePairing(registration: record, client: record.client, allowMigration: true)
         await launch.completeAccessoryMigration(id: peer.id, authorized: false)
         #expect(await launch.registeredPeer == peer.id)
         #expect(await connections(launch) == [peer])
         let next = try runtime()
-        await next.restore(record, allowMigration: true)
+        try await next.restorePairing(registration: record, client: record.client, allowMigration: true)
         #expect(await next.state.systemSetup == .available)
         #expect(await connections(next) == [peer])
     }
@@ -203,7 +203,10 @@ struct AccessoryMigrationTests {
         var pending = record
         pending.confirmed = false
         let unconfirmed = try runtime()
-        await unconfirmed.restore(pending, allowMigration: true)
+        let invalid = pending
+        await #expect(throws: WireError.malformed) {
+            try await unconfirmed.restorePairing(registration: invalid, client: invalid.client, allowMigration: true)
+        }
         #expect(await unconfirmed.state.systemSetup == .unavailable)
         #expect(await connections(unconfirmed).isEmpty)
         await unconfirmed.reconcileSystemAccessories([peer.id])
@@ -213,15 +216,14 @@ struct AccessoryMigrationTests {
         #expect(await unconfirmed.registeredPeer == nil)
         #expect(await unconfirmed.state.issue == nil)
         let retry = try runtime()
-        await retry.restore(record)
-        #expect(await retry.state.systemSetup == .available)
+        try await retry.restorePairing(registration: record, client: record.client)
+        #expect(await retry.state.systemSetup == .scheduled)
         try await request()
         let other = try runtime()
         let another = Peer(id: UUID(), name: peer.name)
-        await other.restore(
-            Registration(
-                id: another.id, name: another.name, address: record.address,
-                client: record.client, confirmed: true), allowMigration: true)
+        let otherRecord = Registration(id: another.id, name: another.name, address: record.address,
+            client: record.client, confirmed: true)
+        try await other.restorePairing(registration: otherRecord, client: record.client, allowMigration: true)
         #expect(await other.state.systemSetup == .available)
         #expect(await connections(other) == [another])
     }
@@ -240,27 +242,26 @@ struct AccessoryMigrationTests {
         #expect(await current.state.connection == .disconnected(peer.name))
         let mismatch = SetupFailure(message: PairingError.differentGlasses.localizedDescription, requiresExplanation: true)
         await #expect(throws: mismatch) {
-            try await current.setUpAccessory(id: UUID(), name: peer.name)
+            try await current.setUpAccessory(id: UUID(), name: peer.name) { _ in }
         }
-        let setup = Task { try await current.setUpAccessory(id: peer.id, name: peer.name) }
+        let setup = Task { try await current.setUpAccessory(id: peer.id, name: peer.name) { _ in } }
         let deadline = ContinuousClock.now.advanced(by: .seconds(1))
         while await current.state.connection != .connecting(peer.name), ContinuousClock.now < deadline {
             await Task.yield()
         }
         await current.handle(.opened(g.id, peer))
-        try await g.authenticate()
-        _ = try await setup.value
-        await current.confirmSystemAccessory(peer.id)
+        try await g.proveRegistration()
+        try await setup.value
         #expect(await current.state.systemSetup == .managed)
         let next = try runtime()
-        await next.restore(record)
+        try await next.restorePairing(registration: record, client: record.client)
         #expect(await connections(next) == [peer])
     }
 
     @Test func interruptedAuthorizationOffersTheSavedPairWithoutConnectingUntilSelected() async throws {
         defer { clean() }
         let first = try runtime()
-        await first.restore(record)
+        try await first.restorePairing(registration: record, client: record.client)
         await first.confirmSystemAccessory(peer.id)
         await first.systemAccessoryRemoved(peer.id)
 
@@ -288,7 +289,7 @@ struct AccessoryMigrationTests {
         }
         await current.handle(.opened(g.id, peer))
         try await g.proveRegistration()
-        _ = try await setup.value
+        try await setup.value
         #expect(await current.state.systemSetup == .managed)
         #expect(await current.state.connection.ready)
     }
@@ -296,14 +297,14 @@ struct AccessoryMigrationTests {
     @Test func renewedPermissionCannotSurviveAnotherRemovalOrARelaunchWithoutVerification() async throws {
         defer { clean() }
         let current = try runtime()
-        await current.restore(record)
+        try await current.restorePairing(registration: record, client: record.client)
         await current.confirmSystemAccessory(peer.id)
         await current.systemAccessoryRemoved(peer.id)
         await current.reconcileSystemAccessories([peer.id])
         #expect(await current.state.systemSetup == .verificationRequired(peer))
         #expect(await current.state.issue == nil)
         let next = try runtime()
-        await next.restore(record)
+        try await next.restorePairing(registration: record, client: record.client)
         #expect(await next.state.systemSetup == .authorizationRequired)
         #expect(await connections(next).isEmpty)
         await current.reconcileSystemAccessories([])
@@ -321,7 +322,7 @@ struct AccessoryMigrationTests {
         try await g.connect()
         await current.confirmSystemAccessory(peer.id)
         await current.systemAccessoryRemoved(peer.id)
-        let setup = Task { try await current.setUpAccessory(id: peer.id, name: peer.name) }
+        let setup = Task { try await current.setUpAccessory(id: peer.id, name: peer.name) { _ in } }
         defer { setup.cancel() }
         let deadline = ContinuousClock.now.advanced(by: .seconds(1))
         while await current.state.connection != .connecting(peer.name), ContinuousClock.now < deadline {
@@ -338,7 +339,7 @@ struct AccessoryMigrationTests {
     @Test func cancellingSelectionOfAnApprovedPairKeepsItsExistingPermission() async throws {
         defer { clean() }
         let current = try runtime()
-        await current.restore(record)
+        try await current.restorePairing(registration: record, client: record.client)
         await current.confirmSystemAccessory(peer.id)
         await current.handle(.failed(peer, "Out of range"))
         _ = await connections(current)
@@ -357,7 +358,7 @@ struct AccessoryMigrationTests {
         await #expect(throws: CancellationError.self) { try await setup.value }
         #expect(await current.state.systemSetup == .managed)
         let next = try runtime()
-        await next.restore(record)
+        try await next.restorePairing(registration: record, client: record.client)
         #expect(await connections(next) == [peer])
     }
 
@@ -428,11 +429,11 @@ struct AccessoryMigrationTests {
         #expect(await current.state.info.battery == nil)
         #expect(try await g.messages(on: 15).isEmpty)
         let pendingLaunch = try runtime()
-        await pendingLaunch.restore(record)
+        try await pendingLaunch.restorePairing(registration: record, client: record.client)
         #expect(await connections(pendingLaunch).isEmpty)
         sender.yield(granted)
         if granted {
-            _ = try await setup.value
+            try await setup.value
             #expect(await current.state.connection.ready)
             #expect(await current.state.info.battery == 91)
             #expect(await current.state.systemSetup == .managed)

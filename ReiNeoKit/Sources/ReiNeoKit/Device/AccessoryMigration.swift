@@ -57,8 +57,7 @@ extension GlassesRuntime {
                 state.systemSetup = .presenting(.init(id: saved.id, name: saved.name))
                 state.connection = .disconnected(saved.name)
                 // The initial foreground scene may go away before it becomes active.
-                migrationDeadline = Task { [weak self] in
-                    do { try await Task.sleep(for: .seconds(8)) } catch { return }
+                migrationDeadline.arm(after: .seconds(8)) { [weak self] in
                     await self?.deferAccessoryMigration(id: saved.id)
                 }
                 publish()
@@ -84,32 +83,30 @@ extension GlassesRuntime {
     }
 
     public func beginAccessoryMigration(id: UUID) -> Bool {
-        guard !Task.isCancelled, migrationDeadline != nil, case .presenting(let peer) = state.systemSetup,
+        guard !Task.isCancelled, migrationDeadline.end != nil, case .presenting(let peer) = state.systemSetup,
             peer.id == id else { return false }
-        migrationDeadline?.cancel()
-        migrationDeadline = nil
+        migrationDeadline.cancel()
         return true
     }
 
     private func deferAccessoryMigration(id: UUID) {
-        guard !Task.isCancelled, migrationDeadline != nil, case .presenting(let peer) = state.systemSetup,
+        guard !Task.isCancelled, migrationDeadline.end != nil, case .presenting(let peer) = state.systemSetup,
             peer.id == id else { return }
-        migrationDeadline = nil
+        migrationDeadline.cancel()
         state.systemSetup = .scheduled
         reconnect()
     }
 
     public func completeAccessoryMigration(id: UUID, authorized: Bool) {
         guard !Task.isCancelled, case .presenting(let peer) = state.systemSetup, peer.id == id else { return }
-        migrationDeadline?.cancel()
-        migrationDeadline = nil
+        migrationDeadline.cancel()
         defaults.removeObject(forKey: Self.pendingMigration)
         state.systemSetup = .available
         if authorized { confirmSystemAccessory(id) }
         reconnect()
     }
 
-    public func confirmSystemAccessory(_ id: UUID) {
+    func confirmSystemAccessory(_ id: UUID) {
         guard registeredPeer == id, !state.systemSetup.waitingForPicker else { return }
         defaults.removeObject(forKey: Self.pendingMigration)
         defaults.removeObject(forKey: Self.revokedAccessory)

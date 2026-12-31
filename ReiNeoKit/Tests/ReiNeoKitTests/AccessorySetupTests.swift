@@ -32,12 +32,13 @@ struct AccessorySetupTests {
         await #expect(throws: SetupFailure.self) { try await setup.value }
     }
 
-    @Test func pairingDiagnosticsExcludeNamesAndRemainVisible() async {
+    @Test func pairingDiagnosticsExcludeNamesAndRemainVisible() async throws {
         let g = ConnectedGlasses(runtime: GlassesRuntime(voice: SpeechService().client, deleteRegistration: {}))
-        await g.runtime.restore(Registration(id: g.peer.id, name: "Private device name",
-            address: Data(count: 6), client: Data(count: 6), confirmed: false))
+        let record = Registration(id: g.peer.id, name: "Private device name",
+            address: Data(count: 6), client: Data(count: 6), confirmed: true)
+        try await g.runtime.restorePairing(registration: record, client: record.client)
         let message = await g.runtime.state.diagnostics.last?.message
-        #expect(message == "Cleared incomplete pairing")
+        #expect(message == "Connecting to glasses")
     }
 
     enum Stage: CaseIterable { case authenticating, bonding, verifying, authorizing }
@@ -130,7 +131,7 @@ struct AccessorySetupTests {
         if result == .registered {
             #expect(reads == [g.id, g.id])
             await g.input(.status(address + [2] + client))
-            #expect(try await setup.value == address)
+            try await setup.value
             #expect(await g.runtime.state.connection.ready)
         } else {
             #expect(reads == [g.id])
@@ -141,12 +142,11 @@ struct AccessorySetupTests {
 
     enum Failure: CaseIterable { case owner, timeout, disconnect, radio, failed, unexpectedState }
 
-    @Test(arguments: Failure.allCases, [false, true])
-    func pickerOwnsAttemptFailures(_ failure: Failure, approved: Bool) async throws {
+    @Test(arguments: Failure.allCases)
+    func pickerOwnsAttemptFailures(_ failure: Failure) async throws {
         let g = ConnectedGlasses()
         let setup = Task {
-            if approved { return try await g.runtime.setUpAccessory(id: g.peer.id, name: g.peer.name) }
-            return try await g.runtime.setUpAccessory(id: g.peer.id, name: g.peer.name) { _ in }
+            try await g.runtime.setUpAccessory(id: g.peer.id, name: g.peer.name) { _ in }
         }
         defer { setup.cancel() }
         var output = g.runtime.output.makeAsyncIterator()
@@ -169,7 +169,7 @@ struct AccessorySetupTests {
         case .disconnect: await g.runtime.handle(.closed(g.id, "Disconnected"))
         }
         do {
-            _ = try await setup.value
+            try await setup.value
             Issue.record("Setup unexpectedly succeeded")
         } catch let error as SetupFailure {
             #expect(error.requiresExplanation == (failure == .owner || failure == .unexpectedState))
@@ -179,32 +179,36 @@ struct AccessorySetupTests {
         #expect(await g.runtime.state.issue == nil)
     }
 
-    func registered(_ g: ConnectedGlasses) async {
+    func registered(_ g: ConnectedGlasses) async throws {
         let registration = Registration(
             id: g.peer.id, name: g.peer.name, address: Data([2, 3, 4, 5, 6, 7]),
             client: Data([2, 4, 6, 8, 10, 12]), confirmed: true)
-        await g.runtime.restore(registration)
+        try await g.runtime.restorePairing(registration: registration, client: registration.client)
         await g.runtime.handle(.failed(g.peer, "Not connected"))
     }
 
     @Test func systemSelectionCanOnlyFinishAfterTheRegisteredGlassesProveTheirIdentity() async throws {
         let g = ConnectedGlasses()
-        await registered(g)
-        let setup = Task { try await g.runtime.setUpAccessory(id: g.peer.id, name: g.peer.name) }
+        try await registered(g)
+        let setup = Task {
+            try await g.runtime.setUpAccessory(id: g.peer.id, name: g.peer.name) { address in
+                #expect(address == Data([2, 3, 4, 5, 6, 7]))
+            }
+        }
         let deadline = ContinuousClock.now.advanced(by: .seconds(1))
         while await g.runtime.state.retryAt != nil, ContinuousClock.now < deadline { await Task.yield() }
         await g.runtime.handle(.opened(g.id, g.peer))
-        try await g.authenticate()
-        #expect(try await setup.value == Data([2, 3, 4, 5, 6, 7]))
+        try await g.proveRegistration()
+        try await setup.value
         #expect(await g.runtime.state.connection.ready)
     }
 
-    @Test func anIOSPickerSelectionCannotReplaceTheRegisteredGlasses() async {
+    @Test func anIOSPickerSelectionCannotReplaceTheRegisteredGlasses() async throws {
         let g = ConnectedGlasses()
-        await registered(g)
+        try await registered(g)
         let mismatch = SetupFailure(message: PairingError.differentGlasses.localizedDescription, requiresExplanation: true)
         await #expect(throws: mismatch) {
-            try await g.runtime.setUpAccessory(id: UUID(), name: g.peer.name)
+            try await g.runtime.setUpAccessory(id: UUID(), name: g.peer.name) { _ in }
         }
         #expect(await g.runtime.state.connection.name == g.peer.name)
     }

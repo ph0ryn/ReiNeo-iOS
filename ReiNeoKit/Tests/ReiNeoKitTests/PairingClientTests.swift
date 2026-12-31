@@ -37,7 +37,7 @@ struct PairingClientTests {
         #expect(await clients.reduce(into: []) { $0.append($1) } == [client])
     }
 
-    @Test func confirmedLegacyClientSurvivesUnlinkAndIsReusedForNewGlasses() async throws {
+    @Test func confirmedClientSurvivesUnlinkAndIsReusedForNewGlasses() async throws {
         let suite = "ReiNeoTests.Pairing." + UUID().uuidString
         defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
         let (clients, writes) = AsyncStream<Data>.makeStream()
@@ -47,7 +47,7 @@ struct PairingClientTests {
         let g = ConnectedGlasses(runtime: runtime)
         let saved = Registration(id: g.peer.id, name: g.peer.name, address: fixture.address,
             client: fixture.client, confirmed: true)
-        try await runtime.restorePairing(registration: saved, client: nil)
+        try await runtime.restorePairing(registration: saved, client: saved.client)
         #expect(await runtime.state.connection == .connecting(g.peer.name))
         await runtime.handle(.opened(g.id, g.peer))
         try await g.authenticate()
@@ -65,7 +65,7 @@ struct PairingClientTests {
         await select(next, status: Data(count: 13))
         #expect(await runtime.pendingClient == saved.client)
         writes.finish()
-        #expect(await clients.reduce(into: []) { $0.append($1) } == [saved.client])
+        #expect(await clients.reduce(into: []) { $0.append($1) } == [])
     }
 
     @Test(arguments: [true, false])
@@ -83,7 +83,8 @@ struct PairingClientTests {
         await runtime.handle(.opened(UUID(), g.peer))
         #expect(await runtime.state.connection == .unpaired)
         let setup = Task {
-            try await runtime.setUpAccessory(id: g.peer.id, name: g.peer.name) { _ in
+            try await runtime.setUpAccessory(id: g.peer.id, name: g.peer.name) { address in
+                #expect(address == fixture.address)
                 #expect(await runtime.registeredPeer == nil)
                 #expect(await !runtime.state.connection.ready)
                 if !approved { throw CancellationError() }
@@ -96,7 +97,7 @@ struct PairingClientTests {
         await runtime.handle(.opened(g.id, g.peer))
         try await g.proveRegistration()
         if approved {
-            #expect(try await setup.value == fixture.address)
+            try await setup.value
             #expect(await runtime.state.systemSetup == .managed)
             #expect(await runtime.state.connection.ready)
         } else {
@@ -123,6 +124,23 @@ struct PairingClientTests {
         #expect(await runtime.state.issue == error.localizedDescription)
         #expect(await runtime.state.connection == .unpaired)
         #expect(try await g.frames(on: 16).isEmpty)
+    }
+
+    @Test func missingClientAndUnconfirmedOrMalformedRecordsFailWithoutMutatingStorage() async {
+        let runtime = GlassesRuntime(voice: SpeechService().client,
+            savePairingClient: { _ in Issue.record("Backfilled client") },
+            deleteRegistration: { Issue.record("Deleted registration") })
+        let saved = PairingTests().record()
+        let invalid = Registration(id: saved.id, name: saved.name, address: Data(count: 5),
+            client: saved.client, confirmed: true)
+        for (record, client) in [(saved, nil), (PairingTests().record(confirmed: false), saved.client),
+            (invalid, saved.client)] as [(Registration, Data?)] {
+            await #expect(throws: WireError.malformed) {
+                try await runtime.restorePairing(registration: record, client: client)
+            }
+            #expect(await runtime.registeredPeer == nil)
+            #expect(await runtime.state.connection == .unpaired)
+        }
     }
 
     @Test func invalidOrConflictingIdentifiersCannotReplaceAnExistingClient() async {

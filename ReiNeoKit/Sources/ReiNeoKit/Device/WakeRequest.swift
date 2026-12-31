@@ -115,14 +115,13 @@ extension GlassesRuntime {
 
     func cancelWake(_ feature: AudioFeature, id: String? = nil) {
         wakes.removeAll { $0.feature == feature && (id == nil || $0.id == id) }
-        if wakes.isEmpty { wakeCheck?.cancel() }
+        if wakes.isEmpty { wakeCheck.cancel() }
     }
 
     private func scheduleWakeCheck() {
-        wakeCheck?.cancel()
+        wakeCheck.cancel()
         guard let deadline = wakes.first?.deadline else { return }
-        wakeCheck = Task { [weak self] in
-            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+        wakeCheck.arm(at: deadline) { [weak self] in
             await self?.drainWakes()
         }
     }

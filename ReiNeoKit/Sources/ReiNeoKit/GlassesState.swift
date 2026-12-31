@@ -34,8 +34,7 @@ public struct Diagnostic: Identifiable, Equatable, Sendable, Codable {
 /// The pair and the connection the user saw when confirming removal.
 public struct UnlinkTarget: Equatable, Sendable {
     public let peer: Peer
-    let connection: UUID?
-    public var connected: Bool { connection != nil }
+    let connection: UUID
 }
 
 public struct GlassesState: Sendable, Equatable {

@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import Testing
 @testable import ReiNeoKit
@@ -78,29 +77,11 @@ struct PairingTests {
         var session = Handshake(record())
         let challenge = TLV(0x11, TLV(17, address).encoded + TLV(28, Data(count: 16)).encoded)
         #expect(throws: PairingError.challenge) { try session.receive(challenge) }
+        let identifier = TLV(0x11, TLV(17, address).encoded + TLV(29, Data(count: 4)).encoded)
+        #expect(throws: PairingError.challenge) { try session.receive(identifier) }
+        #expect(!session.authenticated)
         #expect(throws: PairingError.differentGlasses) {
             try session.receive(TLV(0x11, TLV(17, client).encoded))
         }
-    }
-
-    @Test func certificateProofIsBoundToThePeerSessionAndSerial() throws {
-        let key = P256.Signing.PrivateKey()
-        let cert = AppIdentity(certificate: Data([1,2,3]), privateKey: key)
-        var session = Handshake(record(), identity: cert)
-        let nonce = Data(0..<16)
-        let sessionID = Data([1,2,3,4])
-        let fields = [TLV(17, address), TLV(20, "XYZ".utf8), TLV(28, nonce), TLV(29, sessionID)]
-        let proof = try #require(try session.receive(TLV(0x11, fields.flatMap(\.encoded))))
-        #expect(proof.tag == 0x20)
-        let bytes = try #require(TLV.parse(proof.value).first(where: { $0.tag == 19 })?.value)
-        let signature = try P256.Signing.ECDSASignature(rawRepresentation: bytes)
-        var transcript = Data("RAYNEO_APP_AUTH_V1".utf8) + [0, 1] + sessionID + nonce
-        transcript.append(contentsOf: [0,3,88,89,90])
-        #expect(key.publicKey.isValidSignature(signature, for: transcript))
-        let status = TLV(16, [0]).encoded
-        try session.receive(TLV(0x21, status + TLV(17, [4,3,2,1]).encoded))
-        #expect(!session.authenticated)
-        try session.receive(TLV(0x21, status + TLV(17, sessionID).encoded))
-        #expect(session.authenticated)
     }
 }

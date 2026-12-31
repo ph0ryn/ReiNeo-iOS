@@ -49,7 +49,6 @@ final class DeviceSession {
     let peer: Peer
     private let selected: Bool
     private let requiresAuthorization: Bool
-    private let identity: AppIdentity?
     private let pairingClient: Data?
     private(set) var registration: Registration?
     private var handshake: Handshake?
@@ -78,7 +77,7 @@ final class DeviceSession {
     var nextDeadline: ContinuousClock.Instant? { requests.values.map(\.deadline).min() }
 
     init(
-        id: UUID = UUID(), peer: Peer, saved: Registration?, selected: Bool, identity: AppIdentity? = nil,
+        id: UUID = UUID(), peer: Peer, saved: Registration?, selected: Bool,
         requiresAuthorization: Bool = false, pairingClient: Data? = nil
     ) {
         self.id = id
@@ -86,7 +85,6 @@ final class DeviceSession {
         self.selected = selected
         self.requiresAuthorization = requiresAuthorization
         self.registration = saved
-        self.identity = identity
         self.pairingClient = pairingClient
     }
 
@@ -182,7 +180,7 @@ final class DeviceSession {
 
         case (.subscribing, .subscribed):
             guard let registration else { throw PairingError.selectionRequired }
-            let exchange = Handshake(registration, identity: identity)
+            let exchange = Handshake(registration)
             handshake = exchange
             step = .authenticating
             return try pairingRequest(exchange.hello(reconnecting: !isFirstPairing))
@@ -278,7 +276,7 @@ final class DeviceSession {
         if frame.bus == 16 && link == .ble && step == .authenticating {
             for field in try TLV.parse(frame.payload) {
                 let tag = "0x\(String(field.tag, radix: 16))"
-                guard [0x11, 0x19, 0x21].contains(field.tag) else {
+                guard [0x11, 0x19].contains(field.tag) else {
                     actions.append(.diagnostic("Ignored bus 16 tag \(tag)"))
                     continue
                 }

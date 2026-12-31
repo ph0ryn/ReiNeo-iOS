@@ -31,19 +31,18 @@ public actor GlassesRuntime {
         if let selected { return selected.id }
         return state.allowsAutomaticConnection ? registeredPeer : nil
     }
-    private var requiresSystemAuthorization = false
     private var resumeAfterSearch = false
-    private var deadline: Task<Void, Never>?
-    private var registrationRetry: Task<Void, Never>?
-    private var deliveryCheck: Task<Void, Never>?
-    private var retryTask: Task<Void, Never>?
+    private let deadline = SessionDeadline()
+    private let registrationRetry = SessionDeadline()
+    private let deliveryCheck = SessionDeadline()
+    private let retryTask = SessionDeadline()
     private var retryDelay = 2
     private(set) var active = false
     var device: DeviceSession?
     var verification: Task<Void, Never>?
     var awaitingCurrentSettings = false
     var initialSync: Task<Void, Never>?
-    var migrationDeadline: Task<Void, Never>?
+    let migrationDeadline = SessionDeadline()
     var dashboardRequest: DashboardRequest?
     var weatherRequest: WeatherRequest?
     var weatherCache = WeatherCache()
@@ -52,7 +51,7 @@ public actor GlassesRuntime {
     var pendingClock: Link?
     var lastClockUpdate: Message?
     var wakes: [WakeRequest] = []
-    var wakeCheck: Task<Void, Never>?
+    let wakeCheck = SessionDeadline()
     var restoringAccount = false
     var accountSession = UUID()
     var toDoSync: ToDoSync?
@@ -156,27 +155,12 @@ public actor GlassesRuntime {
 
     func restorePairing(registration saved: Registration?, client: Data?, allowMigration: Bool = false) throws {
         if let client, client.count != 6 { throw WireError.malformed }
-        if let saved, saved.confirmed {
-            guard saved.address.count == 6, saved.client.count == 6,
-                client == nil || saved.client == client else { throw WireError.malformed }
-            // Older versions kept the phone identity only inside the registration.
-            if client == nil { try savePairingClient(saved.client) }
-            pairingClient = saved.client
-        } else {
-            pairingClient = client
+        if let saved {
+            guard saved.confirmed, saved.address.count == 6, saved.client.count == 6, saved.client == client
+            else { throw WireError.malformed }
         }
-        if let saved { restore(saved, allowMigration: allowMigration) }
-    }
-
-    func restore(_ saved: Registration, allowMigration: Bool = false) {
-        guard saved.confirmed else {
-            try? deleteRegistration()
-            clearSystemSetup(for: saved.id)
-            registration = nil
-            state.connection = .unpaired
-            recordDiagnostic("Cleared incomplete pairing")
-            return
-        }
+        pairingClient = client
+        guard let saved else { return }
         registration = saved
         restoreSystemSetup(saved, allowMigration: allowMigration)
         reconnect()
@@ -240,7 +224,7 @@ public actor GlassesRuntime {
         _ target: UnlinkTarget, removeAccessory: @MainActor @Sendable (UUID) async throws -> Void
     ) async {
         guard !state.unlinking else { return }
-        guard active, let connection = target.connection, target == unlinkTarget else {
+        guard active, target == unlinkTarget else {
             report("The connection changed. Review your glasses before unlinking.")
             return
         }
@@ -254,7 +238,7 @@ public actor GlassesRuntime {
         notifyMac()
         let confirmed = await withCheckedContinuation { reply in
             unlinkReply = reply
-            armDeadline(id: connection, seconds: 2)
+            armDeadline(id: target.connection, seconds: 2)
             publish()
         }
 
@@ -366,8 +350,8 @@ public actor GlassesRuntime {
     /// confirmed this phone's registration.
     public func setUpAccessory(
         id: UUID, name: String,
-        finishAuthorization: (@MainActor @Sendable (Data) async throws -> Void)? = nil
-    ) async throws -> Data {
+        finishAuthorization: @MainActor @Sendable (Data) async throws -> Void
+    ) async throws {
         try Task.checkCancellation()
         if let pairingLoadIssue { throw SetupFailure(message: pairingLoadIssue, requiresExplanation: true) }
         guard registration == nil || registration?.id == id else {
@@ -390,8 +374,7 @@ public actor GlassesRuntime {
         }
         let peer = Peer(id: id, name: registration?.name ?? name)
         selected = peer
-        requiresSystemAuthorization = finishAuthorization != nil
-        if requiresSystemAuthorization, registeredPeer == id, state.systemSetup != .managed {
+        if registeredPeer == id, state.systemSetup != .managed {
             requireSystemAuthorization(id)
         }
         connect(peer)
@@ -399,7 +382,7 @@ public actor GlassesRuntime {
             guard setupID == attempt else { throw CancellationError() }
             if let setupFailure { throw setupFailure }
             if Task.isCancelled { break }
-            if let finishAuthorization, let session = device, session.needsAuthorization, selected?.id == id {
+            if let session = device, session.needsAuthorization, selected?.id == id {
                 guard session.peer.id == id, let address = session.registration?.address else {
                     cancelSelection(id)
                     publish()
@@ -411,10 +394,9 @@ public actor GlassesRuntime {
                     if let setupFailure { throw setupFailure }
                     try Task.checkCancellation()
                     guard device === session, selected?.id == id else { throw authorizationFailure }
-                    requiresSystemAuthorization = false
                     for action in try session.finishAuthorization() { try apply(action, to: session) }
                     confirmSystemAccessory(id)
-                    return address
+                    return
                 } catch {
                     if device === session {
                         cancelSelection(id)
@@ -422,12 +404,6 @@ public actor GlassesRuntime {
                     }
                     throw error
                 }
-            }
-            if state.connection.ready {
-                guard let registration, registration.id == id else {
-                    throw PairingError.differentGlasses
-                }
-                return registration.address
             }
             guard selected?.id == id else { throw authorizationFailure }
         }
@@ -471,15 +447,13 @@ public actor GlassesRuntime {
     private func connect(_ peer: Peer) {
         cancelRetry()
         if selected == peer {
-            deadline?.cancel()
-            deadline = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            deadline.arm(after: .seconds(30)) { [weak self] in
                 await self?.selectionExpired(peer.id)
             }
         }
         state.connection = .connecting(peer.name)
         log("Connecting to glasses")
-        request(.connect(peer, reconnect: registration?.confirmed == true && registration?.id == peer.id))
+        request(.connect(peer, reconnect: registeredPeer == peer.id))
         publish()
     }
 
@@ -593,6 +567,7 @@ public actor GlassesRuntime {
             }
             cancelRetry()
             if device != nil { endConnection() }
+            let requiresSystemAuthorization = setupID != nil && selected?.id == peer.id
             device = DeviceSession(id: id, peer: peer, saved: registration, selected: selected?.id == peer.id,
                 requiresAuthorization: requiresSystemAuthorization, pairingClient: pairingClient)
             if registration != nil && !requiresSystemAuthorization {
@@ -617,8 +592,7 @@ public actor GlassesRuntime {
         case .input(let id, let input):
             guard let device, device.id == id else { return }
             if case .status = input {
-                registrationRetry?.cancel()
-                registrationRetry = nil
+                registrationRetry.cancel()
             }
             if case .bytes(.mfi, _) = input {
                 guard case .connected = state.accessory else { return }
@@ -701,8 +675,7 @@ public actor GlassesRuntime {
             log("Proof verified. Checking registration")
             request(.read(id))
         case .retryReadStatus:
-            registrationRetry = Task { [weak self] in
-                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            registrationRetry.arm(after: .milliseconds(250)) { [weak self] in
                 await self?.retryRegistrationRead(id)
             }
         case .needsAuthorization:
@@ -712,7 +685,7 @@ public actor GlassesRuntime {
             request(.readANCS(id))
             audio = AudioRouter(connection: id)
             verifyAnswerPeer(session.peer.id)
-            deadline?.cancel()
+            deadline.cancel()
             retryDelay = 2
             selected = nil
             state.connection = .connected(session.peer.name)
@@ -753,17 +726,16 @@ public actor GlassesRuntime {
     private func updateDelivery(_ session: DeviceSession) {
         state.delivery = session.delivery
         checkSpeechDelivery(session)
-        guard deliveryCheck == nil, let due = session.nextDeadline else { return }
+        guard deliveryCheck.end == nil, let due = session.nextDeadline else { return }
         let id = session.id
-        deliveryCheck = Task { [weak self] in
-            do { try await Task.sleep(until: due, clock: .continuous) } catch { return }
+        deliveryCheck.arm(at: due) { [weak self] in
             await self?.expireAcknowledgments(id)
         }
     }
 
     private func expireAcknowledgments(_ id: UUID) {
-        guard let device, device.id == id else { return }
-        deliveryCheck = nil
+        guard !Task.isCancelled, let device, device.id == id else { return }
+        deliveryCheck.cancel()
         let count = device.expireRequests(at: .now)
         checkTestDelivery(device)
         updateDelivery(device)
@@ -779,9 +751,7 @@ public actor GlassesRuntime {
     }
 
     private func armDeadline(id: UUID, seconds: Int) {
-        deadline?.cancel()
-        deadline = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+        deadline.arm(after: .seconds(seconds)) { [weak self] in
             await self?.expire(id)
         }
     }
@@ -812,8 +782,7 @@ public actor GlassesRuntime {
     }
 
     private func cancelRetry() {
-        retryTask?.cancel()
-        retryTask = nil
+        retryTask.cancel()
         state.retryAt = nil
     }
 
@@ -824,8 +793,7 @@ public actor GlassesRuntime {
         let delay = retryDelay
         retryDelay = min(60, delay * 2)
         state.retryAt = .now.addingTimeInterval(Double(delay))
-        retryTask = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+        retryTask.arm(after: .seconds(delay)) { [weak self] in
             await self?.retry()
         }
     }
@@ -838,10 +806,9 @@ public actor GlassesRuntime {
     private func endConnection() {
         finishUnlinkRequest(confirmed: false)
         endSearch()
-        wakeCheck?.cancel()
+        wakeCheck.cancel()
         wakes.removeAll()
-        deliveryCheck?.cancel()
-        deliveryCheck = nil
+        deliveryCheck.cancel()
         state.delivery = DeliveryReport()
         capabilityAnnouncement?.cancel()
         disconnectSpeech()
@@ -859,9 +826,8 @@ public actor GlassesRuntime {
         disconnectSchedule()
         state.toDos.items.removeAll()
         cancelRetry()
-        deadline?.cancel()
-        registrationRetry?.cancel()
-        registrationRetry = nil
+        deadline.cancel()
+        registrationRetry.cancel()
         initialSync?.cancel()
         if state.pendingChange != nil {
             finishVerification()
@@ -871,7 +837,6 @@ public actor GlassesRuntime {
         state.lastLauncherRequest = nil
         device = nil
         selected = nil
-        requiresSystemAuthorization = false
         state.ancs = nil
         notificationCheck?.cancel()
         state.notifications = NotificationChannel()

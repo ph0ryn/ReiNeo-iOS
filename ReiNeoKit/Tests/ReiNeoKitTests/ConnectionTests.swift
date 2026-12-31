@@ -21,9 +21,10 @@ struct ConnectionTests {
     }
 
     @Test(arguments: [BluetoothUnavailable.unauthorized, .unsupported, .other("Unavailable"), .poweredOff])
-    func registeredPairExpectsBluetoothAndRecoveryPreservesUnrelatedIssues(_ reason: BluetoothUnavailable) async {
+    func registeredPairExpectsBluetoothAndRecoveryPreservesUnrelatedIssues(_ reason: BluetoothUnavailable) async throws {
         let runtime = GlassesRuntime()
-        await runtime.restore(Registration(id: peer.id, name: peer.name, address: address, client: address, confirmed: true))
+        let saved = Registration(id: peer.id, name: peer.name, address: address, client: address, confirmed: true)
+        try await runtime.restorePairing(registration: saved, client: address)
         await runtime.handle(.unavailable(reason))
         #expect(await runtime.state.issue == reason.message)
         await runtime.report("Unrelated")
@@ -286,10 +287,10 @@ struct ConnectionTests {
         #expect(await runtime.state.connection == .connecting(glasses.peer.name))
     }
 
-    @Test func transientConnectionFailuresRetryOnlyRegisteredGlasses() async {
+    @Test func transientConnectionFailuresRetryOnlyRegisteredGlasses() async throws {
         let runtime = GlassesRuntime()
         let saved = Registration(id: peer.id, name: peer.name, address: address, client: address, confirmed: true)
-        await runtime.restore(saved)
+        try await runtime.restorePairing(registration: saved, client: saved.client)
         await runtime.handle(.failed(peer, "Timed out"))
         #expect(await runtime.state.retryAt != nil)
         await runtime.reconnect()
@@ -323,10 +324,12 @@ struct ConnectionTests {
         #expect(await runtime.state.connection == .unpaired)
     }
 
-    @Test func discardedLegacyRegistrationCannotReconnect() async {
+    @Test func unconfirmedRegistrationCannotReconnect() async {
         let runtime = GlassesRuntime(voice: SpeechService().client, deleteRegistration: {})
         let partial = Registration(id: peer.id, name: peer.name, address: address, client: address, confirmed: false)
-        await runtime.restore(partial)
+        await #expect(throws: WireError.malformed) {
+            try await runtime.restorePairing(registration: partial, client: partial.client)
+        }
         await runtime.reconnect()
         #expect(await runtime.registeredPeer == nil)
         #expect(await runtime.state.issue == nil)
@@ -360,12 +363,12 @@ struct ConnectionTests {
         #expect(await glasses.runtime.state.info.battery == 91)
     }
 
-    @Test func aStaleDisconnectCannotTearDownANewConnection() async {
+    @Test func aStaleDisconnectCannotTearDownANewConnection() async throws {
         let runtime = GlassesRuntime()
         let old = UUID()
         let new = UUID()
         let saved = Registration(id: peer.id, name: peer.name, address: address, client: address, confirmed: true)
-        await runtime.restore(saved)
+        try await runtime.restorePairing(registration: saved, client: saved.client)
         await runtime.handle(.opened(old, peer))
         await runtime.handle(.opened(new, peer))
         await runtime.handle(.closed(old, "Old connection"))

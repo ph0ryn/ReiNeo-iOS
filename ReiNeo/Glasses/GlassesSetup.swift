@@ -4,7 +4,7 @@ import ReiNeoKit
 import SwiftUI
 
 /// The picker authorizes a specific peripheral. Device ownership is checked in ReiNeoKit.
-@MainActor @Observable
+@Observable
 final class GlassesSetup {
     private let runtime: GlassesRuntime
     private var session: ASAccessorySession?
@@ -116,7 +116,7 @@ final class GlassesSetup {
                 self?.pendingID = nil
             }
             do {
-                _ = try await runtime.setUpAccessory(id: id, name: name) { address in
+                try await runtime.setUpAccessory(id: id, name: name) { address in
                     try Task.checkCancellation()
                     if item.state == .awaitingAuthorization {
                         let settings = ASAccessorySettings()

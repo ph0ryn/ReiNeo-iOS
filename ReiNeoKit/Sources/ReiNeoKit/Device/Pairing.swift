@@ -79,22 +79,15 @@ struct PairingStatus {
     }
 }
 
-struct AppIdentity: Sendable {
-    let certificate: Data
-    let privateKey: P256.Signing.PrivateKey
-}
-
 /// One handshake per physical connection. Device registration is confirmed with a separate GATT read.
 struct Handshake {
-    private enum Stage { case identifying, proof, certificate(Data), complete }
+    private enum Stage { case identifying, proof, complete }
     private let registration: Registration
-    private let identity: AppIdentity?
     private var stage: Stage = .identifying
     private(set) var serial: String?
 
-    init(_ registration: Registration, identity: AppIdentity? = nil) {
+    init(_ registration: Registration) {
         self.registration = registration
-        self.identity = identity
     }
 
     var authenticated: Bool {
@@ -105,7 +98,7 @@ struct Handshake {
     func hello(reconnecting: Bool) -> TLV {
         let iosDeviceType: UInt8 = 1
         let fields = [
-            TLV(16, [identity == nil ? 1 : 2]), TLV(17, registration.client),
+            TLV(16, [1]), TLV(17, registration.client),
             TLV(18, "iPhone".utf8), TLV(19, [iosDeviceType]), TLV(22, "Apple".utf8),
             TLV(23, "iPhone".utf8), TLV(27, [reconnecting ? 2 : 1]),
         ]
@@ -124,19 +117,6 @@ struct Handshake {
         case (.identifying, 0x11):
             guard fields[17] == registration.address else { throw PairingError.differentGlasses }
             serial = fields[20].flatMap { String(data: $0, encoding: .utf8) }
-            if let identity {
-                guard let nonce = fields[28], nonce.count == 16,
-                      let id = fields[29], id.count == 4, let serial = fields[20], !serial.isEmpty,
-                      !identity.certificate.isEmpty, identity.certificate.count <= 65000
-                else { throw PairingError.challenge }
-                var transcript = Data("RAYNEO_APP_AUTH_V1".utf8) + [0, 1] + id + nonce
-                transcript.appendBE(UInt16(serial.count))
-                transcript.append(serial)
-                let signature = try identity.privateKey.signature(for: transcript)
-                stage = .certificate(id)
-                let proof = [TLV(16, [1]), TLV(17, id), TLV(18, identity.certificate), TLV(19, signature.rawRepresentation)]
-                return TLV(0x20, proof.flatMap(\.encoded))
-            }
             guard fields[28] == nil, fields[29] == nil else { throw PairingError.challenge }
             let random = try Self.random(count: 4)
             let hash = proof(random)
@@ -148,12 +128,6 @@ struct Handshake {
                   let value = fields[17], value.count == 32,
                   value == proof(random)
             else { throw PairingError.authenticationFailed }
-            stage = .complete
-
-        case (.certificate(let id), 0x21):
-            guard let responseID = fields[17], responseID.count == 4 else { throw PairingError.challenge }
-            guard responseID == id else { return nil }
-            guard fields[16] == Data([0]) else { throw PairingError.authenticationFailed }
             stage = .complete
 
         default: throw PairingError.unexpectedState

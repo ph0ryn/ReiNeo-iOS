@@ -129,23 +129,16 @@ struct DeviceSessionTests {
         return try Frame(number: 5, bus: 16, payload: proof.encoded).encode()
     }
 
-    @Test func certificatePairingWaitsForTheMatchingSessionBeforeBonding() throws {
-        let identity = AppIdentity(certificate: Data([1, 2, 3]), privateKey: P256.Signing.PrivateKey())
-        let session = DeviceSession(peer: peer, saved: nil, selected: true, identity: identity, pairingClient: client)
+    @Test func certificateChallengePreventsBonding() throws {
+        let session = DeviceSession(peer: peer, saved: nil, selected: true, pairingClient: client)
         #expect(try session.accept(.status(address + [0] + Data(count: 6))) == [.subscribe])
         #expect(try session.accept(.subscribed).last == .diagnostic("Handshake sent 0x11"))
         let id = Data([1, 2, 3, 4])
         let fields = [TLV(17, address), TLV(20, "XYZ".utf8), TLV(28, Data(count: 16)), TLV(29, id)]
         let challenge = TLV(0x11, fields.flatMap(\.encoded))
         let frame = Frame(number: 1, bus: 16, payload: challenge.encoded)
-        #expect(try session.accept(.bytes(.ble, frame.encode())).last == .diagnostic("Handshake sent 0x20"))
-        func reply(_ sessionID: Data) throws -> DeviceSession.Input {
-            let result = TLV(0x21, TLV(16, [0]).encoded + TLV(17, sessionID).encoded)
-            return .bytes(.ble, try Frame(number: 2, bus: 16, payload: result.encoded).encode())
-        }
-        #expect(try session.accept(reply(Data(count: 4))) == [.diagnostic("Handshake received 0x21")])
-        #expect(try session.accept(reply(id)) == [.diagnostic("Handshake received 0x21"), .bond])
-        #expect(try session.accept(.bonded) == [.readStatus])
+        #expect(throws: PairingError.challenge) { try session.accept(.bytes(.ble, frame.encode())) }
+        #expect(!session.isReady)
     }
 
     private func verifyingSession(firstPairing: Bool = true) throws -> DeviceSession {

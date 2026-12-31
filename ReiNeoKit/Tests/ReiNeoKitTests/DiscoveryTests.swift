@@ -9,9 +9,9 @@ struct DiscoveryTests {
         Registration(id: peer.id, name: peer.name, address: Data(count: 6), client: Data(count: 6), confirmed: true)
     }
 
-    @Test func dismissingThePickerRestoresThePendingBackgroundConnection() async {
+    @Test func dismissingThePickerRestoresThePendingBackgroundConnection() async throws {
         let runtime = GlassesRuntime()
-        await runtime.restore(registered)
+        try await runtime.restorePairing(registration: registered, client: registered.client)
         await runtime.handle(.waiting(peer.id))
         await runtime.findGlasses()
         await runtime.stopSearching()
@@ -33,9 +33,9 @@ struct DiscoveryTests {
         #expect(await runtime.state.connection == .unpaired)
     }
 
-    @Test func reopeningSearchDuringAnAutomaticRetryStillResumesItAfterTimeout() async {
+    @Test func reopeningSearchDuringAnAutomaticRetryStillResumesItAfterTimeout() async throws {
         let runtime = GlassesRuntime()
-        await runtime.restore(registered)
+        try await runtime.restorePairing(registration: registered, client: registered.client)
         await runtime.handle(.failed(peer, "Out of range"))
         await runtime.findGlasses()
         await runtime.handle(.scanEnded)
@@ -45,9 +45,9 @@ struct DiscoveryTests {
         #expect(await runtime.state.connection == .connecting(peer.name))
     }
 
-    @Test func lateEventsFromTheCancelledAttemptCannotChooseWhileBrowsing() async {
+    @Test func lateEventsFromTheCancelledAttemptCannotChooseWhileBrowsing() async throws {
         let runtime = GlassesRuntime()
-        await runtime.restore(registered)
+        try await runtime.restorePairing(registration: registered, client: registered.client)
         await runtime.findGlasses()
         await runtime.handle(.opened(UUID(), peer))
         await runtime.handle(.failed(peer, "Old failure"))
@@ -61,11 +61,9 @@ struct DiscoveryTests {
         #expect(await runtime.state.connection == .authenticating(peer.name))
     }
 
-    @Test func legacyRegistrationDoesNotRestrictNewSelections() async {
+    @Test func standaloneClientDoesNotRestrictNewSelections() async throws {
         let runtime = GlassesRuntime(voice: SpeechService().client, deleteRegistration: {})
-        var saved = registered
-        saved.confirmed = false
-        await runtime.restore(saved)
+        try await runtime.restorePairing(registration: nil, client: registered.client)
         await runtime.reconnect()
         #expect(await runtime.state.discovery == .idle)
         await runtime.findGlasses()
@@ -83,9 +81,9 @@ struct DiscoveryTests {
         #expect(await runtime.state.retryAt == nil)
     }
 
-    @Test func closingSearchAfterAnOwnershipMismatchDoesNotTryToRebind() async {
+    @Test func closingSearchAfterAnOwnershipMismatchDoesNotTryToRebind() async throws {
         let runtime = GlassesRuntime()
-        await runtime.restore(registered)
+        try await runtime.restorePairing(registration: registered, client: registered.client)
         let id = UUID()
         await runtime.handle(.opened(id, peer))
         await runtime.handle(.input(id, .status(registered.address + [2] + Data(repeating: 1, count: 6))))

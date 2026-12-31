@@ -45,7 +45,7 @@ struct ConnectedGlasses {
         let client = Data([2, 4, 6, 8, 10, 12])
         let address = Data([2, 3, 4, 5, 6, 7])
         let record = Registration(id: peer.id, name: peer.name, address: address, client: client, confirmed: true)
-        await runtime.restore(record)
+        try await runtime.restorePairing(registration: record, client: record.client)
         await runtime.handle(.opened(id, peer))
     }
 

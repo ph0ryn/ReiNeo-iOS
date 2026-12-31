@@ -17,23 +17,15 @@ struct UnlinkTests {
         return g
     }
 
-    @Test(arguments: [true, false])
-    func legacyCleanupRunsWithoutForegroundOrUserAction(succeeds: Bool) async throws {
-        defer { clean() }
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        let (calls, deleted) = AsyncStream<Bool>.makeStream()
-        let runtime = GlassesRuntime(voice: speech.service.client, defaults: defaults, deleteRegistration: {
-            deleted.yield(true)
-            if !succeeds { throw Keychain.Failure(status: -1) }
-        })
-        let peer = Peer(id: UUID(), name: "Test")
-        await runtime.restore(Registration(id: peer.id, name: peer.name, address: Data(count: 6),
-            client: Data(count: 6), confirmed: false))
-        deleted.finish()
-        #expect(await calls.reduce(into: []) { $0.append($1) } == [true])
+    @Test func unconfirmedRegistrationCannotBeUnlinkedOrDeletedDuringRestore() async throws {
+        let runtime = GlassesRuntime(voice: speech.service.client,
+            deleteRegistration: { Issue.record("Unexpected registration deletion") })
+        let record = PairingTests().record(confirmed: false)
+        await #expect(throws: WireError.malformed) {
+            try await runtime.restorePairing(registration: record, client: record.client)
+        }
         #expect(await runtime.state.unlinkTarget == nil)
         #expect(await runtime.state.connection == .unpaired)
-        #expect(await runtime.state.issue == nil)
     }
 
     private func clean() { UserDefaults.standard.removePersistentDomain(forName: suite) }
@@ -45,7 +37,7 @@ struct UnlinkTests {
         }
     ) async throws -> Task<Void, Never> {
         let target = try #require(await g.runtime.state.unlinkTarget)
-        try #require(target.connected)
+        try #require(target.connection == g.id)
         let task = Task {
             await g.runtime.unlink(target, removeAccessory: removeAccessory)
         }
@@ -206,7 +198,7 @@ struct UnlinkTests {
         let fixture = PairingTests()
         await retry.input(.status(fixture.address + [2] + fixture.client))
         do {
-            _ = try await setup.value
+            try await setup.value
             Issue.record("Reused the old registration")
         } catch let error as SetupFailure {
             #expect(error.requiresExplanation)
