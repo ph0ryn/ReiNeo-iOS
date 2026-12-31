@@ -16,7 +16,7 @@ final class MuseTunnel {
     let destination: MuseDestination
     var socket: (any MuseStream)?
     var opening: Task<Void, Never>?
-    var expiry: Task<Void, Never>?
+    let expiry = SessionDeadline()
     var upload: Task<Void, Never>?
     var download: Task<Void, Never>?
     var outgoing: [Data] = []
@@ -32,7 +32,7 @@ final class MuseTunnel {
     }
 
     func stop() {
-        expiry?.cancel()
+        expiry.cancel()
         opening?.cancel()
         upload?.cancel()
         download?.cancel()
@@ -119,7 +119,7 @@ extension GlassesRuntime {
             return
         }
         pipe.opening = nil
-        pipe.expiry?.cancel()
+        pipe.expiry.cancel()
         pipe.socket = socket
         state.muse.openStreams += 1
         guard sendMuse(.opened(key.id, true)) != nil else {
@@ -165,10 +165,11 @@ extension GlassesRuntime {
     }
 
     func setMuseDeadline(_ pipe: MuseTunnel, at instant: ContinuousClock.Instant?) {
-        pipe.expiry?.cancel()
-        guard let instant else { return }
-        pipe.expiry = Task { [weak self, key = pipe.key] in
-            do { try await Task.sleep(until: instant, clock: .continuous) } catch { return }
+        guard let instant else {
+            pipe.expiry.cancel()
+            return
+        }
+        pipe.expiry.arm(at: instant) { [weak self, key = pipe.key] in
             await self?.expireMuseStream(key)
         }
     }

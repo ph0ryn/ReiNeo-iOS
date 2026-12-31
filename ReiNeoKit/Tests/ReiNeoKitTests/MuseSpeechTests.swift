@@ -67,6 +67,23 @@ struct MuseSpeechTests {
         #expect(await g.runtime.state.muse.voice == .idle)
     }
 
+    @Test func newInterimTextCancelsPendingFinalization() async throws {
+        defer { setup.cleanup() }
+        let g = try await paired()
+        try await g.muse(sample(0))
+        let voice = try await cloud.call(0)
+        await voice.emit(.ready)
+        try await g.muse(end(1))
+        await voice.emit(.transcript("Good", final: true))
+        await voice.emit(.transcript(" morning", final: false))
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(await g.runtime.state.muse.voice == .transcribing)
+        #expect(try await g.outgoingMuse().isEmpty)
+        await voice.emit(.transcript(" morning", final: true))
+        let result = try await g.outgoingMuse(waitFor: 1)
+        #expect(result.map(\.packet) == [.voiceText(42, 0, part: 0, count: 1, text: "Good morning")])
+    }
+
     @Test(arguments: [true, false])
     func onlyCompleteMuseAudioRequestsTimeAndExpirationLeavesChatConnected(expire: Bool) async throws {
         defer { setup.cleanup() }

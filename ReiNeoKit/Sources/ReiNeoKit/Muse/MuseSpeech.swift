@@ -20,8 +20,8 @@ final class MuseSpeech {
     var recorded: [Data] = []
     var inputEnded = false
     var replay: Task<Void, Never>?
-    var expiry: Task<Void, Never>?
-    var settle: Task<Void, Never>?
+    let expiry = SessionDeadline()
+    let settle = SessionDeadline()
 
     init(_ source: Source, _ session: AudioSession, _ language: String, _ feed: AudioFeed) {
         self.source = source
@@ -32,8 +32,8 @@ final class MuseSpeech {
     }
 
     func stop() {
-        expiry?.cancel()
-        settle?.cancel()
+        expiry.cancel()
+        settle.cancel()
         replay?.cancel()
         feed.close()
     }
@@ -182,21 +182,18 @@ extension GlassesRuntime {
     }
 
     private func timeMuseVoice(_ speech: MuseSpeech, after interval: Duration) {
-        speech.expiry?.cancel()
         let deadline = min(speech.deadline, .now.advanced(by: interval))
-        speech.expiry = Task { [weak self, key = speech.session] in
-            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+        speech.expiry.arm(at: deadline) { [weak self, key = speech.session] in
             await self?.finishMuseVoice(key, .timeout)
         }
     }
 
     private func settleMuseVoice(_ speech: MuseSpeech, updated: Bool) {
-        speech.settle?.cancel()
         guard let delay = speech.transcript.settleDelay(legacy: speech.source.legacy, updated: updated) else {
+            speech.settle.cancel()
             return
         }
-        speech.settle = Task { [weak self, key = speech.session] in
-            do { try await Task.sleep(for: delay) } catch { return }
+        speech.settle.arm(after: delay) { [weak self, key = speech.session] in
             await self?.finishMuseVoice(key, .ok)
         }
     }

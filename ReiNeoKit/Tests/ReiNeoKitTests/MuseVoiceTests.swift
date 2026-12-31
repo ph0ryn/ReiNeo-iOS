@@ -71,6 +71,16 @@ struct MuseVoiceTests {
             ])
     }
 
+    @Test func theLargestTranscriptFitsIn65FragmentsAndRejectsAnotherByte() throws {
+        var transcript = MuseTranscript()
+        try transcript.accept(String(repeating: "駅", count: 21845), final: true)
+        #expect(transcript.text.utf8.count == 65535)
+        let parts = MuseVoiceStatus.ok.packets(7, text: transcript.text)
+        #expect(parts.count == 65)
+        #expect(parts.last == .voiceText(7, 0, part: 64, count: 65, text: String(repeating: "駅", count: 21)))
+        #expect(throws: MuseVoiceStatus.tooLong) { try transcript.accept("a", final: true) }
+    }
+
     @Test func rejectsInvalidTextPartNumbersAndCounts() throws {
         let zero = Muse.voiceText(1, 0, part: 0, count: 0, text: "one")
         let extra = Muse.voiceText(1, 0, part: 2, count: 2, text: "two")

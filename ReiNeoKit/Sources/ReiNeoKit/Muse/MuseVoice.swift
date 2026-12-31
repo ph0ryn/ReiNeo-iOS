@@ -42,7 +42,6 @@ enum MuseVoiceStatus: UInt8, Error {
             if part.utf8.count + scalar.utf8.count > 1023 {
                 parts.append(part)
                 part = ""
-                if parts.count == Int(UInt16.max) { return Self.tooLong.packets(turn, text: "") }
             }
             part.unicodeScalars.append(scalar)
         }

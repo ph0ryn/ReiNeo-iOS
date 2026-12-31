@@ -29,12 +29,11 @@ final class MuseLink {
     let id = UUID()
     var accepting = true
     var network: Task<Void, Never>?
-    var expiry: Task<Void, Never>?
+    let expiry = SessionDeadline()
     var streams: [UInt32: MuseTunnel] = [:]
 
     deinit {
         network?.cancel()
-        expiry?.cancel()
         for pipe in streams.values { pipe.stop() }
     }
 }
@@ -106,8 +105,7 @@ extension GlassesRuntime {
         guard sendMuse(message) != nil else { return }
         state.muse.issue = nil
         state.muse.pending = change
-        link.expiry = Task { [weak self, id = link.id] in
-            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+        link.expiry.arm(after: .seconds(30)) { [weak self, id = link.id] in
             await self?.museChangeExpired(id)
         }
         publish()
@@ -121,7 +119,7 @@ extension GlassesRuntime {
     }
 
     private func finishMuseChange(_ issue: String? = nil) {
-        museLink?.expiry?.cancel()
+        museLink?.expiry.cancel()
         state.muse.pending = nil
         state.muse.issue = issue
     }
