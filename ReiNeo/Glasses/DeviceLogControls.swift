@@ -20,12 +20,12 @@ struct DeviceLogControls: View {
             case .inspecting: ProgressView("Checking diagnostics…")
             case .verified(let bytes, let included, let excluded):
                 LabeledContent("Verified", value: formatted(bytes))
-                if included > 0 { LabeledContent("Readable Ranges", value: included.formatted()) }
+                if included > 0 { LabeledContent("Log Fragments", value: included.formatted()) }
                 if excluded > 0 { LabeledContent("Excluded Ranges", value: excluded.formatted()) }
                 if included == 0 {
                     Label(
-                        "The file passed verification, but it had no logs that could be shared safely.",
-                        systemImage: "lock.shield"
+                        "The file passed verification, but ReiNeo found no supported logs.",
+                        systemImage: "info.circle"
                     )
                     .font(.footnote).foregroundStyle(.secondary)
                 }
@@ -46,11 +46,11 @@ struct DeviceLogControls: View {
         } footer: {
             if model.state.mac.logs {
                 Text(
-                    "Keep Forward Logs on for the same Mac throughout the download. Private and unrecognized data is excluded."
+                    "Keep Forward Logs on for the same Mac throughout the download. Logs may include credentials."
                 )
             } else {
                 Text(
-                    "This checks a diagnostic file from your glasses and discards it. To save readable logs, turn on Forward Logs before collecting."
+                    "ReiNeo checks the diagnostic file and discards it. To save logs, turn on Forward Logs before collecting."
                 )
             }
         }

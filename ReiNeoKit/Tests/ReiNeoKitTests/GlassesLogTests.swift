@@ -176,7 +176,8 @@ struct GlassesLogTests {
         let config = try RelayConfig(address: "100.82.7.8", port: 34938, key: Data(0..<32))
         var prefs = RelayPreferences(config: config, control: change == .revokeControl, logs: change != .enableLate)
         let old = await runtime.applyMac(prefs)
-        let data = LogArchiveTests().tar("ap.log", Data("Boot OK\npassword=\nnot-for-export\n".utf8))
+        let body = Data("Boot OK\npassword=\nfixture\n".utf8)
+        let data = LogArchiveTests().tar("ap.log", body)
         let report = Transfer.Info(id: id, name: "data", size: UInt64(data.count), md5: data.fileChecksum, bus: 11)
         await runtime.collectGlassesLogs()
         try await offer(report)
@@ -198,7 +199,7 @@ struct GlassesLogTests {
         let end = Transfer.Chunk(id: id, number: 1, offset: 0, size: UInt32(data.count))
         try await glasses.receive(17, Transfer.data(end, data).encoded())
         for await state in await runtime.updates() where !state.glassesLogs.isBusy {
-            #expect(state.glassesLogs == .verified(bytes: data.count, included: 1, excluded: 1))
+            #expect(state.glassesLogs == .verified(bytes: data.count, included: 1, excluded: 0))
             break
         }
         writer.finish()
@@ -207,8 +208,8 @@ struct GlassesLogTests {
             if case .deviceLogs(let records) = item { downloaded += records }
         }
         if change == .allowControl || change == .revokeControl {
-            #expect(downloaded.map(\.kind) == [.deviceLog, .omitted])
-            #expect(downloaded.compactMap(\.bytes) == [Data("Boot OK\n".utf8)])
+            #expect(downloaded.map(\.kind) == [.deviceLog])
+            #expect(downloaded.compactMap(\.bytes) == [body])
         } else {
             #expect(downloaded.isEmpty)
         }
@@ -229,7 +230,7 @@ struct GlassesLogTests {
         #expect(replies.map(\.needsAck) == [false, false, false])
         let states = await runtime.updates()
         for await state in states where !state.glassesLogs.isBusy {
-            #expect(state.glassesLogs == .verified(bytes: data.count, included: 1, excluded: 1))
+            #expect(state.glassesLogs == .verified(bytes: data.count, included: 1, excluded: 0))
             #expect(!state.mac.enabled)
             #expect(!state.diagnostics.contains { $0.message.contains("abc") })
             break

@@ -38,7 +38,6 @@ struct AccessorySetupTests {
             address: Data(count: 6), client: Data(count: 6), confirmed: false))
         let message = await g.runtime.state.diagnostics.last?.message
         #expect(message == "Cleared incomplete pairing")
-        if let message { #expect(!TraceCapture.sensitive(message)) }
     }
 
     enum Stage: CaseIterable { case authenticating, bonding, verifying, authorizing }

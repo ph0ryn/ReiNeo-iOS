@@ -57,7 +57,7 @@ struct TraceJournalTests {
         var stream = TraceCapture(connection: connection, link: .mfi, direction: .received)
         let event = Message(type: 14, text: "Private words", data: Data([7, 8]))
         let a = Frame(number: 31, bus: 19, payload: event.encoded, needsAck: true)
-        let b = Frame(number: 8, bus: 16, payload: Data([1, 2]))
+        let b = Frame(number: 8, bus: 16, payload: TLV(0x18, [1, 2]).encoded)
         let bytes = try a.encode()
         let time = Date(timeIntervalSince1970: 4)
         #expect(stream.append(bytes.prefix(4), time: time).isEmpty)
@@ -68,12 +68,14 @@ struct TraceJournalTests {
         var outgoing = TraceCapture(connection: connection, link: .mfi, direction: .written)
         let ack = try #require(a.acknowledgment).encode()
         for item in outgoing.append(ack) { try archive.receive(item) }
+        let tunnel = try Frame(number: 9, bus: 28, payload: Muse.data(1, 1, Data([1])).encoded()).encode()
+        for item in stream.append(tunnel) { try archive.receive(item) }
         var frames: [TraceFrame] = []
         try archive.enumerateFrames { frames.append($0) }
-        #expect(frames.map(\.sequence) == [31, 8, 31])
-        #expect(frames.map(\.result) == [.verified, .omitted, .verified])
-        #expect(frames.map(\.kind) == [.received, .omitted, .written])
-        #expect(frames.map(\.acknowledgment) == [false, false, true])
+        #expect(frames.map(\.sequence) == [31, 8, 31, 9])
+        #expect(frames.map(\.result) == [.verified, .verified, .verified, .omitted])
+        #expect(frames.map(\.kind) == [.received, .received, .written, .omitted])
+        #expect(frames.map(\.acknowledgment) == [false, false, true, false])
         let first = try #require(frames.first)
         #expect(first.needsAck == true && first.messageType == 14)
         #expect(first.time == time && first.endTime == time.addingTimeInterval(1))
@@ -127,7 +129,7 @@ struct TraceJournalTests {
         let second = TraceRecord(
             id: UUID(), time: .now, connection: first.connection, kind: .diagnostic, text: "Ready")
         let missing = TraceRecord(
-            id: UUID(), time: .now, connection: first.connection, kind: .omitted, text: "Authentication", size: 65)
+            id: UUID(), time: .now, connection: first.connection, kind: .omitted, text: "Incomplete frame", size: 65)
         do {
             let journal = try TraceJournal(file: path)
             try journal.append([first, second, missing])

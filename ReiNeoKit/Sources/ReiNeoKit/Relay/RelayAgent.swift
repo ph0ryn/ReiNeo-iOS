@@ -73,12 +73,10 @@ actor RelayAgent {
                 await update(force: true)
             case .diagnostic(let event):
                 guard prefs?.logs == true else { continue }
-                let safe = !TraceCapture.sensitive(event.message)
                 save([
                     TraceRecord(
                         id: event.id, time: event.date, connection: event.connection,
-                        kind: safe ? .diagnostic : .omitted,
-                        text: safe ? event.message : "Authentication data excluded")
+                        kind: .diagnostic, text: event.message)
                 ])
                 await update()
             case .bytes(let id, let link, let direction, let bytes, let time):

@@ -57,7 +57,7 @@ xcodebuild -project ReiNeo.xcodeproj -scheme ReiNeo \
 ## Muse の接続
 
 1. 登録済みの対応機を接続し、「Apps」→「Muse」で「iPhone Relay」と、グラスが報告する「SDK Token」「Muse App」の状態を確認する。
-2. トークンが未設定なら「Enter SDK Token」から本人の [Muse SDK トークン](https://gadgets.muse.ai/settings/sdk-tokens)を入力して保存する。既存のトークンはそのまま使える。入力内容は ReiNeo に保存しない。
+2. トークンが未設定なら「Enter SDK Token」から本人の [Muse SDK トークン](https://gadgets.muse.ai/settings/sdk-tokens)を入力して保存する。既存のトークンはそのまま使える。「Forward Logs」がオンの場合、入力したトークンも通信ログに残り、Mac に転送される。
 3. 未ペアリングなら「Start Pairing」を押す。Muse アプリの「Settings」→「Devices」で該当する「MuseGadget」を追加する。ネットワーク選択では「RayNeo Phone Network」を選ぶ。ReiNeo に戻り「Paired」を確認する。解除は Muse アプリで行う。
 4. 音声入力も使う場合は、RayNeo へのサインインと「Voice Language」を確認し、グラスから入力を開始する。
 
@@ -88,7 +88,7 @@ ReiNeoKit/.build/debug/reineo-mac setup 100.80.10.20 33967
 ReiNeoKit/.build/debug/reineo-mac serve
 ```
 
-Mac は設定した Tailscale アドレスで待ち受ける。iPhone で送信先を確かめ、必要な権限だけを有効にする。「Allow Mac Control」で通信の操作、「Forward Logs」で送受信記録の転送を許可する。ログには音声、会話本文、徒歩案内中の位置が含まれる。開発時に内容を表示するには `serve --live` を使う。
+Mac は設定した Tailscale アドレスで待ち受ける。iPhone で送信先を確かめ、必要な権限だけを有効にする。「Allow Mac Control」で通信の操作、「Forward Logs」で送受信記録の転送を許可する。ログには認証情報、音声、会話本文、徒歩案内中の位置が含まれる。開発時に内容を表示するには `serve --live` を使う。
 
 | 待ち受け中の入力 | 動作 |
 | --- | --- |
@@ -116,7 +116,7 @@ ReiNeoKit/.build/debug/reineo-mac frames 15
 | `result` | 意味 |
 | --- | --- |
 | `verified` | 長さ、CRC、バス、番号、応答種別が一致した。共通メッセージでは `messageType` も出力する |
-| `omitted` | 機密情報などを含む可能性があり、本文が除外された |
+| `omitted` | 予定や通知の本文など、通信記録に含めない範囲がある |
 | `incomplete` | 記録の末尾などでフレーム全体がまだ届いていない |
 | `invalid` | 断片を結合した結果がフレームの形式や記録情報と一致しない |
 
@@ -128,3 +128,5 @@ ReiNeoKit/.build/debug/reineo-mac export > "$HOME/reineo-trace.jsonl"
 ```
 
 出力は 1 行 1 件の JSON。時刻は Unix エポックからのミリ秒、バイト列は Base64 で表す。`chunk`、`offset`、`size` でコールバック内の範囲を、`frame` で複数回に分かれたフレームを照合する。除外された範囲は理由とサイズから判別する。出力先には機密データを保管できる場所を選ぶ。
+
+グラスから取得したログは `kind` が `deviceLog` の行に入る。`text` はアーカイブ内のファイル名を示す。テキストログや RNEvents の辞書・イベントファイルを復元するには、同じ `chunk` の行を `offset` 順に並べ、Base64 を復号した `bytes` を連結する。

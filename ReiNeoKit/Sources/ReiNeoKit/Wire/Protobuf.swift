@@ -53,10 +53,6 @@ struct Protobuf {
         return try text(number)
     }
 
-    func containsOnlySingularFields(in range: ClosedRange<Int>) -> Bool {
-        fieldCount == fields.count && fields.keys.allSatisfy(range.contains)
-    }
-
     func unsigned<T: UnsignedInteger>(_ number: Int, as type: T.Type = T.self) throws -> T {
         guard let field = fields[number] else { return 0 }
         guard case .integer(let raw) = field, let value = T(exactly: raw) else { throw WireError.malformed }

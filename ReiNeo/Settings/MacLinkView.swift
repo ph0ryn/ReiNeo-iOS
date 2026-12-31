@@ -78,7 +78,7 @@ struct MacLinkView: View {
                     .accessibilityIdentifier("log-forwarding")
                 } footer: {
                     Text(
-                        "Includes audio, conversations, device data and your position during walks. Credentials and unrecognized private data are omitted. Unsent records stay on this iPhone."
+                        "Logs can include credentials, audio, conversations, device data and your position during walks. Unsent records stay on this iPhone."
                     )
                 }
                 Section {
@@ -194,7 +194,7 @@ struct MacLinkView: View {
         case .control:
             "This Mac can send raw commands, change settings and read replies. Only allow a Mac you trust."
         case .logs:
-            "Audio, conversations, walking locations, diagnostics and pending logs will be saved and sent to this Mac, including after reconnecting."
+            "This iPhone saves logs and sends them to this Mac, including after reconnecting. Logs can include credentials, audio, conversations and walking locations."
         case .forget: "The pairing key will be removed from this iPhone. Previously saved logs will remain."
         case nil: ""
         }

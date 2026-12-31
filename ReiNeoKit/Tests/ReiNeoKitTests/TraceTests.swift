@@ -4,19 +4,13 @@ import Testing
 @testable import ReiNeoKit
 
 struct TraceTests {
-    @Test func navigationRouteUUIDsAreNotAccountCredentialsAndDoNotMaskNestedSecrets() throws {
+    @Test func navigationMessagesKeepTheirIdentifiersAndNestedAccountFields() throws {
         var stream = TraceCapture(connection: id, link: .ble, direction: .written)
-        let route = try RouteIdentity()
-        let position = try Message(type: 0x3f, object: route.json)
-        let safe = try Frame(number: 10, bus: 32, payload: position.encoded).encode()
-        #expect(stream.append(safe).first?.bytes == safe)
-        var fields = route.json
+        var fields = try RouteIdentity().json
         fields["nested"] = ["accessToken": UUID().uuidString]
-        let unsafe = try Message(type: 0x3f, object: fields)
-        for (bus, message) in [(32, unsafe), (15, position), (32, try Message(type: 1, object: route.json))] {
-            let frame = try Frame(number: 11, bus: UInt8(bus), payload: message.encoded).encode()
-            #expect(stream.append(frame).first?.kind == .omitted)
-        }
+        let position = try Message(type: 0x3f, object: fields)
+        let frame = try Frame(number: 10, bus: 32, payload: position.encoded).encode()
+        #expect(stream.append(frame).first?.bytes == frame)
     }
 
     @Test func phoneNotificationBodiesStayPrivateEvenWhenTheContentIsUnlabelled() throws {
@@ -32,49 +26,47 @@ struct TraceTests {
         #expect(records.last?.bytes == availability)
     }
 
-    @Test func aBareMuseCredentialNeverReachesADiagnosticRecord() throws {
+    @Test func messagesPreserveCredentialsAndUnknownFieldsVerbatim() throws {
         var stream = TraceCapture(connection: id, link: .ble, direction: .received)
-        for value in [#"{"detail":"mgst_not-for-export"}"#, #"{"detail":"mg\u0073t_not-for-export"}"#] {
-            let payload = Message(type: 6, text: value).encoded
+        var extended = Message(type: 5, text: "{}").encoded
+        extended.blob(21, Data("fixture".utf8))
+        let payloads = [
+            Message(type: 6, text: #"{"detail":"mgst_fixture"}"#).encoded,
+            Message(type: 6, text: #"{"detail":"mg\u0073t_fixture"}"#).encoded,
+            Message(type: 6, text: #"{"payload":[{"refreshTo\u006ben":"abcd"}]}"#).encoded,
+            Message(type: 1, text: #"{"body":"{\"pass\u0077ord\":\"abcd\"}"}"#).encoded,
+            Message(type: 6, data: Data("accessToken=fixture".utf8)).encoded,
+            extended,
+        ]
+        for payload in payloads {
             let frame = try Frame(number: 8, bus: 15, payload: payload).encode()
             let records = stream.append(frame)
-            #expect(records.count == 1 && records[0].kind == .omitted && records[0].bytes == nil)
+            #expect(records.map(\.kind) == [.received])
+            #expect(records.first?.bytes == frame)
             #expect(records.first?.size == frame.count)
-        }
-    }
-
-    @Test func escapedAndOpaqueCredentialsAreOmittedEvenWhenTheEnvelopeIsValid() throws {
-        var stream = TraceCapture(connection: id, link: .ble, direction: .received)
-        let message = Message(type: 6, text: #"{"payload":[{"refreshTo\u006ben":"abcd"}]}"#)
-        var extended = Message(type: 5, text: "{}").encoded
-        extended.blob(21, Data("private".utf8))
-        let extra = Message(type: 1, text: #"{"body":"{\"pass\u0077ord\":\"abcd\"}"}"#)
-        for payload in [message.encoded, extended, extra.encoded] {
-            let records = try stream.append(Frame(number: 8, bus: 15, payload: payload).encode())
-            #expect(records.count == 1 && records[0].kind == .omitted && records[0].bytes == nil)
         }
     }
 
     let id = UUID()
     let time = Date(timeIntervalSince1970: 1_900_000_001)
 
-    @Test func mixedChunksExcludeAuthenticationAndRetainTheOriginalByteSlices() throws {
+    @Test func mixedChunksPreservePairingAndAudioWithTheirOriginalByteSlices() throws {
         var capture = TraceCapture(connection: id, link: .ble, direction: .received)
-        let privateFrame = try Frame(number: 8, bus: 16, payload: TLV(0x18, [1, 2, 3, 4]).encoded).encode()
+        let pairing = try Frame(number: 8, bus: 16, payload: TLV(0x18, [1, 2, 3, 4]).encoded).encode()
         let audio = Message(type: 14, data: Data(0...20))
-        let clear = try Frame(number: 9, bus: 19, payload: audio.encoded).encode()
-        #expect(capture.append(privateFrame.prefix(7), time: time).isEmpty)
-        let crossing = privateFrame.dropFirst(7) + clear.prefix(5)
-        let hidden = capture.append(Data(crossing), time: time.addingTimeInterval(1))
-        #expect(hidden.allSatisfy { $0.kind == .omitted && $0.bytes == nil })
-        #expect(hidden.compactMap(\.size).reduce(0, +) == privateFrame.count)
-        let received = capture.append(Data(clear.dropFirst(5)), time: time.addingTimeInterval(2))
+        let sound = try Frame(number: 9, bus: 19, payload: audio.encoded).encode()
+        #expect(capture.append(pairing.prefix(7), time: time).isEmpty)
+        let crossing = pairing.dropFirst(7) + sound.prefix(5)
+        let first = capture.append(Data(crossing), time: time.addingTimeInterval(1))
+        #expect(first.allSatisfy { $0.kind == .received && $0.bus == 16 })
+        #expect(first.compactMap(\.bytes).reduce(Data(), +) == pairing)
+        let received = capture.append(Data(sound.dropFirst(5)), time: time.addingTimeInterval(2))
         try #require(received.count == 2)
-        #expect(received[0].chunk == hidden.last?.chunk)
-        #expect(received[0].offset == privateFrame.count - 7)
+        #expect(received[0].chunk == first.last?.chunk)
+        #expect(received[0].offset == pairing.count - 7)
         #expect(received[0].time == time.addingTimeInterval(1))
         #expect(received[1].time == time.addingTimeInterval(2))
-        #expect(received.compactMap(\.bytes).reduce(Data(), +) == clear)
+        #expect(received.compactMap(\.bytes).reduce(Data(), +) == sound)
         #expect(received.allSatisfy { $0.bus == 19 && $0.sequence == 9 && $0.link == .ble })
     }
 
@@ -93,7 +85,7 @@ struct TraceTests {
         }
     }
 
-    @Test func unknownFramesAndSensitiveMessagesNeverReachTheArchive() throws {
+    @Test func macTracesKeepPairingProxyAndMuseCredentials() throws {
         var capture = TraceCapture(connection: id, link: .mfi, direction: .written)
         for frame in [
             Frame(
@@ -102,14 +94,34 @@ struct TraceTests {
             Frame(
                 number: 2, bus: 15,
                 payload: Message(type: 6, text: #"{"payload":{"refreshToken":"secret"}}"#).encoded),
-            Frame(number: 3, bus: 28, payload: try Muse.token("mgst_do-not-export").encoded()),
+            Frame(number: 3, bus: 28, payload: try Muse.token("mgst_fixture").encoded()),
             Frame(number: 4, bus: 25, payload: Message(type: 1, text: "{}").encoded),
-            Frame(number: 5, bus: 31, payload: Data("secret".utf8)),
-            Frame(number: 6, bus: 16, payload: Data([1, 2]), isAck: true),
+            Frame(number: 5, bus: 25, payload: Data(#"{"headers":{"Authorization":"Bearer fixture"}}"#.utf8)),
+            Frame(number: 6, bus: 16, payload: TLV(0x18, [1, 2, 3, 4]).encoded),
+            Frame(number: 7, bus: 31, payload: Data("fixture".utf8)),
         ] {
-            let records = try capture.append(frame.encode())
-            #expect(!records.isEmpty && records.allSatisfy { $0.kind == .omitted && $0.bytes == nil })
+            let encoded = try frame.encode()
+            let records = capture.append(encoded)
+            #expect(records.map(\.kind) == [.written])
+            #expect(records.first?.bytes == encoded)
         }
+    }
+
+    @Test func rawTransfersCannotBypassInspectionOfDownloadedFiles() throws {
+        var capture = TraceCapture(connection: id, link: .ble, direction: .received)
+        let range = Transfer.Chunk(id: "token.log", number: 1, offset: 0, size: 1)
+        let bytes = try Transfer.data(range, Data([0xff])).encoded()
+        let frame = try Frame(number: 8, bus: 17, payload: bytes).encode()
+        let record = try #require(capture.append(frame).first)
+        #expect(record.kind == .omitted && record.bytes == nil)
+        #expect(record.size == frame.count)
+    }
+
+    @Test func malformedAcknowledgmentsAndIncompleteFramesStayOutOfTheArchive() throws {
+        var capture = TraceCapture(connection: id, link: .mfi, direction: .written)
+        let ack = try Frame(number: 6, bus: 16, payload: Data([1, 2]), isAck: true).encode()
+        let rejected = try #require(capture.append(ack).first)
+        #expect(rejected.kind == .omitted && rejected.bytes == nil)
         let fragment = try Frame(number: 7, bus: 6, payload: CapabilityPacket.query.encoded()).encode()
         #expect(capture.append(fragment.prefix(8)).isEmpty)
         let remaining = capture.finish()

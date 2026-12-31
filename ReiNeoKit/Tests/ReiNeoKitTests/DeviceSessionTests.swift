@@ -47,7 +47,6 @@ struct DeviceSessionTests {
     @Test func firstPairingSubscribesWithOnlyAnInMemoryRegistration() throws {
         let session = DeviceSession(peer: peer, saved: nil, selected: true)
         #expect(session.stepDescription == "checking pairing status")
-        #expect(!TraceCapture.sensitive(session.stepDescription))
         let actions = try session.accept(.status(address + [0] + Data(count: 6)))
         let saved = try #require(session.registration)
         #expect(saved.address == address)
@@ -55,7 +54,6 @@ struct DeviceSessionTests {
         #expect(!saved.confirmed)
         #expect(actions == [.saveClient(saved.client), .subscribe])
         #expect(session.stepDescription == "subscribing to BLE notifications")
-        #expect(!TraceCapture.sensitive(session.stepDescription))
         #expect(!session.isReady)
     }
 
@@ -75,7 +73,6 @@ struct DeviceSessionTests {
         let response = try Frame(number: 20, bus: 16, payload: identity.encoded).encode()
         let challenge = try session.accept(.bytes(.ble, response))
         #expect(session.stepDescription == "authenticating with glasses")
-        #expect(!TraceCapture.sensitive(session.stepDescription))
         #expect(hello.last == .diagnostic("Handshake sent 0x11"))
         #expect(challenge.first == .diagnostic("Handshake received 0x11"))
         #expect(challenge.last == .diagnostic("Handshake sent 0x18"))
@@ -99,10 +96,8 @@ struct DeviceSessionTests {
         let proof = try session.accept(.bytes(.ble, confirmation(saved.client)))
         #expect(proof == [.diagnostic("Handshake received 0x19"), .bond])
         #expect(session.stepDescription == "waiting for Bluetooth pairing")
-        #expect(!TraceCapture.sensitive(session.stepDescription))
         #expect(try session.accept(.bonded) == [.readStatus])
         #expect(session.stepDescription == "verifying registration")
-        #expect(!TraceCapture.sensitive(session.stepDescription))
         #expect(try session.accept(.status(address + [flags] + previous)) == [.retryReadStatus])
         #expect(session.registration == saved)
         #expect(!session.isReady)
@@ -116,14 +111,12 @@ struct DeviceSessionTests {
             #expect(session.registration?.confirmed == false)
             #expect(!session.isReady)
             #expect(session.stepDescription == "waiting for iOS approval")
-            #expect(!TraceCapture.sensitive(session.stepDescription))
             #expect(try session.finishAuthorization() == expected)
         } else {
             #expect(actions == expected)
         }
         #expect(session.isReady)
         #expect(session.stepDescription == "connected")
-        #expect(!TraceCapture.sensitive(session.stepDescription))
         #expect(session.expireRequests(at: .now.advanced(by: .seconds(6))) == 0)
         #expect(session.delivery.unconfirmed == 0)
     }

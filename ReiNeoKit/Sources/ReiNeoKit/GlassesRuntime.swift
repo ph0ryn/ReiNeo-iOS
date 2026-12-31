@@ -194,9 +194,8 @@ public actor GlassesRuntime {
     func request(_ command: LinkCommand) { commands.continuation.yield(command) }
 
     func log(_ text: String) {
-        let message = TraceCapture.sensitive(text) ? "Authentication data excluded" : text
-        logger.info("\(message, privacy: .private)")
-        let entry = Diagnostic(id: UUID(), date: .now, connection: device?.id, message: message)
+        logger.info("\(text, privacy: .private)")
+        let entry = Diagnostic(id: UUID(), date: .now, connection: device?.id, message: text)
         if state.mac.logs { record(.diagnostic(entry)) }
         state.diagnostics.append(entry)
         if state.diagnostics.count > 80 { state.diagnostics.removeFirst() }

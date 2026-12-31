@@ -63,17 +63,43 @@ struct RelayProtocolTests {
         return try (listener, #require(item))
     }
 
-    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
-    func splitFramesSurviveControlChangesOnlyWhileForwardingStaysOn(continuous: Bool) async throws {
+    private func recorded(_ inputs: AsyncStream<RelayInput>, runtime: GlassesRuntime) async throws -> [TraceRecord] {
         let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let file = root.appending(path: "trace.sqlite")
         let (listener, port) = try await loopback { $0.cancel() }
         defer { listener.cancel() }
-        let runtime = GlassesRuntime()
         let agent = RelayAgent(runtime: runtime, file: file) { config in
             RelaySocket(NWConnection(host: .ipv4(.loopback), port: port, using: RelaySocket.parameters(key: config.key)))
         }
+        await agent.process(inputs)
+        return try TraceJournal(file: file).pending(limit: 10)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func diagnosticsKeepTheirOriginalContentAndOnlyQueueWhileForwarding() async throws {
+        let runtime = GlassesRuntime()
+        let (inputs, writer) = AsyncStream<RelayInput>.makeStream()
+        await runtime.captureRelayInputs(writer)
+        let config = try RelayConfig(address: "100.82.7.8", port: 34938, key: key)
+        let message = "Authorization: Bearer fixture"
+        await runtime.applyMac(.init(config: config, control: false, logs: true))
+        await runtime.recordDiagnostic(message)
+        let event = try #require(await runtime.state.diagnostics.last)
+        #expect(event.message == message)
+        await runtime.applyMac(nil)
+        await runtime.recordDiagnostic("accessToken=local")
+        #expect(await runtime.state.diagnostics.last?.message == "accessToken=local")
+        writer.finish()
+        let records = try await recorded(inputs, runtime: runtime)
+        #expect(records.map(\.id) == [event.id])
+        #expect(records.first?.kind == .diagnostic)
+        #expect(records.first?.text == message)
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func splitFramesSurviveControlChangesOnlyWhileForwardingStaysOn(continuous: Bool) async throws {
+        let runtime = GlassesRuntime()
         let config = try RelayConfig(address: "100.82.7.8", port: 34938, key: key)
         let id = UUID()
         let frame = try Frame(number: 4, bus: 15, payload: GlassesSettingsTests().status.encoded).encode()
@@ -85,8 +111,7 @@ struct RelayProtocolTests {
         writer.yield(.configure(UUID(), .init(config: config, control: true, logs: true)))
         writer.yield(.bytes(id, .ble, .received, Data(frame.dropFirst(4)), .now))
         writer.finish()
-        await agent.process(inputs)
-        let records = try TraceJournal(file: file).pending(limit: 10)
+        let records = try await recorded(inputs, runtime: runtime)
         #expect(!records.isEmpty)
         if continuous {
             #expect(records.compactMap(\.bytes).reduce(Data(), +) == frame)
