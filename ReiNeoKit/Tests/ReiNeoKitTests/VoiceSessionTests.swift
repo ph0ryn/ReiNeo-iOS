@@ -51,6 +51,7 @@ struct VoiceSessionTests {
             switch url.path {
             case "/route/account": return Data(#"{"data":{"domain":"https://xr-api-eu-p.rayneo.com"}}"#.utf8)
             case "/identify/login":
+                #expect(request.value(forHTTPHeaderField: "region") == "eu")
                 return Data(
                     #"{"data":{"accountId":"abc","token":"access","refreshToken":"refresh","expiresIn":900,"rtExpiresIn":3600}}"#
                         .utf8)
@@ -73,6 +74,7 @@ struct VoiceSessionTests {
         let plan = VoicePlan.translation(settings)
         let session = try await cloud.prepareVoice(plan, model: "RayNeo iO", network: "WIFI")
         #expect(session.request.url?.host == "xr-api-sg-p.rayneo.com")
+        #expect(session.request.value(forHTTPHeaderField: "region") == "eu")
         #expect(session.wire.service == .translation(settings, engine))
         #expect(session.wire.account == "abc")
         let assistant = try await cloud.prepareVoice(.assistant("ja-JP"), model: "RayNeo iO", network: nil)
@@ -106,7 +108,7 @@ struct VoiceSessionTests {
     }
 
     @Test func audioRequiresServiceReadinessAndRevocationKeepsTheResponsePathOpen() async throws {
-        let wire = VoiceWire(service: .assistant, language: "en-US", account: "demo")
+        let wire = VoiceWire(service: .rayClaw, language: "en-US", account: "demo")
         let feed = AudioFeed(capacity: 3)
         let input = AsyncStream<Data>.makeStream()
         let output = VoiceInbox()
@@ -120,7 +122,7 @@ struct VoiceSessionTests {
         var sent = output.frames.stream.makeAsyncIterator()
         #expect(feed.send(Data([7, 9]), at: .now))
         #expect(await sent.next() == wire.config())
-        var reply = Data([8, 8, 26, 1, 48])
+        var reply = Data([8, 10, 26, 1, 48])
         reply.blob(2, Data(wire.dialog.utf8))
         reply.blob(8, Data(wire.session.utf8))
         var wrong = Data([8, 6, 26, 1, 48])

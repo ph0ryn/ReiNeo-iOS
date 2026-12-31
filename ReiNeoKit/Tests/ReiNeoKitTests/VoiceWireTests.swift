@@ -95,15 +95,19 @@ struct VoiceWireTests {
         #expect(try Protobuf(body.bytes(1)).text(4) == "ja-JP")
         #expect(try Protobuf(body.bytes(3)).text(5) == "ja-JP")
         #expect(try Protobuf(Protobuf(Protobuf(asr.audio(data, index: 1)).bytes(7)).bytes(4)).bytes(2) == data)
-        let ai = VoiceWire(service: .assistant, language: "ja-JP", account: "a")
+        let ai = VoiceWire(service: .rayClaw, language: "ja-JP", account: "a")
         #expect(try ai.events(downstream(ai, body: Data())) == [.ready])
         #expect(try ai.events(downstream(asr, body: Data())).isEmpty)
         #expect(throws: VoiceFailure.rejected) { try ai.events(downstream(ai, body: Data(), code: "401")) }
-        #expect(try Protobuf(Protobuf(Protobuf(ai.audio(data, index: 1)).bytes(7)).bytes(3)).bytes(1) == data)
+        let audio = try Protobuf(ai.audio(data, index: 1))
+        #expect(try audio.unsigned(1, as: UInt32.self) == 10)
+        #expect(try audio.text(4) == "RC_A00001")
+        #expect(try Protobuf(Protobuf(audio.bytes(7)).bytes(3)).bytes(1) == data)
+        #expect(ai.finish() == nil)
     }
 
     @Test func assistantConfigUsesTapToTalkAndTheSelectedLanguageWithoutLocation() throws {
-        let ai = VoiceWire(service: .assistant, language: "ja-JP", account: "a")
+        let ai = VoiceWire(service: .rayClaw, language: "ja-JP", account: "a")
         let body = try Protobuf(Protobuf(ai.config()).bytes(7))
         #expect(body.onlyField == 2)
         let config = try Protobuf(body.bytes(2))
@@ -117,13 +121,13 @@ struct VoiceWireTests {
     }
 
     @Test func assistantDecodesNestedTranscriptActivityAndAnswerDeltas() throws {
-        let ai = VoiceWire(service: .assistant, language: "en-US", account: "a")
+        let ai = VoiceWire(service: .rayClaw, language: "en-US", account: "a")
         func response(_ type: UInt8, _ contents: Data) throws -> [VoiceEvent] {
             var body = Data([8, type])
             body.blob(UInt64(type) + 2, contents)
             return try ai.events(downstream(ai, body: body))
         }
-        #expect(try ai.events(Data([8, 8])) == [.ready])
+        #expect(try ai.events(Data([8, 8])).isEmpty)
         // Field 7 is present and empty. A missing nested message is a malformed event.
         #expect(try ai.events(downstream(ai, body: Data([8, 5, 58, 0]))) == [.speechBegan])
         #expect(throws: VoiceFailure.badReply) { try ai.events(downstream(ai, body: Data([8, 5]))) }
@@ -134,11 +138,10 @@ struct VoiceWireTests {
         text.blob(1, Data("Which day?".utf8))
         text.integer(2, UInt32(1))
         #expect(try response(1, text) == [.transcript("Which day?", final: true)])
-        var reply = Data()
+        var reply = Data([8, 1])
         reply.blob(2, Data("Today".utf8))
-        #expect(try response(2, reply) == [.answer("Today", final: false)])
         reply.integer(4, UInt32(1))
-        #expect(try response(2, reply) == [.answer("Today", final: true)])
+        #expect(try response(2, reply) == [.answer("Today", final: false)])
         #expect(throws: VoiceFailure.badReply) { try ai.events(downstream(ai, body: Data([8, 2]))) }
     }
 

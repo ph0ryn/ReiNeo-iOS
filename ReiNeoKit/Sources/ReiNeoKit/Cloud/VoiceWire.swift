@@ -23,14 +23,13 @@ struct TranslationEngine: Equatable, Sendable {
 
 enum VoiceService: Equatable, Sendable {
     case translation(CaptionSettings, TranslationEngine)
-    case assistant, rayClaw, recognition
+    case rayClaw, recognition
     case answers(streaming: Bool)
     case lifeLog(String)
     case rewind(String)
     var number: UInt32 {
         switch self {
         case .translation: 6
-        case .assistant: 8
         case .rayClaw: 10
         case .recognition, .answers: 1
         case .lifeLog: 9
@@ -40,7 +39,6 @@ enum VoiceService: Equatable, Sendable {
     var prefix: String {
         switch self {
         case .translation: "TR_"
-        case .assistant: "A2_"
         case .rayClaw: "RC_"
         case .recognition, .answers: "SR_"
         case .lifeLog: "AW_"
@@ -155,8 +153,8 @@ struct VoiceWire: Sendable {
                 config.string(6, "TELEPROMPTER")
             }
             body.blob(3, config)
-        case .assistant, .rayClaw:
-            // Both assistant protocols use the default request type (0) for configuration.
+        case .rayClaw:
+            // RayClaw uses the default request type (0) for configuration.
             config.integer(1, UInt32(1))
             config.integer(2, UInt32(16000))
             config.integer(3, UInt32(16000))
@@ -164,11 +162,9 @@ struct VoiceWire: Sendable {
             config.string(6, language)
             config.string(11, TimeZone.current.identifier)
             config.integer(13, UInt32(1))
-            if service == .rayClaw {
-                config.string(14, dialog)
-                if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
-                    config.string(16, version)
-                }
+            config.string(14, dialog)
+            if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
+                config.string(16, version)
             }
             body.blob(2, config)
         case .lifeLog(let task):
@@ -206,7 +202,7 @@ struct VoiceWire: Sendable {
             body.integer(2, UInt32(2))
             input.blob(2, data)
             body.blob(4, input)
-        case .assistant, .rayClaw:
+        case .rayClaw:
             body.integer(1, UInt32(1))
             input.blob(1, data)
             body.blob(3, input)
@@ -228,7 +224,7 @@ struct VoiceWire: Sendable {
         case .recognition, .answers:
             body.blob(1, header())
             body.integer(2, UInt32(3))
-        case .assistant, .rayClaw, .rewind: return nil
+        case .rayClaw, .rewind: return nil
         }
         return packet(body, kind: "E", index: 0)
     }
@@ -299,7 +295,7 @@ struct VoiceWire: Sendable {
             case 5 where service != .recognition: return try [.hint(AnswerHint.decode(Protobuf(body.bytes(3))))]
             default: return []
             }
-        case .assistant, .rayClaw:
+        case .rayClaw:
             return try assistantEvents(body)
         }
     }
@@ -314,7 +310,7 @@ struct VoiceWire: Sendable {
         guard payloads.count == 1, let item = payloads.first else { throw VoiceFailure.badReply }
         switch type {
         case 1: return try [.transcript(item.text(1), final: item.unsigned(2, as: UInt32.self) == 1)]
-        case 2 where service == .rayClaw:
+        case 2:
             switch try item.unsigned(1, as: UInt32.self) {
             case 1, 5:
                 let text = try item.text(2)
@@ -324,7 +320,6 @@ struct VoiceWire: Sendable {
             case 7, 8: throw VoiceFailure.rejected
             default: return []
             }
-        case 2: return try [.answer(item.text(2), final: item.unsigned(4, as: UInt32.self) == 1)]
         case 4:
             switch try item.unsigned(1, as: UInt32.self) {
             case 1: return [.thinking]
