@@ -45,15 +45,12 @@ package final class RelaySocket: Sendable {
         connection.start(queue: .global(qos: .utility))
     }
 
-    package var remoteEndpoint: NWEndpoint { connection.endpoint }
     package var currentPath: NWPath? { connection.currentPath }
 
     package func cancel() { connection.cancel() }
 
     package func send<Message: Encodable>(_ message: Message) async throws {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .millisecondsSince1970
-        let body = try encoder.encode(message)
+        let body = try RelayProtocol.encoder().encode(message)
         guard (1...Self.maximum).contains(body.count) else { throw RelayError.invalidPacket }
         var length = UInt32(body.count).bigEndian
         var data = withUnsafeBytes(of: &length) { Data($0) }
@@ -109,7 +106,7 @@ package final class RelaySocket: Sendable {
         defer { self.cancel() }
         return try await withTimeout(timeout) {
             try await self.send(request)
-            return try await self.receive(RelayResponse.self)
+            return try await self.receive(RelayResponse.self).validated(for: request)
         }
     }
 

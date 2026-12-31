@@ -1,6 +1,5 @@
 import Darwin
 import Foundation
-import Network
 import ReiNeoKit
 
 enum ExitCode: Int32 {
@@ -42,11 +41,16 @@ struct ReiNeoMac {
     static func main() async {
         umask(0o077)
         let args = Array(CommandLine.arguments.dropFirst())
-        let code = await run(args: args)
-        Darwin.exit(code.rawValue)
+        do {
+            let code = try await run(args: args)
+            Darwin.exit(code.rawValue)
+        } catch {
+            fputs("Couldn’t write JSON output: \(error.localizedDescription)\n", stderr)
+            Darwin.exit(ExitCode.transport.rawValue)
+        }
     }
 
-    static func run(args: [String]) async -> ExitCode {
+    static func run(args: [String]) async throws -> ExitCode {
         guard let command = args.first else {
             fputs(usage, stderr)
             return .usage
@@ -78,10 +82,10 @@ struct ReiNeoMac {
                 throw CLIProblem(exitCode: .usage, code: "unknown_command", message: "Unknown command: \(command)")
             }
         } catch let problem as CLIProblem {
-            emitJSON(CLIErrorOutput(code: problem.code, message: problem.message))
+            try emitJSON(CLIErrorOutput(code: problem.code, message: problem.message))
             return problem.exitCode
         } catch {
-            emitJSON(CLIErrorOutput(code: "error", message: error.localizedDescription))
+            try emitJSON(CLIErrorOutput(code: "error", message: error.localizedDescription))
             return .transport
         }
     }
@@ -90,35 +94,17 @@ struct ReiNeoMac {
         guard args.count == 1 else {
             throw CLIProblem(exitCode: .usage, code: "invalid_args", message: "Usage: reineo-mac pair <file|->")
         }
-        let raw: Data
-        if args[0] == "-" {
-            raw = FileHandle.standardInput.readDataToEndOfFile()
-        } else {
-            let source = URL(fileURLWithPath: args[0])
-            do {
-                raw = try Data(contentsOf: source)
-            } catch {
-                throw CLIProblem(exitCode: .usage, code: "read_failed", message: "Couldn’t read \(args[0]): \(error.localizedDescription)")
-            }
-        }
-        guard raw.count <= 4096 else {
-            throw CLIProblem(exitCode: .usage, code: "invalid_pairing", message: "Pairing file exceeds 4,096 bytes.")
-        }
-        let pairing: RelayPairing
-        do {
-            pairing = try JSONDecoder().decode(RelayPairing.self, from: raw)
-        } catch {
-            throw CLIProblem(exitCode: .usage, code: "invalid_pairing", message: error.localizedDescription)
-        }
+        let source = args[0] == "-" ? nil : URL(fileURLWithPath: args[0])
+        let pairing = try readPairing(from: source)
 
         try FileManager.default.createDirectory(
             at: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let encoder = RelayProtocol.encoder()
+        encoder.outputFormatting.formUnion([.prettyPrinted, .sortedKeys])
         let encoded = try encoder.encode(pairing)
         try encoded.write(to: destination, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
-        emitJSON(PairOutput(address: pairing.address, port: pairing.port))
+        try emitJSON(PairOutput(address: pairing.address, port: pairing.port))
         return .ok
     }
 
@@ -126,9 +112,9 @@ struct ReiNeoMac {
         let fm = FileManager.default
         if fm.fileExists(atPath: file.path) {
             try fm.removeItem(at: file)
-            emitJSON(UnpairOutput(removed: true))
+            try emitJSON(UnpairOutput(removed: true))
         } else {
-            emitJSON(UnpairOutput(removed: false))
+            try emitJSON(UnpairOutput(removed: false))
         }
         return .ok
     }
@@ -138,12 +124,12 @@ struct ReiNeoMac {
             throw CLIProblem(
                 exitCode: .usage, code: "invalid_args", message: "Usage: reineo-mac send <ble|mfi> <HEX|--stdin>")
         }
-        guard let link = Link(rawValue: args[0].lowercased()) else {
+        guard let link = Link(relayArgument: args[0]) else {
             throw CLIProblem(exitCode: .usage, code: "invalid_link", message: "Link must be ble or mfi.")
         }
         let bytes: Data
         if args[1] == "--stdin" {
-            bytes = FileHandle.standardInput.readDataToEndOfFile()
+            bytes = try readInput(from: nil, limit: RelayProtocol.maxSendBytes)
         } else {
             guard let decoded = decodeHex(args[1]) else {
                 throw CLIProblem(exitCode: .usage, code: "invalid_hex", message: "Payload must be valid hexadecimal.")
@@ -174,15 +160,15 @@ struct ReiNeoMac {
         let response: RelayResponse
         do {
             response = try await socket.withTimeout(.seconds(15)) {
-                try await socket.receive(RelayResponse.self)
+                try await socket.receive(RelayResponse.self).validated(for: request)
             }
         } catch {
             throw CLIProblem(
                 exitCode: .unknown, code: "outcome_unknown",
-                message: "Lost connection after sending request; iPhone may have queued the bytes (\(error.localizedDescription)).")
+                message: "No valid response after sending request. iPhone may have queued the bytes (\(error.localizedDescription)).")
         }
 
-        emitJSON(response)
+        try emitJSON(response)
         return exitCode(for: response)
     }
 
@@ -234,7 +220,7 @@ struct ReiNeoMac {
 
         if !follow {
             let response = try await fetchLogs(pairing: pairing, after: after, limit: limit)
-            emitJSON(response)
+            try emitJSON(response)
             return exitCode(for: response)
         }
 
@@ -244,7 +230,7 @@ struct ReiNeoMac {
             switch response.result {
             case .logs(let page):
                 if !page.records.isEmpty || !printedInitial {
-                    emitJSON(response)
+                    try emitJSON(response)
                     printedInitial = true
                 }
                 after = .cursor(page.next)
@@ -252,7 +238,7 @@ struct ReiNeoMac {
                     try await Task.sleep(for: .milliseconds(500))
                 }
             case .error, .queued:
-                emitJSON(response)
+                try emitJSON(response)
                 return exitCode(for: response)
             }
         }
@@ -276,8 +262,32 @@ struct ReiNeoMac {
                 exitCode: .usage, code: "not_paired",
                 message: "No pairing found at \(file.path). Run `reineo-mac pair <file>` first.")
         }
+        return try readPairing(from: file)
+    }
+
+    private static func readInput(from file: URL?, limit: Int) throws -> Data {
         do {
-            return try JSONDecoder().decode(RelayPairing.self, from: Data(contentsOf: file))
+            let input = try file.map { try FileHandle(forReadingFrom: $0) } ?? .standardInput
+            var data = Data()
+            while data.count <= limit,
+                let part = try input.read(upToCount: limit + 1 - data.count), !part.isEmpty
+            {
+                data.append(part)
+            }
+            if file != nil { try input.close() }
+            return data
+        } catch {
+            throw CLIProblem(exitCode: .usage, code: "read_failed", message: error.localizedDescription)
+        }
+    }
+
+    private static func readPairing(from file: URL?) throws -> RelayPairing {
+        let raw = try readInput(from: file, limit: 4096)
+        guard raw.count <= 4096 else {
+            throw CLIProblem(exitCode: .usage, code: "invalid_pairing", message: "Pairing file exceeds 4,096 bytes.")
+        }
+        do {
+            return try JSONDecoder().decode(RelayPairing.self, from: raw)
         } catch {
             throw CLIProblem(exitCode: .usage, code: "invalid_pairing", message: error.localizedDescription)
         }
@@ -309,16 +319,12 @@ struct ReiNeoMac {
         return bytes
     }
 
-    private static func emitJSON<T: Encodable>(_ value: T) {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .millisecondsSince1970
-        encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(value),
-            var line = String(data: data, encoding: .utf8)
-        else { return }
-        line.append("\n")
-        fputs(line, stdout)
-        fflush(stdout)
+    private static func emitJSON<T: Encodable>(_ value: T) throws {
+        let encoder = RelayProtocol.encoder()
+        encoder.outputFormatting.insert(.sortedKeys)
+        var line = try encoder.encode(value)
+        line.append(0x0a)
+        try FileHandle.standardOutput.write(contentsOf: line)
     }
 
     private static let usage = """

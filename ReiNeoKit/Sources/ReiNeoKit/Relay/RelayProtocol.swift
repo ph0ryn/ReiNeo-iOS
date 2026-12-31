@@ -10,6 +10,23 @@ package enum RelayProtocol {
     package static let defaultLogLimit = 100
     package static let maxLogLimit = 500
     package static let defaultRetentionBytes: Int64 = 64 * 1024 * 1024
+
+    package static func encoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        return encoder
+    }
+}
+
+extension Link {
+    package init?(relayArgument: String) {
+        switch relayArgument.lowercased() {
+        case "ble": self = .ble
+        case "mfi": self = .mfi
+        default: return nil
+        }
+    }
 }
 
 package enum RelayError: LocalizedError, Equatable {
@@ -19,7 +36,7 @@ package enum RelayError: LocalizedError, Equatable {
         switch self {
         case .invalidAddress: "Enter a valid Tailscale IPv4 address (100.64.0.0/10)."
         case .invalidKey: "The Mac Link pairing key must contain 32 random bytes."
-        case .invalidPort: "Choose a port from 1024 to 65535."
+        case .invalidPort: "Mac Link requires port \(RelayProtocol.defaultPort)."
         case .invalidPacket: "Invalid Mac Link packet."
         case .disconnected: "Mac Link connection closed."
         case .incompatible: "The Mac Link protocol versions don’t match."
@@ -49,7 +66,7 @@ package struct RelayPairing: Sendable, Codable, Equatable {
     {
         guard version == RelayProtocol.version else { throw RelayError.incompatible }
         guard TailscaleAddress.isValid(address) else { throw RelayError.invalidAddress }
-        guard port >= 1024 else { throw RelayError.invalidPort }
+        guard port == RelayProtocol.defaultPort else { throw RelayError.invalidPort }
         guard key.count == 32 else { throw RelayError.invalidKey }
         self.version = version
         self.address = address
@@ -75,8 +92,6 @@ package struct LogCursor: Sendable, Codable, Equatable {
         self.generation = generation
         self.sequence = sequence
     }
-
-    package var formatted: String { "\(generation.uuidString):\(sequence)" }
 
     package init?(parsing text: String) {
         let parts = text.split(separator: ":", omittingEmptySubsequences: false)
@@ -139,53 +154,19 @@ package struct TraceRecord: Sendable, Codable, Equatable {
     package var bus: UInt8?
     package var sequence: UInt16?
     package var acknowledgment: Bool?
-
-    package init(
-        id: UUID, time: Date, connection: UUID?, kind: Kind, link: Link? = nil, bytes: Data? = nil,
-        text: String? = nil, chunk: UUID? = nil, frame: UUID? = nil, offset: Int? = nil, size: Int? = nil,
-        bus: UInt8? = nil, sequence: UInt16? = nil, acknowledgment: Bool? = nil
-    ) {
-        self.id = id
-        self.time = time
-        self.connection = connection
-        self.kind = kind
-        self.link = link
-        self.bytes = bytes
-        self.text = text
-        self.chunk = chunk
-        self.frame = frame
-        self.offset = offset
-        self.size = size
-        self.bus = bus
-        self.sequence = sequence
-        self.acknowledgment = acknowledgment
-    }
 }
 
 package struct LogEntry: Sendable, Codable, Equatable {
     package let seq: Int64
     package let record: TraceRecord
-
-    package init(seq: Int64, record: TraceRecord) {
-        self.seq = seq
-        self.record = record
-    }
 }
 
-package struct LogsPage: Sendable, Codable, Equatable {
+package struct LogsPage: Sendable, Equatable {
     package let generation: UUID
     package let records: [LogEntry]
     package let next: LogCursor
     package let hasMore: Bool
     package let dropped: Int
-
-    package init(generation: UUID, records: [LogEntry], next: LogCursor, hasMore: Bool, dropped: Int) {
-        self.generation = generation
-        self.records = records
-        self.next = next
-        self.hasMore = hasMore
-        self.dropped = dropped
-    }
 }
 
 package enum RelayErrorCode: String, Sendable, Codable, Equatable {
@@ -269,9 +250,17 @@ package struct RelayResponse: Sendable, Equatable {
     package let id: UUID
     package let result: Result
 
-    package init(id: UUID, result: Result) {
-        self.id = id
-        self.result = result
+    package func validated(for request: RelayRequest) throws -> Self {
+        guard id == request.id else { throw RelayError.invalidPacket }
+        switch (request.op, result) {
+        case (_, .error), (.logs, .logs):
+            return self
+        case (.send(let link, let data), .queued(_, let queuedLink, let count))
+            where link == queuedLink && data.count == count:
+            return self
+        default:
+            throw RelayError.invalidPacket
+        }
     }
 }
 

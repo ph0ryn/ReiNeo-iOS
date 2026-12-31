@@ -7,6 +7,46 @@ import Testing
 struct RelayProtocolTests {
     let key = Data(0..<32)
 
+    @Test(arguments: [Link.ble, .mfi])
+    func sendArgumentsPreserveWireSpellingAndFitInOneFrame(link: Link) throws {
+        for argument in [link.rawValue.lowercased(), link.rawValue.uppercased(), link.rawValue] {
+            #expect(Link(relayArgument: argument) == link)
+        }
+        #expect(Link(relayArgument: "wifi") == nil)
+        let bytes = Data(repeating: 0xff, count: RelayProtocol.maxSendBytes)
+        let request = RelayRequest(op: .send(link: link, bytes: bytes))
+        let body = try RelayProtocol.encoder().encode(request)
+        #expect(body.count <= RelayProtocol.maxFrameBytes)
+        let fields = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        #expect(fields["link"] as? String == (link == .ble ? "BLE" : "MFi"))
+        #expect(try JSONDecoder().decode(RelayRequest.self, from: body) == request)
+    }
+
+    @Test func mismatchedRepliesCannotAcknowledgeARequest() throws {
+        let send = RelayRequest(op: .send(link: .mfi, bytes: Data([1])))
+        let logs = RelayRequest(id: send.id, op: .logs(after: .now, limit: nil))
+        let queued = RelayResponse(id: send.id, result: .queued(connection: UUID(), link: .mfi, bytes: 1))
+        let cursor = LogCursor(generation: UUID(), sequence: 0)
+        let page = LogsPage(generation: cursor.generation, records: [], next: cursor, hasMore: false, dropped: 0)
+        let reply = RelayResponse(id: logs.id, result: .logs(page))
+        #expect(try queued.validated(for: send) == queued)
+        #expect(try reply.validated(for: logs) == reply)
+        #expect(throws: RelayError.invalidPacket) { try queued.validated(for: logs) }
+        #expect(throws: RelayError.invalidPacket) { try reply.validated(for: send) }
+        #expect(throws: RelayError.invalidPacket) {
+            try RelayResponse(id: UUID(), result: queued.result).validated(for: send)
+        }
+        #expect(throws: RelayError.invalidPacket) {
+            try RelayResponse(id: send.id, result: .queued(connection: UUID(), link: .ble, bytes: 1)).validated(for: send)
+        }
+        #expect(throws: RelayError.invalidPacket) {
+            try RelayResponse(id: send.id, result: .queued(connection: UUID(), link: .mfi, bytes: 2)).validated(for: send)
+        }
+        let rejected = RelayResponse(id: send.id, result: .error(code: .disabled, message: "Off", resume: nil))
+        #expect(try rejected.validated(for: send) == rejected)
+        #expect(try rejected.validated(for: logs) == rejected)
+    }
+
     @Test func pairingValidationIsLimitedToTailscaleAnd32ByteKeys() throws {
         for address in [
             "192.168.0.1", "100.63.255.1", "100.128.0.1", "100.100.100.100", "100.70.1.1/2",
@@ -21,6 +61,9 @@ struct RelayProtocolTests {
         }
         #expect(throws: RelayError.invalidPort) {
             try RelayPairing(address: "100.82.7.8", port: 80, key: key)
+        }
+        #expect(throws: RelayError.invalidPort) {
+            try RelayPairing(address: "100.82.7.8", port: 33968, key: key)
         }
         #expect(throws: RelayError.incompatible) {
             try RelayPairing(version: 1, address: "100.82.7.8", port: 33967, key: key)
@@ -52,7 +95,7 @@ struct RelayProtocolTests {
     @Test func cursorParsingAndRequestResponseRoundTrip() throws {
         let gen = UUID()
         let cursor = LogCursor(generation: gen, sequence: 42)
-        #expect(LogCursor(parsing: cursor.formatted) == cursor)
+        #expect(LogCursor(parsing: "\(gen.uuidString):42") == cursor)
         #expect(LogCursor(parsing: "not-a-uuid:1") == nil)
         #expect(LogCursor(parsing: "\(gen.uuidString):-1") == nil)
 
@@ -79,8 +122,8 @@ struct RelayProtocolTests {
         #expect(try decoder.decode(RelayResponse.self, from: encoder.encode(error)) == error)
     }
 
-    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
-    func authenticatedLoopbackExchangesRequestsOnlyWithMatchingPSK(matchingKeys: Bool) async throws {
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false], [Link.ble, .mfi])
+    func authenticatedLoopbackExchangesRequestsOnlyWithMatchingPSK(matchingKeys: Bool, link: Link) async throws {
         let params = RelaySocket.parameters(
             key: key, localEndpoint: .hostPort(host: .ipv4(.loopback), port: .any))
         let listener = try NWListener(using: params)
@@ -114,7 +157,8 @@ struct RelayProtocolTests {
         let server = try RelaySocket(#require(await peer.next()))
         defer { server.cancel() }
 
-        let request = RelayRequest(op: .send(link: .ble, bytes: Data(repeating: 7, count: 65537)))
+        let bytes = Data(repeating: 0xff, count: RelayProtocol.maxSendBytes)
+        let request = RelayRequest(op: .send(link: link, bytes: bytes))
         if !matchingKeys {
             await #expect(throws: (any Error).self) {
                 try await client.withTimeout(.seconds(5)) {
@@ -125,7 +169,7 @@ struct RelayProtocolTests {
             return
         }
 
-        let response = RelayResponse(id: request.id, result: .queued(connection: UUID(), link: .ble, bytes: 65537))
+        let response = RelayResponse(id: request.id, result: .queued(connection: UUID(), link: link, bytes: bytes.count))
         async let serverRoundTrip: RelayRequest = server.withTimeout(.seconds(5)) {
             let incoming = try await server.receive(RelayRequest.self)
             try await server.send(response)
