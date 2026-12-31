@@ -926,7 +926,7 @@ public actor GlassesRuntime {
             case .message(27, let message):
                 if let reply = try OfficeBuddy.response(to: message) { send(27, reply.encoded, on: link) }
             case .message(29, let message):
-                try receiveRewind(message, on: link)
+                try receiveRewind(message, on: link, at: receivedAt)
             case .message(32, let message):
                 try receiveNavigation(message)
             case .muse(let packet):

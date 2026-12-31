@@ -29,7 +29,8 @@ final class RewindSession {
     var waitingUntil: ContinuousClock.Instant?
     var ready = false
 
-    init(id: String, link: Link) {
+    init(id: String, link: Link, receivedAt: ContinuousClock.Instant) {
+        waitingUntil = receivedAt + .seconds(5)
         self.id = id
         self.link = link
         replies = RewindText(id: id)
@@ -44,7 +45,7 @@ extension GlassesRuntime {
         publish()
     }
 
-    func receiveRewind(_ message: Message, on link: Link) throws {
+    func receiveRewind(_ message: Message, on link: Link, at receivedAt: ContinuousClock.Instant) throws {
         if message.type == 4 {
             let body = try message.object()
             if let rewind, rewind.id == body["id"] as? String { endRewind() }
@@ -55,7 +56,7 @@ extension GlassesRuntime {
         guard !completedRewinds.contains(packet.id) else { return }
         if rewind?.id != packet.id {
             endRewind()
-            rewind = RewindSession(id: packet.id, link: link)
+            rewind = RewindSession(id: packet.id, link: link, receivedAt: receivedAt)
             state.rewind.phase = .receiving
             state.rewind.issue = nil
             state.rewind.text = ""
@@ -93,9 +94,7 @@ extension GlassesRuntime {
             else {
                 // On restoration even a complete clip can arrive before the first settings report.
                 if let packet { _ = try session.window.accept(packet, hold: true) }
-                if session.waitingUntil == nil {
-                    let deadline = now.advanced(by: .seconds(5))
-                    session.waitingUntil = deadline
+                if let deadline = session.waitingUntil, session.timeout.end == nil {
                     setRewindDeadline(session, until: deadline)
                 }
                 return

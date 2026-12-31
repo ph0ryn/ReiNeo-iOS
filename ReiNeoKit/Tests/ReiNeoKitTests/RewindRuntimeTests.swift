@@ -12,6 +12,24 @@ struct RewindRuntimeTests {
         return g
     }
 
+    @Test func waitingForAuthenticationAndSettingsSharesOneRewindDeadline() async throws {
+        var g = ConnectedGlasses(runtime: GlassesRuntime(voice: speech.service.client))
+        await g.runtime.configureSpeechFixture(history: speech.folder)
+        try await g.open()
+        let arrival = ContinuousClock.now - .seconds(3)
+        g.inputTime = arrival
+        try await g.receive(29, wire.packet(0, [1], end: true).encoded)
+        g.inputTime = nil
+        try await g.authenticate()
+        try await g.receive(6, CapabilityPacket.response("OK", ["small.recall.main": "1.0.0.0"]).encoded())
+        #expect(await g.runtime.state.rewind.phase == .receiving)
+        await g.runtime.drainWakes(now: arrival + .seconds(5))
+        try await g.receive(15, speech.settings.encoded)
+        #expect(await g.runtime.state.rewind.phase == .idle)
+        #expect(try await g.messages(on: 29) == [RewindFailure.timeout.message("r")])
+        #expect(await speech.service.calls.isEmpty)
+    }
+
     @Test func assigningRewindWarnsWhenLifeLogIsOffWithoutEnablingIt() async throws {
         let g = try await setup()
         let settings = GlassesSettingsTests().settings
