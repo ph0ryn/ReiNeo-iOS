@@ -56,7 +56,7 @@ struct PairingStatus {
         owner = Data(try status.take(6))
     }
 
-    func action(for saved: Registration?, selected: Bool) throws -> Action {
+    func action(for saved: Registration?, selected: Bool, pairingClient: Data? = nil) throws -> Action {
         if let saved, saved.address != address { throw PairingError.differentGlasses }
         switch state {
         case 0:
@@ -65,7 +65,8 @@ struct PairingStatus {
             }
             return .bond
         case 2:
-            guard let saved, saved.client == owner else { throw PairingError.differentOwner }
+            let client = saved?.client ?? (selected ? pairingClient : nil)
+            guard client == owner else { throw PairingError.differentOwner }
             return .authenticate
         default: throw PairingError.unexpectedState
         }
@@ -95,12 +96,12 @@ struct Handshake {
         return false
     }
 
-    var hello: TLV {
+    func hello(reconnecting: Bool) -> TLV {
         let iosDeviceType: UInt8 = 1
         let fields = [
             TLV(16, [identity == nil ? 1 : 2]), TLV(17, registration.client),
             TLV(18, "iPhone".utf8), TLV(19, [iosDeviceType]), TLV(22, "Apple".utf8),
-            TLV(23, "iPhone".utf8), TLV(27, [registration.confirmed ? 2 : 1]),
+            TLV(23, "iPhone".utf8), TLV(27, [reconnecting ? 2 : 1]),
         ]
         return TLV(0x11, fields.flatMap(\.encoded))
     }

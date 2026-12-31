@@ -335,6 +335,32 @@ struct AccessoryMigrationTests {
         #expect(await current.state.connection == .disconnected(peer.name))
     }
 
+    @Test func cancellingSelectionOfAnApprovedPairKeepsItsExistingPermission() async throws {
+        defer { clean() }
+        let current = try runtime()
+        await current.restore(record)
+        await current.confirmSystemAccessory(peer.id)
+        await current.handle(.failed(peer, "Out of range"))
+        _ = await connections(current)
+        let setup = Task {
+            try await current.setUpAccessory(id: peer.id, name: peer.name) { _ in
+                Issue.record("Unexpected verification without a connection")
+            }
+        }
+        defer { setup.cancel() }
+        var output = current.output.makeAsyncIterator()
+        guard case .connect = await output.next() else {
+            Issue.record("Missing connection request")
+            return
+        }
+        setup.cancel()
+        await #expect(throws: CancellationError.self) { try await setup.value }
+        #expect(await current.state.systemSetup == .managed)
+        let next = try runtime()
+        await next.restore(record)
+        #expect(await connections(next) == [peer])
+    }
+
     @Test func replacingTheLinkDuringPickerSetupRequiresANewSelection() async throws {
         defer { clean() }
         let current = try runtime()

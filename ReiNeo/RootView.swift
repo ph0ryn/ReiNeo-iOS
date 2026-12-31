@@ -78,6 +78,18 @@ struct RootView: View {
         }
         .environment(model)
         .alert(
+            "Choose Glasses",
+            isPresented: Binding(
+                get: { !model.setup.approvedChoices.isEmpty },
+                set: { if !$0 { model.setup.approvedChoices = [] } })
+        ) {
+            ForEach(model.setup.approvedChoices, id: \.id) { item in
+                Button(item.name) { model.setup.resume(item.id) }
+            }
+            Button("Find Other Glasses") { model.setup.findOtherGlasses() }
+            Button("Cancel", role: .cancel) {}
+        }
+        .alert(
             "Glasses Setup",
             isPresented: Binding(get: { model.setup.issue != nil }, set: { if !$0 { model.setup.issue = nil } })
         ) {

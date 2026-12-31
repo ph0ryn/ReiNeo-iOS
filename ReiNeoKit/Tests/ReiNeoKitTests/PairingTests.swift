@@ -14,7 +14,7 @@ struct PairingTests {
 
     @Test(arguments: [false, true])
     func deviceInformationIdentifiesIOSOnFirstPairingAndReconnect(confirmed: Bool) throws {
-        let hello = Handshake(record(confirmed: confirmed)).hello
+        let hello = Handshake(record(confirmed: confirmed)).hello(reconnecting: confirmed)
         #expect(hello.tag == 0x11)
         let fields = try TLV.parse(hello.value)
         #expect(fields.filter { $0.tag == 0x13 } == [TLV(0x13, [1])])
@@ -33,7 +33,13 @@ struct PairingTests {
         let existing = try PairingStatus(address + [0x12] + client)
         #expect(try existing.action(for: record(), selected: false) == .authenticate)
         #expect(throws: PairingError.differentOwner) { try existing.action(for: nil, selected: true) }
+        #expect(throws: PairingError.differentOwner) {
+            try existing.action(for: nil, selected: false, pairingClient: client)
+        }
         let foreign = try PairingStatus(address + [2] + address)
+        #expect(throws: PairingError.differentOwner) {
+            try foreign.action(for: nil, selected: true, pairingClient: client)
+        }
         #expect(throws: PairingError.differentOwner) { try foreign.action(for: record(), selected: true) }
         let other = try PairingStatus(client + [2] + client)
         #expect(throws: PairingError.differentGlasses) { try other.action(for: record(), selected: false) }

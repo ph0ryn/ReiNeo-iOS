@@ -44,7 +44,7 @@ struct DeviceSessionTests {
     let address = Data([2, 3, 4, 5, 6, 7])
     let client = Data([2, 4, 6, 8, 10, 12])
 
-    @Test func firstPairingKeepsTheClientInMemoryDuringBonding() throws {
+    @Test func firstPairingSavesOnlyTheClientBeforeBonding() throws {
         let session = DeviceSession(peer: peer, saved: nil, selected: true)
         #expect(session.stepDescription == "checking pairing status")
         #expect(!TraceCapture.sensitive(session.stepDescription))
@@ -53,7 +53,7 @@ struct DeviceSessionTests {
         #expect(saved.address == address)
         #expect(saved.client.count == 6)
         #expect(!saved.confirmed)
-        #expect(actions == [.bond])
+        #expect(actions == [.saveClient(saved.client), .bond])
         #expect(session.stepDescription == "waiting for Bluetooth pairing")
         #expect(!TraceCapture.sensitive(session.stepDescription))
         #expect(try session.accept(.bonded) == [.subscribe])
@@ -64,7 +64,8 @@ struct DeviceSessionTests {
 
     @Test(arguments: [true, false])
     func firstPairingWaitsForOwnerReadbackAndRequiredApproval(requiresAuthorization: Bool) throws {
-        let session = DeviceSession(peer: peer, saved: nil, selected: true, requiresAuthorization: requiresAuthorization)
+        let session = DeviceSession(peer: peer, saved: nil, selected: true,
+            requiresAuthorization: requiresAuthorization, pairingClient: client)
         _ = try session.accept(.status(address + [0] + Data(count: 6)))
         var saved = try #require(session.registration)
         #expect(!saved.confirmed)

@@ -150,7 +150,7 @@ struct SelectGlassesButton: View {
 
     var body: some View {
         if case .verificationRequired(let peer) = model.state.systemSetup {
-            Button { model.setup.resume(peer) } label: {
+            Button { model.setup.resume(peer.id) } label: {
                 Label("Finish Setup", systemImage: "checkmark.shield")
             }
             .accessibilityHint("Verify the registration of \(peer.name) with this iPhone.")

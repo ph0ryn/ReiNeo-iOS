@@ -231,17 +231,19 @@ Life Log をオンにするときは、バス 15 の `life_log_guide` の受領�
 
 ## バックグラウンド実行と接続の復元
 
-初回の機器選択はアプリターゲットの `GlassesSetup` が担当する。[AccessorySetupKit](https://developer.apple.com/documentation/accessorysetupkit/discovering-and-configuring-accessories) ではサービス UUID `B81D` だけで探索し、LE ペアリングを指定する。iOS が既に許可した機器は選択画面に出ないため、その識別子を直接ランタイムに渡し、新規選択時と同じように登録先を照合する。Bluetooth Classic への引き継ぎと自動再接続は登録済みの機器に再接続するときだけ要求する。既に Bluetooth 利用を許可している端末では、Core Bluetooth での探索も選べる。
+初回の機器選択はアプリターゲットの `GlassesSetup` が担当する。[AccessorySetupKit](https://developer.apple.com/documentation/accessorysetupkit/discovering-and-configuring-accessories) ではサービス UUID `B81D` だけで探索し、LE ペアリングを指定する。iOS が既に許可した機器はシステムの選択画面に出ないため、アプリが機器名を一覧で提示する。利用者が選んだ機器の Bluetooth 識別子をランタイムに渡し、新規選択時と同じように登録先を照合する。Bluetooth Classic への引き継ぎと自動再接続は登録済みの機器に再接続するときだけ要求する。既に Bluetooth 利用を許可している端末では、Core Bluetooth での探索も選べる。
 
 既に登録済みの機器は、利用者が移行を選んだときに限って [ASMigrationDisplayItem](https://developer.apple.com/documentation/accessorysetupkit/asmigrationdisplayitem) を単独で提示する。iOS は移行前に `CBCentralManager` を初期化すると選択画面を表示できない。[シーンを使うアプリの初期状態](https://developer.apple.com/documentation/uikit/uiapplication/applicationstate)は前面起動でもバックグラウンドになる。アプリの起動処理を抜けた後、受信タスクの開始時に前面かどうかを判定する。前面なら選択の完了、取消、提示失敗まで接続開始を保留する。前面に出る前に中断された場合は予約を残す。バックグラウンド起動では予約を維持して接続を先に復元する。
 
 iOS の管理対象になった機器は、起動時に許可済みの一覧と照合し、実行中も削除を監視する。許可を取り消した機器の登録は Keychain に残し、通信を止める。再認可には同じ機器の選択と登録先の照合が必要になる。 iOS が許可を確定してからアプリが記録するまでの間に中断されると、既に許可されたグラスが新規候補に出ないことがある。利用者が `Finish Setup` を選び、許可済みの識別子、本体の登録先、iOS の最新の許可を照合するまで通常の通信を保留する。
 
-初回のペアリング中は、新しく発行したクライアント識別子をメモリ内だけに保持する。グラスが提示した機器情報と認証応答を確認し、登録先を再読み出しして照合する。iOS が追加の認可を求める場合は [finishAuthorization](https://developer.apple.com/documentation/accessorysetupkit/asaccessorysession/finishauthorization(for:settings:completionhandler:)) の成功も待つ。照合と必要な認可が済んでから登録情報を Keychain に保存する。待機中の接続は機能、MFi、Mac に渡さない。旧バージョンが残した未確定の登録は起動時に削除する。
+グラス用の端末識別子（6 バイト）は、初回のペアリングで乱数から生成し、グラスに送る前にこの iPhone の Keychain に保存する。機器登録やクラウド用の識別子とは別の項目にし、設定の中断や登録の解除後も残す。旧版の確定済み登録があれば、その識別子を引き継ぐ。読み出しや保存に失敗した場合や、保存済みの値が一致しない場合は接続を中止する。
+
+端末識別子だけでは自動接続しない。利用者が選んだグラスが登録済みの場合、本体の登録先がこの端末識別子と一致するときだけ再接続の手順で認証する。グラスが提示した機器情報と認証応答を確認し、登録先を再読み出しして照合する。iOS が追加の認可を求める場合は [finishAuthorization](https://developer.apple.com/documentation/accessorysetupkit/asaccessorysession/finishauthorization(for:settings:completionhandler:)) の成功も待つ。照合と必要な認可が済んでから登録情報を Keychain に保存する。待機中の接続は機能、MFi、Mac に渡さない。旧バージョンが残した未確定の登録は起動時に削除する。
 
 「Unlink Glasses」は登録済みグラスの BLE 接続を認証した後だけ表示する。確定時には、確認画面を開いたときの機器と接続を照合する。通常通知の転送をオフにする要求に続けて、バス 16 で受領確認付きの `0x14`（値なし）を送る。同じ接続の `0x15` または `0x17`（値が 1 バイトの `0`）を最長 2 秒待つ。通信 ACK だけでは解除を確認できない。
 
-応答前の切断や時間切れでは、遅れて届いた応答を次の解除に使わないように接続を閉じる。登録先の照合に必要なクライアント識別子を含む Keychain の登録を残し、iOS にアクセサリの削除を要求しない。
+応答前の切断や時間切れでは、遅れて届いた応答を次の解除に使わないように接続を閉じる。Keychain の機器登録を残し、iOS にアクセサリの削除を要求しない。
 
 解除を確認したら BLE と MFi の接続待ちや復旧処理を止め、Keychain のグラス登録と該当機器の移行・認可状態を消す。iOS が管理するグラスは、登録を削除した後に `GlassesSetup` が Bluetooth 識別子の一致する認可済み機器だけを [removeAccessory](https://developer.apple.com/documentation/accessorysetupkit/asaccessorysession/removeaccessory(_:completionhandler:)) に渡す。これにより iOS から届く削除通知で再認可待ちに戻ることはない。
 
@@ -267,7 +269,7 @@ AI は質問の終了、Live Rewind は欠落のない音声の受信から、�
 
 | データ | 保存先 | 更新単位 |
 | --- | --- | --- |
-| グラスの登録情報、クラウドの認証情報 | Keychain | 機器とアカウントごとに別の項目として更新する |
+| グラス用の端末識別子、機器の登録情報、クラウドの認証情報 | Keychain | それぞれ別の項目として更新する |
 | 言語、翻訳と字幕の表示設定 | UserDefaults | 設定の変更時に更新する |
 | 翻訳と会話の履歴 | SwiftData | セッション内で確定した区間ごとに保存する |
 | 録音とマーカー | Application Support | 受信した Opus を逐次保存し、終了時に CAF のパケット情報を付ける。中断したファイルは次回の一覧取得時に復元する |

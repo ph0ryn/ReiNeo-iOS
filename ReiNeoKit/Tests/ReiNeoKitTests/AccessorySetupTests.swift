@@ -45,9 +45,9 @@ struct AccessorySetupTests {
 
     @Test(arguments: Stage.allCases)
     func failedFirstPairingLeavesNoRegistration(_ stage: Stage) async throws {
-        let g = ConnectedGlasses(runtime: GlassesRuntime(voice: SpeechService().client, saveRegistration: { _ in
-            Issue.record("Saved an unfinished pairing")
-        }))
+        let g = ConnectedGlasses(runtime: GlassesRuntime(voice: SpeechService().client,
+            savePairingClient: { _ in },
+            saveRegistration: { _ in Issue.record("Saved an unfinished pairing") }))
         let fixture = DeviceSessionTests()
         let address = fixture.address
         let setup = Task {

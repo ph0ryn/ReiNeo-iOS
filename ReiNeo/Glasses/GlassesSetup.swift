@@ -19,6 +19,7 @@ final class GlassesSetup {
     private var activationDeadline: Task<Void, Never>?
     private var activated = false
     private(set) var showing = false
+    var approvedChoices: [(id: UUID, name: String)] = []
     var issue: String?
 
     init(_ runtime: GlassesRuntime) { self.runtime = runtime }
@@ -90,11 +91,11 @@ final class GlassesSetup {
         try await session.removeAccessory(item)
     }
 
-    func resume(_ peer: Peer) {
+    func resume(_ id: UUID) {
         guard !showing, setup == nil else { return }
         issue = nil
         pendingIssue = nil
-        guard let session, activated, let item = Self.authorizedAccessory(peer.id, in: session) else {
+        guard let session, activated, let item = Self.authorizedAccessory(id, in: session) else {
             observeAccess()
             issue = SetupError.accessChanged.localizedDescription
             return
@@ -115,13 +116,6 @@ final class GlassesSetup {
                 self?.pendingID = nil
             }
             do {
-                if item.state == .authorized {
-                    _ = try await runtime.setUpAccessory(id: id, name: name, finishAuthorization: nil)
-                    try Task.checkCancellation()
-                    guard Self.authorizedAccessory(id, in: session) != nil else { throw SetupError.accessChanged }
-                    await runtime.confirmSystemAccessory(id)
-                    return
-                }
                 _ = try await runtime.setUpAccessory(id: id, name: name) { address in
                     try Task.checkCancellation()
                     if item.state == .awaitingAuthorization {
@@ -204,18 +198,31 @@ final class GlassesSetup {
 
     private func present(_ session: ASAccessorySession) {
         logAccessories("present", in: session)
-        if migration == nil, let existing = session.accessories.first(where: {
-            $0.state == .authorized && $0.bluetoothIdentifier != nil
-        }) {
-            log("reusing approved accessory")
-            showing = false
-            verify(existing, in: session)
-            return
+        if migration == nil {
+            // Already approved glasses are omitted from the system picker.
+            approvedChoices = session.accessories.compactMap { item in
+                guard item.state == .authorized, let id = item.bluetoothIdentifier else { return nil }
+                return (id, item.displayName)
+            }
+            if !approvedChoices.isEmpty {
+                showing = false
+                return
+            }
         }
         if let migration, isAuthorized(migration, in: session) {
             finishMigration(authorized: true)
             return
         }
+        showPicker(in: session)
+    }
+
+    func findOtherGlasses() {
+        guard !showing, setup == nil, let session, activated else { return }
+        showing = true
+        showPicker(in: session)
+    }
+
+    private func showPicker(in session: ASAccessorySession) {
         let descriptor = ASDiscoveryDescriptor()
         descriptor.bluetoothServiceUUID = CBUUID(string: "B81D")
         descriptor.supportedOptions = [.bluetoothPairingLE]
@@ -335,6 +342,7 @@ final class GlassesSetup {
         case .invalidated:
             log("invalidated", error: event.error)
             setup?.cancel()
+            approvedChoices = []
             finishMigration(authorized: false)
             showing = false
             activated = false

@@ -6,6 +6,9 @@ public actor GlassesRuntime {
     private var observers: [UUID: AsyncStream<GlassesState>.Continuation] = [:]
     private let commands = AsyncStream<LinkCommand>.makeStream()
     private let keychain = Keychain()
+    private let savePairingClient: @Sendable (Data) throws -> Void
+    private var pairingClient: Data?
+    private var pairingLoadIssue: String?
     private let saveRegistration: @Sendable (Registration) throws -> Void
     private let deleteRegistration: @Sendable () throws -> Void
     let defaults: UserDefaults
@@ -100,9 +103,11 @@ public actor GlassesRuntime {
         voice: VoiceClient, recordings: RecordingLibrary = RecordingLibrary(),
         cloud: RayNeoCloud = RayNeoCloud(vault: Keychain()), defaults: sending UserDefaults = .standard,
         muse: MuseConnector = .live,
+        savePairingClient: @escaping @Sendable (Data) throws -> Void = { try Keychain().save($0, for: .pairingClient) },
         saveRegistration: @escaping @Sendable (Registration) throws -> Void = { try Keychain().save($0, for: .registration) },
         deleteRegistration: @escaping @Sendable () throws -> Void = { try Keychain().delete(.registration) }
     ) {
+        self.savePairingClient = savePairingClient
         self.saveRegistration = saveRegistration
         self.deleteRegistration = deleteRegistration
         self.recordings = recordings
@@ -119,17 +124,36 @@ public actor GlassesRuntime {
         startRecorder()
         restoringAccount = true
         Task { await restoreAccount() }
-        do {
-            if let saved = try keychain.read(.registration, as: Registration.self) {
-                if saved.confirmed && (saved.address.count != 6 || saved.client.count != 6) {
-                    throw WireError.malformed
-                }
-                restore(saved, allowMigration: allowMigration)
-            }
-        } catch {
-            report("Unable to read registration. " + error.localizedDescription)
-        }
+        loadPairing(allowMigration: allowMigration)
         restoreSpeech()
+    }
+
+    private func loadPairing(allowMigration: Bool) {
+        do {
+            try restorePairing(
+                registration: keychain.read(.registration, as: Registration.self),
+                client: keychain.read(.pairingClient, as: Data.self), allowMigration: allowMigration)
+            if let pairingLoadIssue, state.issue == pairingLoadIssue { state.issue = nil }
+            pairingLoadIssue = nil
+        } catch {
+            let message = "Unable to load the pairing information. " + error.localizedDescription
+            pairingLoadIssue = message
+            report(message)
+        }
+    }
+
+    func restorePairing(registration saved: Registration?, client: Data?, allowMigration: Bool = false) throws {
+        if let client, client.count != 6 { throw WireError.malformed }
+        if let saved, saved.confirmed {
+            guard saved.address.count == 6, saved.client.count == 6,
+                client == nil || saved.client == client else { throw WireError.malformed }
+            // Older versions kept the phone identity only inside the registration.
+            if client == nil { try savePairingClient(saved.client) }
+            pairingClient = saved.client
+        } else {
+            pairingClient = client
+        }
+        if let saved { restore(saved, allowMigration: allowMigration) }
     }
 
     func restore(_ saved: Registration, allowMigration: Bool = false) {
@@ -276,6 +300,7 @@ public actor GlassesRuntime {
     }
 
     public func findGlasses() {
+        if let pairingLoadIssue { report(pairingLoadIssue); return }
         guard device == nil, selected == nil, state.allowsAutomaticConnection, state.discovery != .scanning
         else { return }
         if state.discovery == .idle {
@@ -329,6 +354,7 @@ public actor GlassesRuntime {
         finishAuthorization: (@MainActor @Sendable (Data) async throws -> Void)? = nil
     ) async throws -> Data {
         try Task.checkCancellation()
+        if let pairingLoadIssue { throw SetupFailure(message: pairingLoadIssue, requiresExplanation: true) }
         guard registration == nil || registration?.id == id else {
             throw SetupFailure(message: PairingError.differentGlasses.localizedDescription, requiresExplanation: true)
         }
@@ -350,7 +376,7 @@ public actor GlassesRuntime {
         let peer = Peer(id: id, name: registration?.name ?? name)
         selected = peer
         requiresSystemAuthorization = finishAuthorization != nil
-        if requiresSystemAuthorization && registeredPeer == id {
+        if requiresSystemAuthorization, registeredPeer == id, state.systemSetup != .managed {
             requireSystemAuthorization(id)
         }
         connect(peer)
@@ -445,7 +471,10 @@ public actor GlassesRuntime {
     public func setForeground(_ foreground: Bool) {
         guard active != foreground else { return }
         active = foreground
-        if foreground { record(.foreground) }
+        if foreground {
+            if pairingLoadIssue != nil { loadPairing(allowMigration: false) }
+            record(.foreground)
+        }
         updateLifeLogPage()
         log(foreground ? "App active" : "App in background")
         if device?.isReady == true {
@@ -545,7 +574,7 @@ public actor GlassesRuntime {
             cancelRetry()
             if device != nil { endConnection() }
             device = DeviceSession(id: id, peer: peer, saved: registration, selected: selected?.id == peer.id,
-                requiresAuthorization: requiresSystemAuthorization)
+                requiresAuthorization: requiresSystemAuthorization, pairingClient: pairingClient)
             if registration != nil && !requiresSystemAuthorization {
                 request(.monitorAccessory(id, peer, nil))
             }
@@ -579,7 +608,8 @@ public actor GlassesRuntime {
             } catch is DeviceSession.PendingInputOverflow {
                 fail("Too much data arrived before the glasses finished connecting.", retry: selected == nil)
             } catch {
-                fail(error.localizedDescription, explain: (error as? PairingError)?.requiresExplanation == true)
+                fail(error.localizedDescription, explain: (error as? PairingError)?.requiresExplanation == true
+                    || error is Keychain.Failure)
             }
         case .accessoryPickerFailed(let peer, let reason):
             guard registeredPeer == peer, device == nil, state.canFindAccessory else { return }
@@ -629,6 +659,9 @@ public actor GlassesRuntime {
         switch action {
         case .diagnostic(let text):
             log(text)
+        case .saveClient(let client):
+            try savePairingClient(client)
+            pairingClient = client
         case .save(let record):
             try saveRegistration(record)
             registration = record

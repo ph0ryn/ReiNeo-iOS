@@ -30,6 +30,7 @@ final class DeviceSession {
 
     enum Action: Equatable {
         case diagnostic(String)
+        case saveClient(Data)
         case save(Registration)
         case bond, subscribe, readStatus, needsAuthorization, ready
         case write(Link, Data)
@@ -49,9 +50,11 @@ final class DeviceSession {
     private let selected: Bool
     private let requiresAuthorization: Bool
     private let identity: AppIdentity?
+    private let pairingClient: Data?
     private(set) var registration: Registration?
     private var handshake: Handshake?
     private var step = Step.checking
+    private var isFirstPairing = false
     private var decoders: [Link: FrameDecoder] = [:]
     private var next: UInt16 = 0
     var lastNumber: UInt16 { next }
@@ -75,7 +78,7 @@ final class DeviceSession {
 
     init(
         id: UUID = UUID(), peer: Peer, saved: Registration?, selected: Bool, identity: AppIdentity? = nil,
-        requiresAuthorization: Bool = false
+        requiresAuthorization: Bool = false, pairingClient: Data? = nil
     ) {
         self.id = id
         self.peer = peer
@@ -83,6 +86,7 @@ final class DeviceSession {
         self.requiresAuthorization = requiresAuthorization
         self.registration = saved
         self.identity = identity
+        self.pairingClient = pairingClient
     }
 
     var stepDescription: String {
@@ -161,19 +165,19 @@ final class DeviceSession {
         case (.checking, .status(let bytes)):
             let status = try PairingStatus(bytes)
             if let registration, registration.id != peer.id { throw PairingError.differentGlasses }
-            switch try status.action(for: registration, selected: selected) {
-            case .bond:
-                let client = try registration?.client ?? Handshake.random(count: 6)
-                let record = Registration(
+            let action = try status.action(for: registration, selected: selected, pairingClient: pairingClient)
+            isFirstPairing = action == .bond
+            var actions: [Action] = []
+            if isFirstPairing || registration == nil {
+                let existing = registration?.client ?? pairingClient
+                let client = try existing ?? Handshake.random(count: 6)
+                if existing == nil { actions.append(.saveClient(client)) }
+                registration = Registration(
                     id: peer.id, name: peer.name, address: status.address,
                     client: client, confirmed: false)
-                registration = record
-                step = .bonding
-                return [.bond]
-            case .authenticate:
-                step = .subscribing
-                return [.subscribe]
             }
+            step = isFirstPairing ? .bonding : .subscribing
+            return actions + [isFirstPairing ? .bond : .subscribe]
 
         case (.bonding, .bonded):
             step = .subscribing
@@ -184,7 +188,7 @@ final class DeviceSession {
             let exchange = Handshake(registration, identity: identity)
             handshake = exchange
             step = .authenticating
-            return try pairingRequest(exchange.hello)
+            return try pairingRequest(exchange.hello(reconnecting: !isFirstPairing))
 
         case (.verifying, .status(let bytes)):
             let status = try PairingStatus(bytes)
