@@ -61,20 +61,21 @@ struct DiscoveryTests {
         #expect(await runtime.state.connection == .authenticating(peer.name))
     }
 
-    @Test func anUnfinishedRegistrationMustBeChosenAgainAndCannotSelectADifferentPair() async {
-        let runtime = GlassesRuntime()
+    @Test func legacyRegistrationDoesNotRestrictNewSelections() async {
+        let runtime = GlassesRuntime(voice: SpeechService().client, deleteRegistration: {})
         var saved = registered
         saved.confirmed = false
         await runtime.restore(saved)
         await runtime.reconnect()
         #expect(await runtime.state.discovery == .idle)
         await runtime.findGlasses()
-        await runtime.handle(.found(Peer(id: UUID(), name: peer.name)))
-        #expect(await runtime.state.nearby.isEmpty)
+        let other = Peer(id: UUID(), name: peer.name)
+        await runtime.handle(.found(other))
+        #expect(await runtime.state.nearby == [other])
         await runtime.handle(.found(peer))
         await runtime.handle(.scanEnded)
         #expect(await runtime.state.discovery == .finished)
-        #expect(await runtime.state.nearby == [peer])
+        #expect(await runtime.state.nearby.contains(peer))
         await runtime.pair(peer)
         #expect(await runtime.state.discovery == .idle)
         #expect(await runtime.state.connection == .connecting(peer.name))

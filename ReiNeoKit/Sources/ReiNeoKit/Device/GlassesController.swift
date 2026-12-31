@@ -36,7 +36,7 @@ public final class GlassesController {
             // Sample the initial scene here without waiting for a view or an active state.
             await runtime.start(allowMigration: allowMigration())
             let state = await runtime.state
-            if state.systemSetup == .managed || state.systemSetup.requiresSelection || state.incompletePairing != nil {
+            if state.systemSetup == .managed || state.systemSetup.requiresSelection {
                 onSystemAccess()
             }
             for await event in stream {

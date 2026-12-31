@@ -102,8 +102,16 @@ final class DeviceSession {
     var serial: String? { handshake?.serial }
 
     func finishAuthorization(now: ContinuousClock.Instant = .now) throws -> [Action] {
-        guard needsAuthorization else { throw PairingError.unexpectedState }
-        return activate(now: now)
+        guard needsAuthorization, let registration else { throw PairingError.unexpectedState }
+        return confirm(registration, now: now)
+    }
+
+    private func confirm(_ record: Registration, now: ContinuousClock.Instant) -> [Action] {
+        guard !record.confirmed else { return activate(now: now) }
+        var record = record
+        record.confirmed = true
+        registration = record
+        return [.save(record)] + activate(now: now)
     }
 
     private func activate(now: ContinuousClock.Instant) -> [Action] {
@@ -161,7 +169,7 @@ final class DeviceSession {
                     client: client, confirmed: false)
                 registration = record
                 step = .bonding
-                return [.save(record), .bond]
+                return [.bond]
             case .authenticate:
                 step = .subscribing
                 return [.subscribe]
@@ -180,22 +188,14 @@ final class DeviceSession {
 
         case (.verifying, .status(let bytes)):
             let status = try PairingStatus(bytes)
-            guard var record = registration,
+            guard let record = registration,
                 try status.action(for: record, selected: false) == .authenticate
             else { throw PairingError.authenticationFailed }
-            var actions: [Action] = []
-            if !record.confirmed {
-                record.confirmed = true
-                registration = record
-                actions.append(.save(record))
-            }
             if requiresAuthorization {
                 step = .authorizing
-                actions.append(.needsAuthorization)
-            } else {
-                actions += activate(now: now)
+                return [.needsAuthorization]
             }
-            return actions
+            return confirm(record, now: now)
 
         case (_, .bytes(let link, let data)):
             var result: [Action] = []

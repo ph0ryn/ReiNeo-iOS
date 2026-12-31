@@ -33,12 +33,55 @@ struct AccessorySetupTests {
     }
 
     @Test func pairingDiagnosticsExcludeNamesAndRemainVisible() async {
-        let g = ConnectedGlasses()
+        let g = ConnectedGlasses(runtime: GlassesRuntime(voice: SpeechService().client, deleteRegistration: {}))
         await g.runtime.restore(Registration(id: g.peer.id, name: "Private device name",
             address: Data(count: 6), client: Data(count: 6), confirmed: false))
         let message = await g.runtime.state.diagnostics.last?.message
-        #expect(message == "Incomplete pairing saved")
+        #expect(message == "Cleared incomplete pairing")
         if let message { #expect(!TraceCapture.sensitive(message)) }
+    }
+
+    enum Stage: CaseIterable { case bonding, authenticating, verifying, authorizing }
+
+    @Test(arguments: Stage.allCases)
+    func failedFirstPairingLeavesNoRegistration(_ stage: Stage) async throws {
+        let g = ConnectedGlasses(runtime: GlassesRuntime(voice: SpeechService().client, saveRegistration: { _ in
+            Issue.record("Saved an unfinished pairing")
+        }))
+        let fixture = DeviceSessionTests()
+        let address = fixture.address
+        let setup = Task {
+            try await g.runtime.setUpAccessory(id: g.peer.id, name: g.peer.name) { verified in
+                #expect(verified == address)
+                throw CancellationError()
+            }
+        }
+        defer { setup.cancel() }
+        var output = g.runtime.output.makeAsyncIterator()
+        guard case .connect = await output.next() else {
+            Issue.record("Missing connection request")
+            return
+        }
+        await g.runtime.handle(.opened(g.id, g.peer))
+        await g.input(.status(address + [0] + Data(count: 6)))
+        if stage != .bonding {
+            await g.input(.bonded)
+            await g.input(.subscribed)
+        }
+        if stage == .verifying || stage == .authorizing {
+            let client = try #require(await g.runtime.pairingClient)
+            try await g.receive(16, TLV(0x11, TLV(17, address).encoded).encoded)
+            await g.input(.bytes(.ble, try fixture.confirmation(client)))
+            if stage == .authorizing { await g.input(.status(address + [2] + client)) }
+        }
+        if stage == .authorizing {
+            await #expect(throws: CancellationError.self) { try await setup.value }
+        } else {
+            await g.runtime.expire(g.id)
+            await #expect(throws: SetupFailure.self) { try await setup.value }
+        }
+        #expect(await g.runtime.registeredPeer == nil)
+        #expect(await g.runtime.state.connection == .unpaired)
     }
 
     enum Failure: CaseIterable { case owner, timeout, disconnect, radio, failed, unexpectedState }
@@ -125,4 +168,8 @@ struct AccessorySetupTests {
         await g.runtime.handle(.failed(g.peer, "Retry failed"))
         #expect(await g.runtime.state.issue == "Retry failed")
     }
+}
+
+private extension GlassesRuntime {
+    var pairingClient: Data? { device?.registration?.client }
 }

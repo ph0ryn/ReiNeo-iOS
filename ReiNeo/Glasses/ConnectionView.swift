@@ -12,7 +12,7 @@ struct ConnectionView: View {
         case .waiting: "Waiting for glasses"
         case .unlinking: "Unlinking…"
         case .disconnected: "Disconnected"
-        case .unpaired: model.state.incompletePairing != nil ? "Pairing incomplete" : "Not paired"
+        case .unpaired: "Not paired"
         }
     }
 
@@ -224,36 +224,12 @@ private struct UnlinkGlassesSection: View {
                     : "Your glasses aren’t connected. Reconnect first to unlink them too. If you continue now, only this iPhone will forget them."
                 Text("\(effect)\n\n\(bluetoothHelp)")
             }
-        } else if model.state.connection == .unpaired, let incomplete = model.state.incompletePairing {
-            Section { DiscardPairingButton(peer: incomplete) }
         } else if let removed, model.state.connection == .unpaired {
             Section {
                 Label("Removed \(removed) from ReiNeo", systemImage: "checkmark.circle")
             } footer: {
                 Text(bluetoothHelp)
             }
-        }
-    }
-}
-
-struct DiscardPairingButton: View {
-    @Environment(GlassesModel.self) private var model
-    @State private var confirming = false
-    let peer: Peer
-    var startOver = false
-
-    var body: some View {
-        Button(startOver ? "Start Over" : "Discard Incomplete Pairing", role: startOver ? nil : .destructive) {
-            confirming = true
-        }
-        .disabled(model.setup.showing)
-        .alert(startOver ? "Start Over?" : "Discard Incomplete Pairing?", isPresented: $confirming) {
-            Button("Cancel", role: .cancel) {}
-            Button("Discard", role: .destructive) {
-                Task { await model.runtime.discardIncompletePairing(removeAccessory: model.setup.removeAccessory) }
-            }
-        } message: {
-            Text("This removes the unfinished setup for \(peer.name) from this iPhone. If your glasses appear in Settings → Bluetooth, tap ⓘ next to their name, then tap Forget This Device.")
         }
     }
 }

@@ -237,7 +237,7 @@ Life Log をオンにするときは、バス 15 の `life_log_guide` の受領�
 
 iOS の管理対象になった機器は、起動時に許可済みの一覧と照合し、実行中も削除を監視する。許可を取り消した機器の登録は Keychain に残し、通信を止める。再認可には同じ機器の選択と登録先の照合が必要になる。 iOS が許可を確定してからアプリが記録するまでの間に中断されると、既に許可されたグラスが新規候補に出ないことがある。利用者が `Finish Setup` を選び、許可済みの識別子、本体の登録先、iOS の最新の許可を照合するまで通常の通信を保留する。
 
-未登録のグラスでは、新しく発行したクライアント識別子をボンディング前に Keychain に仮保存する。グラスが提示した機器情報、認証応答、登録先の再読み出しを確認してから登録を確定する。システムが追加の認可を求める場合は [finishAuthorization](https://developer.apple.com/documentation/accessorysetupkit/asaccessorysession/finishauthorization(for:settings:completionhandler:)) の成功も待つ。待機中の接続は機能、MFi、Mac に渡さない。拒否や途中終了後は、保存済みの登録を残して再選択を求める。
+初回のペアリング中は、新しく発行したクライアント識別子をメモリ内だけに保持する。グラスが提示した機器情報と認証応答を確認し、登録先を再読み出しして照合する。iOS が追加の認可を求める場合は [finishAuthorization](https://developer.apple.com/documentation/accessorysetupkit/asaccessorysession/finishauthorization(for:settings:completionhandler:)) の成功も待つ。照合と必要な認可が済んでから登録情報を Keychain に保存する。待機中の接続は機能、MFi、Mac に渡さない。旧バージョンが残した未確定の登録は起動時に削除する。
 
 「Unlink Glasses」の確定時には、確認画面を開いたときの機器と接続を照合する。認証済みの BLE 接続では、通常通知の転送をオフにする要求に続けて、バス 16 で受領確認付きの `0x14`（値なし）を送る。同じ接続の `0x15` または `0x17`（値が 1 バイトの `0`）を最長 2 秒待つ。通信 ACK だけでは解除を確認できない。
 

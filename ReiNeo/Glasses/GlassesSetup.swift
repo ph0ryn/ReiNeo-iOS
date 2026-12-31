@@ -42,7 +42,7 @@ final class GlassesSetup {
         Task { await runtime.reconcileSystemAccessories(authorized, withClassicIdentifier: classic) }
     }
 
-    func activateIfNeeded(_ state: SystemSetup, incompletePairing: Bool = false) {
+    func activateIfNeeded(_ state: SystemSetup) {
         switch state {
         case .managed, .authorizationRequired, .verificationRequired:
             observeAccess()
@@ -67,7 +67,7 @@ final class GlassesSetup {
                 self.activate()
             }
         default:
-            if incompletePairing { observeAccess() }
+            break
         }
     }
 

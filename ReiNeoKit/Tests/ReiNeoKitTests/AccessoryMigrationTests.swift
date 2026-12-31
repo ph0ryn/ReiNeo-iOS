@@ -14,7 +14,7 @@ struct AccessoryMigrationTests {
 
     func runtime() throws -> GlassesRuntime {
         let defaults = try #require(UserDefaults(suiteName: suite))
-        return GlassesRuntime(voice: SpeechService().client, defaults: defaults)
+        return GlassesRuntime(voice: SpeechService().client, defaults: defaults, deleteRegistration: {})
     }
     func clean() { UserDefaults.standard.removePersistentDomain(forName: suite) }
 
@@ -163,17 +163,15 @@ struct AccessoryMigrationTests {
         #expect(await unconfirmed.state.systemSetup == .unavailable)
         #expect(await connections(unconfirmed).isEmpty)
         await unconfirmed.reconcileSystemAccessories([peer.id])
-        #expect(await unconfirmed.state.systemSetup == .verificationRequired(peer))
-        await unconfirmed.reconcileSystemAccessories([])
         #expect(await unconfirmed.state.systemSetup == .unavailable)
-        await unconfirmed.reconcileSystemAccessories([peer.id])
         await unconfirmed.systemAccessoryRemoved(peer.id)
         #expect(await unconfirmed.state.systemSetup == .unavailable)
-        #expect(await unconfirmed.state.incompletePairing == peer)
+        #expect(await unconfirmed.registeredPeer == nil)
         #expect(await unconfirmed.state.issue == nil)
         let retry = try runtime()
         await retry.restore(record)
-        #expect(await retry.state.systemSetup == .scheduled)
+        #expect(await retry.state.systemSetup == .available)
+        try await request()
         let other = try runtime()
         let another = Peer(id: UUID(), name: peer.name)
         await other.restore(

@@ -323,12 +323,12 @@ struct ConnectionTests {
         #expect(await runtime.state.connection == .unpaired)
     }
 
-    @Test func partialRegistrationRequiresAnExplicitSelectionForEachAttempt() async {
-        let runtime = GlassesRuntime()
+    @Test func discardedLegacyRegistrationCannotReconnect() async {
+        let runtime = GlassesRuntime(voice: SpeechService().client, deleteRegistration: {})
         let partial = Registration(id: peer.id, name: peer.name, address: address, client: address, confirmed: false)
         await runtime.restore(partial)
         await runtime.reconnect()
-        #expect(await runtime.state.incompletePairing == peer)
+        #expect(await runtime.registeredPeer == nil)
         #expect(await runtime.state.issue == nil)
         let issue = await runtime.state.issue
         await runtime.handle(.failed(peer, "Previous attempt"))

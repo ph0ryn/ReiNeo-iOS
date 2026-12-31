@@ -46,10 +46,6 @@ extension GlassesRuntime {
     /// A Bluetooth restoration launch must never wait for a scene or an onscreen picker.
     func restoreSystemSetup(_ saved: Registration, allowMigration: Bool) {
         state.hasClassicIdentifier = nil
-        guard saved.confirmed else {
-            state.systemSetup = .unavailable
-            return
-        }
         if defaults.string(forKey: Self.revokedAccessory) == saved.id.uuidString {
             state.systemSetup = .authorizationRequired
             state.connection = .disconnected(saved.name)
@@ -125,13 +121,6 @@ extension GlassesRuntime {
     public func reconcileSystemAccessories(
         _ authorized: Set<UUID>, withClassicIdentifier classic: Set<UUID> = []
     ) {
-        if let peer = state.incompletePairing {
-            let next: SystemSetup = authorized.contains(peer.id) ? .verificationRequired(peer) : .unavailable
-            guard state.systemSetup != next else { return }
-            state.systemSetup = next
-            publish()
-            return
-        }
         guard let registeredPeer else { return }
         if state.systemSetup.requiresSelection {
             // iOS can finish its part before the app persists the authorization.
@@ -168,13 +157,6 @@ extension GlassesRuntime {
     }
 
     public func systemAccessoryRemoved(_ id: UUID) {
-        if state.incompletePairing?.id == id {
-            state.systemSetup = .unavailable
-            cancelSelection(id)
-            log("iOS removed access during incomplete pairing")
-            publish()
-            return
-        }
         guard registeredPeer == id,
             state.systemSetup == .managed || state.systemSetup.requiresSelection
         else { return }

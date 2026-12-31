@@ -18,30 +18,22 @@ struct UnlinkTests {
     }
 
     @Test(arguments: [true, false])
-    func discardRequiresForegroundAndSuccessfulLocalDeletion(succeeds: Bool) async throws {
+    func legacyCleanupRunsWithoutForegroundOrUserAction(succeeds: Bool) async throws {
         defer { clean() }
         let defaults = try #require(UserDefaults(suiteName: suite))
-        let runtime = GlassesRuntime(voice: speech.service.client, defaults: defaults) {
+        let (calls, deleted) = AsyncStream<Bool>.makeStream()
+        let runtime = GlassesRuntime(voice: speech.service.client, defaults: defaults, deleteRegistration: {
+            deleted.yield(true)
             if !succeeds { throw Keychain.Failure(status: -1) }
-        }
+        })
         let peer = Peer(id: UUID(), name: "Test")
         await runtime.restore(Registration(id: peer.id, name: peer.name, address: Data(count: 6),
             client: Data(count: 6), confirmed: false))
-        await runtime.reconcileSystemAccessories([peer.id])
-        await runtime.discardIncompletePairing()
-        #expect(await runtime.state.incompletePairing == peer)
-        await runtime.setForeground(true)
-        let (ids, removed) = AsyncStream<UUID>.makeStream()
-        await runtime.discardIncompletePairing { id in
-            #expect(await runtime.state.incompletePairing == nil)
-            removed.yield(id)
-        }
-        removed.finish()
-        #expect(await ids.reduce(into: []) { $0.append($1) } == (succeeds ? [peer.id] : []))
-        #expect(await runtime.state.incompletePairing == (succeeds ? nil : peer))
-        #expect(await runtime.state.systemSetup == (succeeds ? .unavailable : .verificationRequired(peer)))
+        deleted.finish()
+        #expect(await calls.reduce(into: []) { $0.append($1) } == [true])
+        #expect(await runtime.state.unlinkTarget == nil)
         #expect(await runtime.state.connection == .unpaired)
-        #expect(await (runtime.state.issue == nil) == succeeds)
+        #expect(await runtime.state.issue == nil)
     }
 
     private func clean() { UserDefaults.standard.removePersistentDomain(forName: suite) }

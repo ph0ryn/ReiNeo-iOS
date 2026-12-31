@@ -44,28 +44,27 @@ struct DeviceSessionTests {
     let address = Data([2, 3, 4, 5, 6, 7])
     let client = Data([2, 4, 6, 8, 10, 12])
 
-    @Test func firstPairingPersistsTheClientBeforeStartingABond() throws {
+    @Test func firstPairingKeepsTheClientInMemoryDuringBonding() throws {
         let session = DeviceSession(peer: peer, saved: nil, selected: true)
         #expect(session.stepDescription == "checking pairing status")
         #expect(!TraceCapture.sensitive(session.stepDescription))
         let actions = try session.accept(.status(address + [0] + Data(count: 6)))
-        let saved = try #require(actions.compactMap { if case .save(let item) = $0 { item } else { nil } }.first)
+        let saved = try #require(session.registration)
         #expect(saved.address == address)
         #expect(saved.client.count == 6)
         #expect(!saved.confirmed)
-        #expect(actions == [.save(saved), .bond])
+        #expect(actions == [.bond])
         #expect(session.stepDescription == "waiting for Bluetooth pairing")
         #expect(!TraceCapture.sensitive(session.stepDescription))
-        let retry = DeviceSession(peer: peer, saved: saved, selected: true)
-        #expect(try retry.accept(.status(address + [0] + Data(count: 6))) == [.save(saved), .bond])
         #expect(try session.accept(.bonded) == [.subscribe])
         #expect(session.stepDescription == "subscribing to BLE notifications")
         #expect(!TraceCapture.sensitive(session.stepDescription))
         #expect(!session.isReady)
     }
 
-    @Test func firstPairingUsesDirectRepliesAndWaitsForBothOwnerReadbackAndSystemApproval() throws {
-        let session = DeviceSession(peer: peer, saved: nil, selected: true, requiresAuthorization: true)
+    @Test(arguments: [true, false])
+    func firstPairingWaitsForOwnerReadbackAndRequiredApproval(requiresAuthorization: Bool) throws {
+        let session = DeviceSession(peer: peer, saved: nil, selected: true, requiresAuthorization: requiresAuthorization)
         _ = try session.accept(.status(address + [0] + Data(count: 6)))
         var saved = try #require(session.registration)
         #expect(!saved.confirmed)
@@ -100,11 +99,18 @@ struct DeviceSessionTests {
         let incoming = Frame(number: 21, bus: 19, payload: Message(type: 1).encoded)
         #expect(try session.accept(.bytes(.ble, incoming.encode())).isEmpty)
         saved.confirmed = true
-        #expect(try session.accept(.status(address + [2] + saved.client)) == [.save(saved), .needsAuthorization])
-        #expect(!session.isReady)
-        #expect(session.stepDescription == "waiting for iOS approval")
-        #expect(!TraceCapture.sensitive(session.stepDescription))
-        #expect(try session.finishAuthorization() == [.ready, .deliver(.ble, incoming)])
+        let actions = try session.accept(.status(address + [2] + saved.client))
+        let expected: [DeviceSession.Action] = [.save(saved), .ready, .deliver(.ble, incoming)]
+        if requiresAuthorization {
+            #expect(actions == [.needsAuthorization])
+            #expect(session.registration?.confirmed == false)
+            #expect(!session.isReady)
+            #expect(session.stepDescription == "waiting for iOS approval")
+            #expect(!TraceCapture.sensitive(session.stepDescription))
+            #expect(try session.finishAuthorization() == expected)
+        } else {
+            #expect(actions == expected)
+        }
         #expect(session.isReady)
         #expect(session.stepDescription == "connected")
         #expect(!TraceCapture.sensitive(session.stepDescription))
@@ -112,7 +118,7 @@ struct DeviceSessionTests {
         #expect(session.delivery.unconfirmed == 0)
     }
 
-    private func confirmation(_ client: Data) throws -> Data {
+    func confirmation(_ client: Data) throws -> Data {
         let nonce = Data([1, 2, 3, 4])
         let salt = Data([7, 18, 200, 173, 39, 116, 65, 149, 222, 95, 161, 234, 109, 2, 95, 184])
         let digest = SHA256.hash(data: nonce + client + address + salt)

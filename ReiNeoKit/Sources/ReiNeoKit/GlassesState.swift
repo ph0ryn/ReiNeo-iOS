@@ -44,7 +44,6 @@ public struct GlassesState: Sendable, Equatable {
     }
 
     public internal(set) var connection: Connection = .unpaired
-    public internal(set) var incompletePairing: Peer?
     public internal(set) var unlinkTarget: UnlinkTarget?
     public internal(set) var discovery: Discovery = .idle
     public internal(set) var systemSetup: SystemSetup = .unavailable

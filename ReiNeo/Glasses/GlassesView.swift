@@ -9,7 +9,7 @@ struct GlassesView: View {
             if let name = model.state.connection.name {
                 Section { deviceCard(name) }
             } else {
-                PairingIntro()
+                PairingIntro(find: model.findGlasses)
                     .disabled(model.setup.showing)
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
@@ -147,19 +147,16 @@ struct GlassesView: View {
 
 struct SelectGlassesButton: View {
     @Environment(GlassesModel.self) private var model
-    var fullWidth = false
 
     var body: some View {
         if case .verificationRequired(let peer) = model.state.systemSetup {
             Button { model.setup.resume(peer) } label: {
                 Label("Finish Setup", systemImage: "checkmark.shield")
-                    .frame(maxWidth: fullWidth ? .infinity : nil)
             }
             .accessibilityHint("Verify the registration of \(peer.name) with this iPhone.")
         } else {
             Button(action: model.findGlasses) {
                 Label("Find Nearby Glasses", systemImage: "magnifyingglass")
-                    .frame(maxWidth: fullWidth ? .infinity : nil)
             }
         }
     }
@@ -216,7 +213,7 @@ private struct BatteryView: View {
 }
 
 private struct PairingIntro: View {
-    @Environment(GlassesModel.self) private var model
+    let find: () -> Void
 
     var body: some View {
         VStack(spacing: 14) {
@@ -241,20 +238,14 @@ private struct PairingIntro: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
             .multilineTextAlignment(.center)
-            if let incomplete = model.state.incompletePairing {
-                Text("Setup for \(incomplete.name) wasn’t finished. Select your glasses again to retry, or start over.")
-                    .font(.subheadline).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+            Button(action: find) {
+                Label("Find Nearby Glasses", systemImage: "magnifyingglass")
+                    .frame(maxWidth: .infinity)
             }
-            SelectGlassesButton(fullWidth: true)
                 .font(.headline)
                 .buttonStyle(.glassProminent)
                 .controlSize(.large)
                 .padding(.top, 4)
-            if let incomplete = model.state.incompletePairing {
-                DiscardPairingButton(peer: incomplete, startOver: true)
-                    .buttonStyle(.borderless)
-            }
             PairingHelpButton()
                 .buttonStyle(.borderless)
             Text("No sign-in required for pairing.")
