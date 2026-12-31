@@ -5,6 +5,8 @@ import Testing
 @testable import ReiNeoKit
 
 extension GlassesRuntime {
+    var macGeneration: UUID { macRelay.generation }
+
     func captureRelayInputs(_ writer: AsyncStream<RelayInput>.Continuation) {
         macRelay.attach(writer)
     }
@@ -19,6 +21,98 @@ extension GlassesRuntime {
 }
 
 struct MacRuntimeTests {
+    @Test func relaySettingsRequireTheProtocolPort() {
+        #expect(throws: RelayError.invalidPort) { try RelaySettings(key: Data(0..<32), port: 33968) }
+    }
+
+    @Test func readFailurePreservesPairingAndLogsUntilExplicitReset() async throws {
+        let saved = try RelaySettings(key: Data(0..<32), control: true, logs: true)
+        let unavailable = Mutex(true)
+        let store = MacStore(read: {
+            if unavailable.withLock({ $0 }) { throw Keychain.Failure(status: -1) }
+            return saved
+        }, save: { _ in Issue.record("Overwrote inaccessible pairing") }, delete: {
+            #expect(!unavailable.withLock { $0 })
+        })
+        let runtime = GlassesRuntime(voice: SpeechService().client, macStore: store)
+        let (stream, writer) = AsyncStream<RelayInput>.makeStream()
+        await runtime.captureRelayInputs(writer)
+        await runtime.loadMac()
+        #expect(await runtime.state.mac.keyError != nil)
+        #expect(await !runtime.state.mac.enabled)
+        await #expect(throws: (any Error).self) { try await runtime.createMacPairing() }
+        unavailable.withLock { $0 = false }
+        await runtime.refreshMacLink()
+        #expect(await runtime.state.mac.keyError == nil)
+        #expect(await runtime.state.mac.enabled)
+        try await runtime.resetMacLink()
+        writer.finish()
+        var changes: [String] = []
+        for await event in stream {
+            switch event {
+            case .configure(_, let settings): changes.append(settings == nil ? "off" : "on")
+            case .clearLogs: changes.append("clear")
+            default: break
+            }
+        }
+        #expect(changes == ["off", "on", "off", "clear"])
+    }
+
+    @Test func permissionsAreUpdatedIndependently() async throws {
+        let saved = Mutex<RelaySettings?>(nil)
+        let store = MacStore(read: { saved.withLock { $0 } },
+            save: { next in saved.withLock { $0 = next } }, delete: {})
+        let runtime = GlassesRuntime(voice: SpeechService().client, macStore: store)
+        try await runtime.createMacPairing()
+        async let control: Void = runtime.allowMac(.control, true)
+        async let logs: Void = runtime.allowMac(.logs, true)
+        _ = try await (control, logs)
+        #expect(saved.withLock { $0?.control == true && $0?.logs == true })
+        try await runtime.allowMac(.control, false)
+        #expect(await runtime.state.mac.logs)
+        #expect(await !runtime.state.mac.control)
+    }
+
+    enum Change: CaseIterable { case revoke, reset, replaceKey, timeout, enqueued }
+
+    @Test(.timeLimit(.minutes(1)), arguments: Change.allCases)
+    func delayedRemoteWriteHasOnlyOneDecision(_ change: Change) async throws {
+        let g = ConnectedGlasses()
+        try await g.connect()
+        let runtime = g.runtime
+        let key = Data(0..<32)
+        await runtime.applyMac(try RelaySettings(key: key, control: true))
+        let generation = await runtime.macGeneration
+        async let result = runtime.performRemoteSend(
+            id: UUID(), link: .ble, bytes: Data([1]), expectedGeneration: generation)
+        for await command in runtime.output {
+            guard case .remoteWrite(let pending, _, _) = command else { continue }
+            switch change {
+            case .enqueued:
+                pending.enqueue { .queued }
+                await runtime.applyMac(nil)
+            case .revoke: await runtime.applyMac(try RelaySettings(key: key, logs: true))
+            case .replaceKey: await runtime.applyMac(try RelaySettings(key: Data(1...32), control: true))
+            case .reset: await runtime.applyMac(nil)
+            case .timeout: _ = await result
+            }
+            pending.enqueue {
+                Issue.record("Queued a stale or duplicate write")
+                return .queued
+            }
+            break
+        }
+        let reply = await result
+        if change == .enqueued {
+            #expect(reply.result == .queued(connection: g.id, link: .ble, bytes: 1))
+        } else {
+            guard case .error(.stale, _, nil) = reply.result else {
+                Issue.record("Expected stale, got \(reply)")
+                return
+            }
+        }
+    }
+
     @Test func droppingTheRuntimeFinishesItsRecorderAfterAllQueuedEvents() async {
         final class Termination: Sendable { let observed = Mutex(false) }
         let termination = Termination()
@@ -27,7 +121,6 @@ struct MacRuntimeTests {
         var runtime: GlassesRuntime? = GlassesRuntime()
         await runtime?.captureRelayInputs(writer)
         await runtime?.saturateRelay(UUID())
-        #expect(await runtime?.state.mac.missed == 2)
         runtime = nil
         #expect(termination.observed.withLock { $0 })
         writer.finish()
@@ -50,7 +143,8 @@ struct MacRuntimeTests {
         let runtime = glasses.runtime
         let key = Data(0..<32)
 
-        let logOnly = await runtime.applyMac(try RelaySettings(key: key, control: false, logs: true))
+        await runtime.applyMac(try RelaySettings(key: key, control: false, logs: true))
+        let logOnly = await runtime.macGeneration
         let denied = await runtime.performRemoteSend(
             id: UUID(), link: .ble, bytes: Data([1, 2, 3]), expectedGeneration: logOnly)
         guard case .error(.disabled, _, _) = denied.result else {
@@ -58,7 +152,8 @@ struct MacRuntimeTests {
             return
         }
 
-        let controlOnly = await runtime.applyMac(try RelaySettings(key: key, control: true, logs: false))
+        await runtime.applyMac(try RelaySettings(key: key, control: true, logs: false))
+        let controlOnly = await runtime.macGeneration
         let stale = await runtime.performRemoteSend(
             id: UUID(), link: .ble, bytes: Data([1, 2, 3]), expectedGeneration: logOnly)
         guard case .error(.stale, _, _) = stale.result else {
@@ -77,12 +172,11 @@ struct MacRuntimeTests {
         let reqID = UUID()
         let responder = Task {
             for await command in runtime.output {
-                if case .remoteWrite(let id, let conn, let link, let data) = command {
-                    #expect(id == reqID)
+                if case .remoteWrite(let pending, let conn, let data) = command {
+                    #expect(pending.link == .ble)
                     #expect(conn == glasses.id)
-                    #expect(link == .ble)
                     #expect(data == Data([0xaa, 0xbb]))
-                    await runtime.handle(.remoteWrite(id, .queued))
+                    pending.enqueue { .queued }
                     break
                 }
             }
@@ -90,6 +184,7 @@ struct MacRuntimeTests {
         let queued = await runtime.performRemoteSend(
             id: reqID, link: .ble, bytes: Data([0xaa, 0xbb]), expectedGeneration: controlOnly)
         await responder.value
+        #expect(queued.id == reqID)
         #expect(queued.result == .queued(connection: glasses.id, link: .ble, bytes: 2))
 
         await runtime.handle(.closed(glasses.id, "test"))
@@ -105,14 +200,15 @@ struct MacRuntimeTests {
         let glasses = ConnectedGlasses()
         try await glasses.connect()
         let runtime = glasses.runtime
-        let gen = await runtime.applyMac(try RelaySettings(key: Data(0..<32), control: true, logs: false))
+        await runtime.applyMac(try RelaySettings(key: Data(0..<32), control: true, logs: false))
+        let gen = await runtime.macGeneration
 
         let firstID = UUID()
-        let (sawFirst, notifyFirst) = AsyncStream<Void>.makeStream()
+        let (sawFirst, notifyFirst) = AsyncStream<PendingRemoteWrite>.makeStream()
         let watcher = Task {
             for await command in runtime.output {
-                if case .remoteWrite(let id, _, _, _) = command, id == firstID {
-                    notifyFirst.yield()
+                if case .remoteWrite(let pending, _, _) = command {
+                    notifyFirst.yield(pending)
                     notifyFirst.finish()
                     break
                 }
@@ -123,7 +219,7 @@ struct MacRuntimeTests {
             id: firstID, link: .ble, bytes: Data([1, 2]), expectedGeneration: gen)
 
         var iterator = sawFirst.makeAsyncIterator()
-        _ = await iterator.next()
+        let pending = try #require(await iterator.next())
         await watcher.value
 
         let secondResult = await runtime.performRemoteSend(
@@ -133,7 +229,7 @@ struct MacRuntimeTests {
             return
         }
 
-        await runtime.handle(.remoteWrite(firstID, .queued))
+        pending.enqueue { .queued }
         #expect(await firstResult.result == .queued(connection: glasses.id, link: .ble, bytes: 2))
     }
 }

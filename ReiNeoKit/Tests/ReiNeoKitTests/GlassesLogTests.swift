@@ -176,7 +176,8 @@ struct GlassesLogTests {
         let key = Data(0..<32)
         var settings = try RelaySettings(
             key: key, control: change == .revokeControl, logs: change != .enableLate)
-        let old = await runtime.applyMac(settings)
+        await runtime.applyMac(settings)
+        let old = await runtime.macGeneration
         let body = Data("Boot OK\npassword=\nfixture\n".utf8)
         let data = LogArchiveTests().tar("ap.log", body)
         let report = Transfer.Info(id: id, name: "data", size: UInt64(data.count), md5: data.fileChecksum, bus: 11)

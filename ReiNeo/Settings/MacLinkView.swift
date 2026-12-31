@@ -33,7 +33,13 @@ struct MacLinkView: View {
 
     var body: some View {
         Form {
-            if mac.paired {
+            if let keyError = mac.keyError {
+                Section {
+                    Text(keyError).foregroundStyle(.red)
+                    Button("Retry") { Task { await model.runtime.refreshMacLink() } }
+                    Button("Reset Mac Link", role: .destructive) { confirmation = .reset }
+                }
+            } else if mac.paired {
                 Section {
                     LabeledContent("Mac Link", value: mac.status.label)
                     LabeledContent(
@@ -67,7 +73,7 @@ struct MacLinkView: View {
                                 if value {
                                     confirmation = .control
                                 } else {
-                                    permissions(control: false, logs: mac.logs)
+                                    permissions(.control, false)
                                 }
                             })
                     )
@@ -86,7 +92,7 @@ struct MacLinkView: View {
                                 if value {
                                     confirmation = .logs
                                 } else {
-                                    permissions(control: mac.control, logs: false)
+                                    permissions(.logs, false)
                                 }
                             })
                     )
@@ -144,9 +150,9 @@ struct MacLinkView: View {
             Button("Cancel", role: .cancel) {}
             switch action {
             case .control:
-                Button("Allow Mac Control") { permissions(control: true, logs: mac.logs) }
+                Button("Allow Mac Control") { permissions(.control, true) }
             case .logs:
-                Button("Share Logs") { permissions(control: mac.control, logs: true) }
+                Button("Share Logs") { permissions(.logs, true) }
             case .reset:
                 Button("Reset Mac Link", role: .destructive) {
                     Task {
@@ -185,10 +191,10 @@ struct MacLinkView: View {
         }
     }
 
-    private func permissions(control: Bool, logs: Bool) {
+    private func permissions(_ permission: MacPermission, _ enabled: Bool) {
         Task {
             do {
-                try await model.runtime.allowMac(control: control, logs: logs)
+                try await model.runtime.allowMac(permission, enabled)
                 errorText = nil
             } catch { errorText = error.localizedDescription }
         }

@@ -212,22 +212,12 @@ final class BluetoothLink: NSObject {
         }
     }
 
-    func remoteWrite(_ data: Data, id: UUID, request: UUID) {
-        guard connection == id, peripheral != nil else {
-            events.yield(.remoteWrite(request, .noGlasses))
-            return
-        }
-        guard characteristics[Self.send] != nil else {
-            events.yield(.remoteWrite(request, .linkUnavailable))
-            return
-        }
-        do {
-            try writes.append(data)
-            flush()
-            events.yield(.remoteWrite(request, .queued))
-        } catch {
-            events.yield(.remoteWrite(request, .busy))
-        }
+    func remoteWrite(_ data: Data, id: UUID) -> RemoteWriteOutcome {
+        guard connection == id, peripheral != nil else { return .noGlasses }
+        guard characteristics[Self.send] != nil else { return .linkUnavailable }
+        do { try writes.append(data) } catch { return .busy }
+        flush()
+        return .queued
     }
 
     private func flush() {

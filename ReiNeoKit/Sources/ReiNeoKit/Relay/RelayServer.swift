@@ -113,7 +113,7 @@ actor RelayService {
                 // A gap has no link or direction, so every partial frame is suspect.
                 finishCaptures(dropped: count)
                 await reportStatus()
-            case .foreground, .refresh:
+            case .refresh:
                 await refresh()
             case .clearLogs:
                 captures.removeAll()

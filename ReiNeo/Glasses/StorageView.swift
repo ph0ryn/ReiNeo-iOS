@@ -104,7 +104,7 @@ struct StorageView: View {
             if mac.stats.evictedThrough > 0 {
                 LabeledContent("Evicted Oldest", value: "Through #\(mac.stats.evictedThrough.formatted())")
             }
-            let dropped = mac.missed + mac.stats.dropped
+            let dropped = mac.stats.dropped
             if dropped > 0 { LabeledContent("Missed Events", value: dropped.formatted()) }
             LabeledContent("Recent Activity", value: model.state.diagnostics.count.formatted())
             Button("Delete All Logs", role: .destructive) { deleting = true }
@@ -113,7 +113,7 @@ struct StorageView: View {
             Text("Communication Logs")
         } footer: {
             Text(
-                "Logs are kept up to 64 MB on this iPhone, removing the oldest records first. Deleting logs clears all saved records and resets Mac cursors."
+                "Logs are kept up to 64 MiB on this iPhone, removing the oldest records first. Deleting logs clears all saved records and resets Mac cursors."
             )
         }
     }

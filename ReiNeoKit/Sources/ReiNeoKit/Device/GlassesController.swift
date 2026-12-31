@@ -81,10 +81,13 @@ public final class GlassesController {
         case .write(let id, .ble, let bytes, _): bluetooth.write(bytes, id: id)
         case .write(let id, .mfi, let bytes, let receipt):
             accessory.write(bytes, id: id, receipt: receipt)
-        case .remoteWrite(let request, let id, .ble, let bytes):
-            bluetooth.remoteWrite(bytes, id: id, request: request)
-        case .remoteWrite(let request, let id, .mfi, let bytes):
-            accessory.remoteWrite(bytes, id: id, request: request)
+        case .remoteWrite(let pending, let id, let bytes):
+            pending.enqueue {
+                switch pending.link {
+                case .ble: bluetooth.remoteWrite(bytes, id: id)
+                case .mfi: accessory.remoteWrite(bytes, id: id)
+                }
+            }
         case .monitorAccessory(let id, let peer, let serial):
             guard bluetooth.connection == id else { return }
             accessory.monitor(id, peer: peer, serial: serial)

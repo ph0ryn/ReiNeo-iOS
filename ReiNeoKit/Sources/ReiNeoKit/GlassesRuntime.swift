@@ -96,16 +96,10 @@ public actor GlassesRuntime {
     let proxySession: URLSession
     var networkRequests: [String: ForwardedRequest] = [:]
     var notificationCheck: Task<Void, Never>?
-    struct PendingRemoteWrite {
-        let id: UUID
-        let connection: UUID
-        let link: Link
-        let continuation: CheckedContinuation<RemoteWriteOutcome, Never>
-        let timeout: Task<Void, Never>
-    }
-
+    let macStore: MacStore
     let macRelay = MacRelay()
     var pendingRemoteWrite: PendingRemoteWrite?
+    let remoteWriteTimeout = SessionDeadline()
 
     public init() {
         let cloud = RayNeoCloud(vault: Keychain())
@@ -116,10 +110,12 @@ public actor GlassesRuntime {
         voice: VoiceClient, recordings: RecordingLibrary = RecordingLibrary(),
         cloud: RayNeoCloud = RayNeoCloud(vault: Keychain()), defaults: sending UserDefaults = .standard,
         muse: MuseConnector = .live, proxySession: URLSession = RejectRedirects.session,
+        macStore: MacStore = .keychain,
         savePairingClient: @escaping @Sendable (Data) throws -> Void = { try Keychain().save($0, for: .pairingClient) },
         saveRegistration: @escaping @Sendable (Registration) throws -> Void = { try Keychain().save($0, for: .registration) },
         deleteRegistration: @escaping @Sendable () throws -> Void = { try Keychain().delete(.registration) }
     ) {
+        self.macStore = macStore
         self.savePairingClient = savePairingClient
         self.saveRegistration = saveRegistration
         self.deleteRegistration = deleteRegistration
@@ -492,7 +488,7 @@ public actor GlassesRuntime {
         active = foreground
         if foreground {
             if pairingLoadIssue != nil { loadPairing(allowMigration: false) }
-            record(.foreground)
+            refreshMacLink()
         }
         updateLifeLogPage()
         log(foreground ? "App active" : "App in background")
@@ -678,8 +674,6 @@ public actor GlassesRuntime {
             guard device?.id == id else { return }
             if state.mac.logs { record(.bytes(id, link, .written, bytes, .now)) }
             if let receipt, link == .mfi { completeMuseWrite(receipt, on: .mfi) }
-        case .remoteWrite(let request, let outcome):
-            completeRemoteWrite(request, outcome: outcome)
         case .diagnostic(let text):
             log(text)
         }

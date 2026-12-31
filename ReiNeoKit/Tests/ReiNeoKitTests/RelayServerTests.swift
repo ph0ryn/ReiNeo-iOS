@@ -33,7 +33,8 @@ struct RelayServerTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let runtime = GlassesRuntime()
         let settings = try RelaySettings(key: key, logs: true)
-        let generation = await runtime.applyMac(settings)
+        await runtime.applyMac(settings)
+        let generation = await runtime.macGeneration
         let (stream, writer) = AsyncStream<RelayInput>.makeStream()
         let service = RelayService(
             runtime: runtime, file: file, environment: .loopback(),
@@ -204,8 +205,8 @@ struct RelayServerTests {
         let sendReq = RelayRequest(op: .send(link: .ble, bytes: Data([0x01, 0x02, 0x03])))
         let responder = Task {
             for await command in runtime.output {
-                if case .remoteWrite(let id, _, _, _) = command, id == sendReq.id {
-                    await runtime.handle(.remoteWrite(id, .queued))
+                if case .remoteWrite(let pending, _, _) = command {
+                    pending.enqueue { .queued }
                     break
                 }
             }
@@ -375,12 +376,6 @@ struct RelayServerTests {
         }
         #expect(page.generation == firstGeneration)
         #expect(page.records.contains { $0.record.text == "Persisted across restart" })
-    }
-}
-
-private extension GlassesRuntime {
-    func canShareLogs(generation: UUID) -> Bool {
-        macRelay.generation == generation && macRelay.settings?.logs == true
     }
 }
 
