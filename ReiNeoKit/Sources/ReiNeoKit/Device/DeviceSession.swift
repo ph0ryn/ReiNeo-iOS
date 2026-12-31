@@ -92,7 +92,7 @@ final class DeviceSession {
         case .subscribing: "subscribing to BLE notifications"
         case .authenticating: "authenticating with glasses"
         case .verifying: "verifying registration"
-        case .authorizing: "waiting for iOS authorization"
+        case .authorizing: "waiting for iOS approval"
         case .ready: "connected"
         }
     }

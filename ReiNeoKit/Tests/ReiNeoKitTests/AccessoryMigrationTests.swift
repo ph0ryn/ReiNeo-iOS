@@ -351,6 +351,10 @@ struct AccessoryMigrationTests {
         await current.handle(.opened(g.id, peer))
         try await g.proveRegistration()
         let address = try #require(await started.first { _ in true })
+        let approval = try #require(await current.state.diagnostics.first {
+            $0.message == "Registration verified. Waiting for iOS approval"
+        })
+        #expect(!TraceCapture.sensitive(approval.message))
         #expect(address == Data([2, 3, 4, 5, 6, 7]))
         try await g.receive(15, GlassesSettingsTests().status.encoded)
         #expect(await !current.state.connection.ready)

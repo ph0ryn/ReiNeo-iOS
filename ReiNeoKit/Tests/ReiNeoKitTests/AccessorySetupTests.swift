@@ -4,6 +4,43 @@ import Testing
 @testable import ReiNeoKit
 
 struct AccessorySetupTests {
+    @Test(arguments: [false, true])
+    func radioLossClearsUnconfirmedTarget(opened: Bool) async throws {
+        let g = ConnectedGlasses()
+        let setup = Task { try await g.runtime.setUpAccessory(id: g.peer.id, name: g.peer.name) { _ in } }
+        defer { setup.cancel() }
+        var output = g.runtime.output.makeAsyncIterator()
+        guard case .connect = await output.next() else {
+            Issue.record("Missing connection request")
+            return
+        }
+        if opened { await g.runtime.handle(.opened(g.id, g.peer)) }
+        await g.runtime.handle(.unavailable(.poweredOff))
+        await g.runtime.handle(.available)
+        await g.runtime.request(.stopScan)
+        var cancelled: [UUID] = []
+        while let command = await output.next() {
+            if case .stopScan = command { break }
+            switch command {
+            case .cancel(let id) where opened: cancelled.append(id)
+            case .cancelSelection(let id) where !opened: cancelled.append(id)
+            case .connect: Issue.record("Reconnected without selection")
+            default: break
+            }
+        }
+        #expect(cancelled == [opened ? g.id : g.peer.id])
+        await #expect(throws: SetupFailure.self) { try await setup.value }
+    }
+
+    @Test func pairingDiagnosticsExcludeNamesAndRemainVisible() async {
+        let g = ConnectedGlasses()
+        await g.runtime.restore(Registration(id: g.peer.id, name: "Private device name",
+            address: Data(count: 6), client: Data(count: 6), confirmed: false))
+        let message = await g.runtime.state.diagnostics.last?.message
+        #expect(message == "Incomplete pairing saved")
+        if let message { #expect(!TraceCapture.sensitive(message)) }
+    }
+
     enum Failure: CaseIterable { case owner, timeout, disconnect, radio, failed, unexpectedState }
 
     @Test(arguments: Failure.allCases)
@@ -18,7 +55,9 @@ struct AccessorySetupTests {
         }
         if failure != .failed { await g.runtime.handle(.opened(g.id, g.peer)) }
         switch failure {
-        case .owner: await g.input(.status(Data(count: 6) + [2] + Data(count: 6)))
+        case .owner:
+            await g.input(.status(Data(count: 6) + [2] + Data(count: 6)))
+            setup.cancel() // Picker dismissal must not mask an already recorded ownership failure.
         case .timeout:
             await g.runtime.expire(g.id)
             let timeout = "Connection timed out during checking pairing status"

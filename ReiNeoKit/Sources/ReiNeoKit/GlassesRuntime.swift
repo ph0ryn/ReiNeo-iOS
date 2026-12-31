@@ -139,7 +139,7 @@ public actor GlassesRuntime {
             reconnect()
         } else {
             state.connection = .unpaired
-            recordDiagnostic("Incomplete pairing saved for \(saved.name)")
+            recordDiagnostic("Incomplete pairing saved")
         }
     }
 
@@ -387,8 +387,9 @@ public actor GlassesRuntime {
         }
         connect(peer)
         for await _ in updates() {
-            if Task.isCancelled { break }
             guard setupID == attempt else { throw CancellationError() }
+            if let setupFailure { throw setupFailure }
+            if Task.isCancelled { break }
             if let finishAuthorization, let session = device, session.needsAuthorization, selected?.id == id {
                 guard let registration, registration.confirmed, registration.id == id else {
                     cancelSelection(id)
@@ -397,8 +398,9 @@ public actor GlassesRuntime {
                 }
                 do {
                     try await finishAuthorization(registration.address)
-                    try Task.checkCancellation()
                     guard setupID == attempt else { throw CancellationError() }
+                    if let setupFailure { throw setupFailure }
+                    try Task.checkCancellation()
                     guard device === session, selected?.id == id else { throw authorizationFailure }
                     requiresSystemAuthorization = false
                     confirmSystemAccessory(id)
@@ -424,6 +426,7 @@ public actor GlassesRuntime {
                 throw PairingError.authenticationFailed
             }
         }
+        if setupID == attempt, let setupFailure { throw setupFailure }
         if setupID == attempt, selected?.id == id {
             cancelSelection(id)
             publish()
@@ -545,6 +548,11 @@ public actor GlassesRuntime {
             let expectsBluetooth = hadActiveWork || (registration?.confirmed == true && !state.systemSetup.requiresSelection)
             state.bluetoothUnavailable = true
             let picker = recordSetupFailure(reason.message)
+            if let device {
+                request(.cancel(device.id))
+            } else if let selected {
+                request(.cancelSelection(selected.id))
+            }
             endConnection()
             log("Bluetooth unavailable: \(reason.message)")
             if !picker, expectsBluetooth, reason != .resetting {
@@ -676,7 +684,7 @@ public actor GlassesRuntime {
             request(.read(id))
         case .needsAuthorization:
             armDeadline(id: id, seconds: 30)
-            log("Registration verified. Waiting for iOS authorization")
+            log("Registration verified. Waiting for iOS approval")
         case .ready:
             request(.readANCS(id))
             audio = AudioRouter(connection: id)

@@ -222,7 +222,7 @@ final class BluetoothLink: NSObject {
 
     private func diagnostic(_ operation: String, error: Error?) {
         if let error = error as NSError? {
-            events.yield(.diagnostic("\(operation): \(error.domain) \(error.code) \(error.localizedDescription)"))
+            events.yield(.diagnostic("\(operation) failed (\(error.domain) \(error.code))"))
         } else {
             events.yield(.diagnostic("\(operation): success"))
         }
