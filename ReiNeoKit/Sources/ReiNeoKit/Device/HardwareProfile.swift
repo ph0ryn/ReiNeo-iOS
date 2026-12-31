@@ -18,7 +18,6 @@ public struct HardwareProfile: Sendable, Equatable {
     public let height: Int?
     public let density: Int?
     public let colorMode: Int?
-    public let imageBuffer: Int?
     public let features: [Feature: Bool]
 
     static let request = Message(type: 97, text: "{}")
@@ -54,7 +53,7 @@ public struct HardwareProfile: Sendable, Equatable {
         density = try display.profileNumber("density_dpi", minimum: 1)
         colorMode = try display.profileNumber("color_mode")
         let flags = try body.profileObject("features")
-        imageBuffer = try flags.profileNumber("image_chunk_buffer", minimum: 0)
+        _ = try flags.profileNumber("image_chunk_buffer", minimum: 0)
         _ = try flags.profileObject("shadow")
         var reported: [Feature: Bool] = [:]
         for feature in Feature.allCases {

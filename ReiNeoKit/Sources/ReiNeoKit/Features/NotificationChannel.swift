@@ -15,8 +15,6 @@ public struct NotificationChannel: Sendable, Equatable {
     public private(set) var availability: Bool?
     public private(set) var pending: String?
     public private(set) var delivery: Delivery?
-    public private(set) var reportedSwitch: Bool?
-    public private(set) var requested: Bool?
     public internal(set) var museEnabled: Bool?
     var recheckAfterReply = false
     var testReceipt: UInt16?
@@ -48,8 +46,6 @@ public struct NotificationChannel: Sendable, Equatable {
 
     mutating func requestDisplay(_ enabled: Bool) throws -> Message {
         let message = try Self.display(enabled)
-        requested = enabled
-        reportedSwitch = nil
         delivery = nil
         testID = nil
         testReceipt = nil
@@ -77,8 +73,8 @@ public struct NotificationChannel: Sendable, Equatable {
         delivery = confirmed ? .received : .unconfirmed
     }
 
-    mutating func accept(_ message: Message) throws {
-        guard [3, 0x12, 0x15].contains(message.type) else { return }
+    mutating func accept(_ message: Message) throws -> Bool? {
+        guard [3, 0x12, 0x15].contains(message.type) else { return nil }
         let json = try message.object()
         func identifier(_ name: String) -> String? {
             if let id = json[name] as? NSNumber { return id.stringValue }
@@ -88,20 +84,20 @@ public struct NotificationChannel: Sendable, Equatable {
         case 3:
             guard let testID, identifier("notificationUID") == testID,
                 let value = json["state"] as? Int, (0...4).contains(value)
-            else { return }
+            else { return nil }
             testReceipt = nil
             delivery = Delivery(rawValue: value)
         case 0x12:
             guard let enabled = json.flag("notification") else { throw WireError.malformed }
-            reportedSwitch = enabled
-            requested = nil
+            return enabled
         case 0x15:
-            guard let pending else { return }
-            if let id = identifier("requestId"), !id.isEmpty, id != pending { return }
+            guard let pending else { return nil }
+            if let id = identifier("requestId"), !id.isEmpty, id != pending { return nil }
             guard let available = json.flag("available") else { throw WireError.malformed }
             availability = available
             self.pending = nil
         default: break
         }
+        return nil
     }
 }

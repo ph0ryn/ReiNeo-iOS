@@ -136,7 +136,7 @@ struct NotificationTests {
         _ = try await glasses.messages(on: 21)
         await runtime.requestNotificationDisplay(enabled)
         let state = await runtime.state
-        #expect(state.notifications.requested == enabled)
+        #expect(state.notificationDisplayEnabled == enabled)
         #expect(state.ancs == false)
         #expect(state.notifications.availability == nil)
         let current = try #require(state.notifications.pending)
@@ -186,7 +186,6 @@ struct NotificationTests {
         try #require(await runtime.state.notifications.pending != nil)
         try await glasses.receive(21, Message(type: 0x15, object: ["available": true]).encoded)
         #expect(await runtime.state.notifications.availability == true)
-        #expect(await runtime.state.notifications.requested == nil)
     }
 
     @Test(arguments: [true, false])
@@ -243,10 +242,9 @@ struct NotificationTests {
         #expect(await runtime.state.notifications.availability == true)
         #expect(await runtime.state.ancs == false)
         try await glasses.receive(21, NotificationChannel.display(false).encoded)
-        #expect(await runtime.state.notifications.reportedSwitch == false)
+        #expect(await runtime.state.notificationDisplayEnabled == false)
         await runtime.handle(.closed(glasses.id, "Disconnected"))
         #expect(await runtime.state.notifications.availability == nil)
-        #expect(await runtime.state.notifications.reportedSwitch == nil)
         #expect(await runtime.state.ancs == nil)
     }
 
@@ -260,15 +258,15 @@ struct NotificationTests {
         let second = try channel.query()
         let secondID = try #require(second.object()["requestId"] as? String)
         #expect(firstID != secondID)
-        try channel.accept(Message(type: 21, object: ["available": false, "requestId": firstID]))
+        _ = try channel.accept(Message(type: 21, object: ["available": false, "requestId": firstID]))
         #expect(channel.availability == nil)
-        try channel.accept(Message(type: 21, object: ["available": true, "requestId": secondID]))
+        _ = try channel.accept(Message(type: 21, object: ["available": true, "requestId": secondID]))
         #expect(channel.availability == true)
         #expect(channel.pending == nil)
-        try channel.accept(Message(type: 21, object: ["available": false, "requestId": secondID]))
+        _ = try channel.accept(Message(type: 21, object: ["available": false, "requestId": secondID]))
         #expect(channel.availability == true)
         _ = try channel.query()
-        try channel.accept(Message(type: 21, object: ["available": false]))
+        _ = try channel.accept(Message(type: 21, object: ["available": false]))
         #expect(channel.availability == false)
         #expect(channel.pending == nil)
     }
@@ -348,10 +346,10 @@ struct NotificationTests {
         #expect(json["timestamp"] as? String == "1800000000000")
         let id = try #require(json["notificationUID"] as? String)
         #expect(Int(id) != nil)
-        try channel.accept(Message(type: 3, object: ["notificationUID": "", "state": 1]))
-        try channel.accept(Message(type: 3, object: ["notificationUID": "wrong", "state": 1]))
+        _ = try channel.accept(Message(type: 3, object: ["notificationUID": "", "state": 1]))
+        _ = try channel.accept(Message(type: 3, object: ["notificationUID": "wrong", "state": 1]))
         #expect(channel.delivery == .sent)
-        try channel.accept(Message(type: 3, object: ["notificationUID": id, "state": 3]))
+        _ = try channel.accept(Message(type: 3, object: ["notificationUID": id, "state": 3]))
         #expect(channel.delivery == .focus)
     }
 }

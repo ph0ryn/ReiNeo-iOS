@@ -99,8 +99,7 @@ extension GlassesRuntime {
     }
 
     func receiveNotification(_ message: Message) throws {
-        try state.notifications.accept(message)
-        if message.type == 0x12, let enabled = state.notifications.reportedSwitch {
+        if let enabled = try state.notifications.accept(message) {
             saveNotificationDisplay(enabled)
         }
         guard state.notifications.pending == nil else { return }

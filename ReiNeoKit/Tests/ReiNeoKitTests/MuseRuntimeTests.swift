@@ -208,7 +208,7 @@ struct MuseRuntimeTests {
         try await g.muse(.ready(true))
         #expect(try await g.messages(on: 21).isEmpty)
         #expect(await g.runtime.state.ancs == false)
-        #expect(await g.runtime.state.notifications.requested == nil)
+        #expect(await !g.runtime.state.notificationDisplayEnabled)
     }
 
     @Test func museNotificationChoiceIsSharedAcrossConnectionsAndLeavesChatOpen() async throws {

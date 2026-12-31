@@ -12,19 +12,19 @@ struct ChargingCaseTests {
         var info = GlassesInfo()
         try info.apply(GlassesSettingsTests().status)
         try info.apply(report(["boxBatteryLevel": 0], command: ""))
-        #expect(info.caseBattery == 0)
+        #expect(info.chargingCase.battery == 0)
         #expect(throws: WireError.malformed) { try info.apply(report(["boxBatteryLevel": 101])) }
         #expect(throws: WireError.malformed) { try info.apply(report(["boxBatteryLevel": true])) }
         try info.apply(Message.command(77, "battery_change", value: 5))
         #expect(info.battery == 91)
-        #expect(info.caseBattery == 0)
+        #expect(info.chargingCase.battery == 0)
     }
 
     @Test func currentCaseReportUpdatesFirmwareIndependentlyFromTheGlasses() throws {
         var info = GlassesInfo()
         try info.apply(report(["boxBatteryLevel": 56, "inBox": 1, "boxVersion": "2.1.0"]))
-        #expect(info.caseFirmware == "2.1.0")
-        #expect(info.caseBattery == 56)
+        #expect(info.chargingCase.firmware == "2.1.0")
+        #expect(info.chargingCase.battery == 56)
         #expect(info.firmware == nil)
     }
 
@@ -45,7 +45,7 @@ struct ChargingCaseTests {
         try info.apply(report(["currentVoltage": 3705, "boxOpen": false]))
         #expect(info.chargingCase.millivolts == 3705)
         #expect(info.chargingCase.open == false)
-        #expect(info.caseBattery == 79)
+        #expect(info.chargingCase.battery == 79)
         #expect(info.battery == 91)
     }
 

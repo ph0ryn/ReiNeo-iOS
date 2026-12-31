@@ -3,6 +3,15 @@ import Testing
 @testable import ReiNeoKit
 
 struct GlassesSettingsTests {
+    @Test func repeatedDeviceReportsAndScreenPowerDoNotChangeVisibleInfo() throws {
+        var info = GlassesInfo()
+        try info.apply(status)
+        let original = info
+        try info.apply(status)
+        try info.apply(Message.command(21, "screen_status", value: 1))
+        #expect(info == original)
+    }
+
     @Test func aWakeWordNeedsAKnownModeAndIsIndependentOfTheVoiceSwitch() throws {
         var info = GlassesInfo()
         let change = DeviceChange.wakeWord(.rayNeo)

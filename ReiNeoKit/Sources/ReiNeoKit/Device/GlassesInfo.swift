@@ -27,11 +27,9 @@ public struct GlassesInfo: Sendable, Equatable {
     public private(set) var focusSchedule: FocusSchedule?
     public var canSetFocus: Bool { focus != nil && focusPolicy != nil && allowClose != nil }
     public private(set) var microphoneActive: Bool?
-    public private(set) var screenOn: Bool?
     public private(set) var firmware: String?
     public private(set) var model: String?
     public private(set) var chargingCase = ChargingCase()
-    public var caseFirmware: String? { chargingCase.firmware }
     public private(set) var storage: Storage?
     public private(set) var language: String?
     public private(set) var languages: [String] = []
@@ -63,10 +61,8 @@ public struct GlassesInfo: Sendable, Equatable {
         assistant?.usesLanguageModes == true ? AssistantSettings.languages : nil
     }
     public internal(set) var lifeLog: Bool?
-    public var caseBattery: Int? { chargingCase.battery }
     public private(set) var apps: [String] = []
     public internal(set) var capabilities: [String: String] = [:]
-    public internal(set) var refreshedAt: Date?
     private(set) var focusPolicy: String?
     private(set) var allowClose: Int?
     private(set) var gestureMode: Int?
@@ -95,14 +91,11 @@ public struct GlassesInfo: Sendable, Equatable {
             brightness = level
             automatic = status.flag("automaticBrightness")
             microphoneActive = status.flag("micStatus")
-            screenOn = status.flag("screenStatus")
             hasStatus = true
-            refreshedAt = .now
         case 4:
             guard let settings = try body.nested("generalSettings") else { throw WireError.malformed }
             try applySettings(settings)
             hasSettings = true
-            refreshedAt = .now
         case 77:
             try chargingCase.apply(body)
         case 17:
@@ -126,7 +119,6 @@ public struct GlassesInfo: Sendable, Equatable {
                 guard let changes = try payload.nested("data") as? [String:Int] else { throw WireError.malformed }
                 privacy = (privacy ?? [:]).merging(changes) { _, new in new }
                 if let value = changes["mic_switch"] { microphone = value == 1 }
-            case "screen_status": screenOn = payload.flag("value")
             case "focus_mode":
                 focus = payload.flag("value")
                 if let close = payload.flag("mode") { allowClose = close ? 1 : 0 }

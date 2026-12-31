@@ -152,7 +152,6 @@ struct MaintenanceTests {
         #expect(profile.model == "Glasses" && profile.firmware == "1.0.8.0")
         #expect(profile.width == 480 && profile.height == 360)
         #expect(profile.density == 100 && profile.colorMode == 3)
-        #expect(profile.imageBuffer == 0)
         #expect(profile.features == [.display: true, .camera: false, .audioTX: true])
         try await g.receive(15, Message(type: 98, object: ["fw_version": "new", "hw_model": "other"]).encoded)
         #expect(await g.runtime.state.maintenance.hardware == state.maintenance.hardware)

@@ -241,7 +241,7 @@ private struct BatteryView: View {
                     .tint(level <= 10 ? .red : level <= 20 ? .orange : .green)
                     .scaleEffect(x: 1, y: 1.6)
                     .accessibilityHidden(true)
-                if let level = model.info.caseBattery {
+                if let level = model.info.chargingCase.battery {
                     LabeledContent("Charging Case", value: "\(level)%").font(.subheadline)
                 }
             } else {

@@ -159,7 +159,7 @@ struct ConnectionView: View {
                     NavigationLink {
                         ChargingCaseView()
                     } label: {
-                        LabeledContent("Charging Case", value: model.info.caseFirmware ?? "—")
+                        LabeledContent("Charging Case", value: model.info.chargingCase.firmware ?? "—")
                     }
                     .disabled(!model.info.chargingCase.reported)
                     .accessibilityIdentifier("charging-case")
