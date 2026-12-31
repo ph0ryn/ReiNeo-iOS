@@ -40,13 +40,16 @@ struct WeatherRuntimeTests {
         return ConnectedGlasses(runtime: GlassesRuntime(voice: .live(cloud), cloud: cloud))
     }
 
-    private func connected() async throws -> ConnectedGlasses {
+    private func connected(cancelInitialWeather: Bool = false) async throws -> ConnectedGlasses {
         let g = glasses()
         try await g.runtime.login(email: "test@example.net", password: "test")
         try await g.connect()
         let settings = Message(type: 4, text: #"{"generalSettings":{"language":"ja-JP"}}"#)
         try await g.receive(15, settings.encoded)
-        _ = try await g.messages(on: 15)
+        if cancelInitialWeather {
+            #expect(await locations(g).count == 1)
+            await g.runtime.stopWeatherRequest()
+        }
         return g
     }
 
@@ -69,12 +72,36 @@ struct WeatherRuntimeTests {
         #expect(try body.nested("payload")?.nested("data")?.integer("temp") == 12)
     }
 
+    @Test func initialWeatherStartsAndSchedulesEvenIfDashboardReadFails() async throws {
+        let g = glasses()
+        try await g.runtime.login(email: "test@example.net", password: "test")
+        try await g.connect()
+        #expect(await g.runtime.state.dashboard.phase == .loading)
+        let (id, _) = try #require(await locations(g).first)
+        try await g.receive(15, Message(type: 19, text: #"{"cmd":"dashboard_config"}"#).encoded)
+        #expect(await g.runtime.state.dashboard.issue != nil)
+        try await expectWeather(g, location: id)
+        #expect(await g.runtime.hasWeatherRefresh)
+    }
+
+    @Test func automaticPushJoinsAnMFiRequestBeforeMFiDisconnects() async throws {
+        let g = try await connected(cancelInitialWeather: true)
+        await g.runtime.handle(.accessory(g.id, .connected("first")))
+        try await g.receive(15, request.encoded, on: .mfi)
+        let (id, _) = try #require(await locations(g).last)
+        await g.runtime.pushCurrentWeather()
+        await g.runtime.handle(.accessory(g.id, .disconnected))
+        try #require(await g.runtime.pendingWeatherID == id)
+        try await expectWeather(g, location: id)
+    }
+
     @Test func connectionSendsTheTemperatureBesideTheClockWithoutAWeatherWidgetOrRequest() async throws {
         let g = glasses()
         try await g.runtime.login(email: "test@example.net", password: "test")
         await g.runtime.setForeground(true)
         try await g.connect()
-        let sent = try await g.messages(on: 15).filter { $0.type == 18 }
+        let frames = try await g.frames(on: 15) { try Message(decoding: $0.payload).type == 18 }
+        let sent = try frames.map { try Message(decoding: $0.payload) }.filter { $0.type == 18 }
         #expect(try sent.map { try $0.object()["cmd"] as? String } == ["dashboard_config"])
         try await g.receive(15, DashboardTests().report(widgets: [2], zones: []).encoded)
         let (id, _) = try #require(await locations(g).first)
@@ -121,7 +148,7 @@ struct WeatherRuntimeTests {
     }
 
     @Test func networkRecoveryUpdatesLocalWeatherOnlyWhileSignedInAndConnected() async throws {
-        let g = try await connected()
+        let g = try await connected(cancelInitialWeather: true)
         await g.runtime.handle(.weatherNetwork(false))
         try await g.receive(15, DashboardTests().report(widgets: [], zones: []).encoded)
         await g.runtime.setForeground(true)
@@ -160,7 +187,8 @@ struct WeatherRuntimeTests {
         } else {
             try await g.runtime.login(email: "test@example.net", password: "test")
         }
-        let sent = try await g.messages(on: 15).filter { $0.type == 18 }
+        let frames = try await g.frames(on: 15) { try Message(decoding: $0.payload).type == 18 }
+        let sent = try frames.map { try Message(decoding: $0.payload) }.filter { $0.type == 18 }
         #expect(try sent.map { try $0.object()["cmd"] as? String } == ["dashboard_config"])
         try await g.receive(15, DashboardTests().report(widgets: [], zones: []).encoded)
         #expect(await locations(g).count == 1)
@@ -190,7 +218,7 @@ struct WeatherRuntimeTests {
     }
 
     @Test func respondsOnTheRequestingLinkWithoutOpeningOrChangingDashboardSettings() async throws {
-        let g = try await connected()
+        let g = try await connected(cancelInitialWeather: true)
         await g.runtime.handle(.accessory(g.id, .connected("test")))
         try await g.receive(15, request.encoded, on: .mfi)
         try await g.receive(15, request.encoded, on: .mfi)
@@ -221,10 +249,10 @@ struct WeatherRuntimeTests {
 
     @Test func cityRequestsDoNotStartLocationAndSigningOutCancelsAutomaticWeather() async throws {
         let g = try await connected()
+        let (id, _) = try #require(await locations(g).first)
         try await g.receive(15, DashboardTests.response("weather_request").encoded)
         #expect(await locations(g).isEmpty)
         try await g.receive(15, DashboardTests().report(widgets: [1], zones: []).encoded)
-        let (id, _) = try #require(await locations(g).first)
         try await g.receive(15, request.encoded)
         #expect(await locations(g).isEmpty)
         try await g.runtime.logout()
@@ -266,7 +294,7 @@ struct WeatherRuntimeTests {
     }
 
     @Test func locationResultsBelongOnlyToTheRequestAndLinkThatStartedThem() async throws {
-        let g = try await connected()
+        let g = try await connected(cancelInitialWeather: true)
         let fix = WeatherLocation(point: try GeoPoint(latitude: 35, longitude: 139), time: .now)
         await g.runtime.handle(.accessory(g.id, .connected("first")))
         try await g.receive(15, request.encoded, on: .mfi)
@@ -282,7 +310,8 @@ struct WeatherRuntimeTests {
         try await next.connect()
         await g.runtime.handle(.weatherLocation(current, .fix(fix)))
         #expect(await service.requests.isEmpty)
-        let sent = try await next.messages(on: 15).filter { $0.type == 18 }
+        let frames = try await next.frames(on: 15) { try Message(decoding: $0.payload).type == 18 }
+        let sent = try frames.map { try Message(decoding: $0.payload) }.filter { $0.type == 18 }
         #expect(try sent.map { try $0.object()["cmd"] as? String } == ["dashboard_config"])
         try await next.receive(15, DashboardTests().report(widgets: [2], zones: []).encoded)
         let (fresh, cached) = try #require(await locations(next).first)
@@ -305,4 +334,9 @@ struct WeatherRuntimeTests {
         #expect(try await g.messages(on: 15).filter { $0.type == 18 }.isEmpty)
         #expect(await service.requests.count == 2)
     }
+}
+
+private extension GlassesRuntime {
+    var hasWeatherRefresh: Bool { weatherRefresh.end != nil }
+    var pendingWeatherID: UUID? { weatherRequest?.id }
 }

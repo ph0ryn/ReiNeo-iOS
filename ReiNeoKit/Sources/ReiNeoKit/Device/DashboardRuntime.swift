@@ -18,10 +18,9 @@ final class DashboardRequest {
     }
 
     let step: Step
-    var deadline: Task<Void, Never>?
+    let deadline = SessionDeadline()
 
     init(_ step: Step) { self.step = step }
-    deinit { deadline?.cancel() }
 }
 
 extension GlassesRuntime {
@@ -68,8 +67,7 @@ extension GlassesRuntime {
             completeDashboard("Couldn’t send the dashboard request to your glasses.")
             return
         }
-        operation.deadline = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(6)) } catch { return }
+        operation.deadline.arm(after: .seconds(6)) { [weak self] in
             await self?.dashboardTimedOut()
         }
     }
@@ -172,7 +170,6 @@ extension GlassesRuntime {
         state.dashboard.issue = issue
         if issue == nil {
             sendClocksIfRequested()
-            pushCurrentWeather()
         } else {
             pendingClock = nil
         }

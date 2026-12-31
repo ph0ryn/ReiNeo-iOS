@@ -49,20 +49,17 @@ final class WeatherRequest {
 extension GlassesRuntime {
     func startWeatherSync() {
         guard state.connection.ready, state.account.email != nil else { return }
-        if state.dashboard.layout == nil {
-            refreshDashboard()
-        } else {
-            pushCurrentWeather()
-        }
+        if state.dashboard.layout == nil { refreshDashboard() }
+        pushCurrentWeather()
     }
 
     func pushCurrentWeather() {
-        guard state.account.email != nil, !state.unlinking, weatherOnline, weatherRequest == nil else { return }
+        guard state.account.email != nil, !state.unlinking, weatherOnline else { return }
         requestCurrentWeather(on: .ble)
     }
 
     func refreshWeatherIfNeeded(at date: Date = .now) {
-        guard !Task.isCancelled, state.dashboard.layout != nil || dashboardRequest == nil else { return }
+        guard !Task.isCancelled else { return }
         if state.dashboard.weatherIssue == nil, weatherCache.forecast(for: nil, language: weatherLanguage, at: date) != nil {
             return
         }
@@ -104,10 +101,8 @@ extension GlassesRuntime {
     }
 
     func resumeWeatherAfterRestore() {
-        guard let weatherRequest, weatherRequest.waitingForAccount else {
-            startWeatherSync()
-            return
-        }
+        startWeatherSync()
+        guard let weatherRequest, weatherRequest.waitingForAccount else { return }
         weatherRequest.waitingForAccount = false
         locateForWeather(weatherRequest)
     }
