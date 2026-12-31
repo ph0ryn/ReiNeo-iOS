@@ -6,6 +6,7 @@ actor RayNeoCloud {
 
     private let transport: Transport
     private let vault: Keychain?
+    private let readAccount: @Sendable () throws -> CloudAccount?
     private var client: CloudClient?
     private var account: CloudAccount?
     private var installation = UUID()
@@ -18,26 +19,32 @@ actor RayNeoCloud {
 
     init(vault: Keychain) {
         self.vault = vault
+        readAccount = { try vault.read(.account, as: CloudAccount.self) }
         transport = RejectRedirects.fetch
     }
 
-    init(client: CloudClient, transport: @escaping Transport) {
+    init(
+        client: CloudClient, readAccount: @escaping @Sendable () throws -> CloudAccount? = { nil },
+        transport: @escaping Transport
+    ) {
         self.client = client
+        self.readAccount = readAccount
         self.transport = transport
         vault = nil
     }
 
     func restore() throws {
-        guard let vault else { return }
-        if let saved = try vault.read(.installation, as: UUID.self) {
-            installation = saved
-        } else {
-            try vault.save(installation, for: .installation)
+        if let vault {
+            if let saved = try vault.read(.installation, as: UUID.self) {
+                installation = saved
+            } else {
+                try vault.save(installation, for: .installation)
+            }
+            client = try CloudClient.bundled()
         }
-        client = try CloudClient.bundled()
-        guard client != nil else { return }
-        guard let saved = try vault.read(.account, as: CloudAccount.self) else { return }
+        guard client != nil, let saved = try readAccount() else { return }
         _ = try APIOrigin(saved.domain)
+        try validateRegion(saved.region)
         guard saved.refreshExpiry > .now else {
             try logout()
             return
@@ -45,13 +52,15 @@ actor RayNeoCloud {
         account = saved
     }
 
-    private func signer(region: String? = nil) throws -> CloudSigner {
-        guard let client else { throw CloudError.notProvisioned }
-        let id = installation.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-        guard let region = region ?? account?.region ?? Locale.current.region?.identifier,
-            (2...3).contains(region.utf8.count), region.allSatisfy({ $0.isASCII && $0.isLetter })
+    private func validateRegion(_ region: String) throws {
+        guard (2...3).contains(region.utf8.count), region.allSatisfy({ $0.isASCII && $0.isLetter })
         else { throw CloudError.routeFailed }
-        return CloudSigner(client, deviceID: id, region: region)
+    }
+
+    private func signer(region: String) throws -> CloudSigner {
+        guard let client else { throw CloudError.notProvisioned }
+        try validateRegion(region)
+        return CloudSigner(client, deviceID: installation.compact, region: region)
     }
 
     func login(email input: String, password: String) async throws {
@@ -70,7 +79,7 @@ actor RayNeoCloud {
         ]
         let routeBody = try JSONSerialization.data(withJSONObject: emailFields, options: [.sortedKeys])
         let routeURL = URL(string: "https://global-account.rayneo.com/route/account")!
-        let country = Locale.current.region?.identifier
+        guard let country = Locale.current.region?.identifier else { throw CloudError.routeFailed }
         let route = try await transport(signer(region: country).request(url: routeURL, post: routeBody))
         guard id == generation else { throw CloudError.cancelled }
         try Task.checkCancellation()
@@ -88,7 +97,7 @@ actor RayNeoCloud {
         fields["password"] = digest
         fields["deviceId"] = loginSigner.deviceID
         fields["deviceModel"] = "iPhone"
-        fields["countryCode"] = (routing["countryCode"] as? String ?? country)?.uppercased()
+        fields["countryCode"] = (routing["countryCode"] as? String ?? country).uppercased()
         fields["language"] = "en"
         fields["systemVersion"] = "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"
         let body = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
@@ -124,7 +133,7 @@ actor RayNeoCloud {
         if account.token != rejectedToken, account.accessExpiry.timeIntervalSinceNow > 60 { return account }
         let url = try APIOrigin(account.domain).base.appending(path: "authapi/token/refresh")
         let body = try JSONSerialization.data(withJSONObject: ["refreshToken": account.refreshToken])
-        let request = try signer().request(
+        let request = try signer(region: account.region).request(
             url: url, post: body, token: account.refreshToken, accountID: account.accountID)
         let id = generation
         let task = Task {
@@ -154,7 +163,8 @@ actor RayNeoCloud {
         for attempt in 0...1 {
             guard id == generation else { throw CloudError.cancelled }
             try Task.checkCancellation()
-            let request = try signer().request(url: url, post: post, token: user.token, accountID: user.accountID)
+            let request = try signer(region: user.region).request(
+                url: url, post: post, token: user.token, accountID: user.accountID)
             do {
                 let bytes = try await transport(request)
                 guard id == generation else { throw CloudError.cancelled }
@@ -207,10 +217,6 @@ actor RayNeoCloud {
         return list
     }
 
-    func voiceRequest(language: String, model: String) async throws -> URLRequest {
-        try await prepareVoice(.assistant(language), model: model, network: nil).request
-    }
-
     func prepareVoice(_ plan: VoicePlan, model: String, network: String?) async throws -> VoiceEndpoint {
         let id = generation
         var user = try await current()
@@ -237,7 +243,7 @@ actor RayNeoCloud {
         case .rewind(_, let task): service = .rewind(task)
         case .recognition: service = .recognition
         }
-        let request = try signer().voice(
+        let request = try signer(region: user.region).voice(
             origin: origin, accountID: user.accountID, token: user.token, language: plan.language, model: model)
         return VoiceEndpoint(
             request: request, wire: VoiceWire(service: service, language: plan.language, account: user.accountID))

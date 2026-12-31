@@ -23,20 +23,24 @@ extension GlassesRuntime {
             drainWakes()
         }
         state.account.voiceOverride = defaults.string(forKey: "speech.voiceLanguage")
+        var restoreError: Error?
         do {
             try await cloud.restore()
-            state.account.configured = await cloud.configured
-            state.account.email = await cloud.email
-            resumeWeatherAfterRestore()
-            if state.account.email == nil { resetCloudAudio() }
-            drainWakes()
-            if !speechCapabilities.isEmpty { announceCapabilities() }
-            publish()
-            if state.account.email != nil { await refreshVoiceLanguages() }
         } catch {
-            resumeWeatherAfterRestore()
-            report("Couldn’t load the RayNeo account. " + error.localizedDescription)
+            restoreError = error
         }
+        state.account.configured = await cloud.configured
+        state.account.email = await cloud.email
+        resumeWeatherAfterRestore()
+        if let restoreError {
+            report("Couldn’t load the RayNeo account. " + restoreError.localizedDescription)
+            return
+        }
+        if state.account.email == nil { resetCloudAudio() }
+        drainWakes()
+        if !speechCapabilities.isEmpty { announceCapabilities() }
+        publish()
+        if state.account.email != nil { await refreshVoiceLanguages() }
     }
 
     public func login(email: String, password: String) async throws {

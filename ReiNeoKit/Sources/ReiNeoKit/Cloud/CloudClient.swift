@@ -67,6 +67,10 @@ struct CloudClient: Sendable, Codable {
     }
 }
 
+extension UUID {
+    var compact: String { uuidString.replacingOccurrences(of: "-", with: "").lowercased() }
+}
+
 struct CloudSigner {
     let client: CloudClient
     let deviceID: String
@@ -79,7 +83,7 @@ struct CloudSigner {
         self.deviceID = deviceID
         self.region = region.lowercased()
         timestamp = String(Int64(now.timeIntervalSince1970))
-        self.nonce = nonce.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        self.nonce = nonce.compact
     }
 
     private func digest(_ value: Data) -> String {

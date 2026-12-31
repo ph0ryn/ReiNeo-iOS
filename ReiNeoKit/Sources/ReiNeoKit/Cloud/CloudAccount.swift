@@ -10,7 +10,7 @@ struct CloudAccount: Codable, Sendable {
     let email: String
     let accountID: String
     let domain: String
-    let region: String?
+    let region: String
     let token: String
     let refreshToken: String
     let accessExpiry: Date
@@ -59,7 +59,7 @@ struct CloudAccount: Codable, Sendable {
 
     private static func parse(
         _ data: [String: Any], email: String, accountID: String,
-        domain: String, region: String?, previous: Self?
+        domain: String, region: String, previous: Self?
     ) throws -> Self {
         let fields = data["tokenData"] as? [String: Any] ?? data["token"] as? [String: Any] ?? data
         let now = Date.now

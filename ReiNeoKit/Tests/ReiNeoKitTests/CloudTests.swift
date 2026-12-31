@@ -52,6 +52,52 @@ struct CloudTests {
         #expect(try CloudClient.bundled(in: offline) == nil)
     }
 
+    @Test func savedAccountRequiresItsRoutedRegion() throws {
+        let legacy = Data(
+            """
+            {"email":"a@example.net","accountID":"123","domain":"https://xr-api-sg-p.rayneo.com",
+            "token":"access","refreshToken":"refresh","accessExpiry":2000000000,"refreshExpiry":2000000000}
+            """.utf8)
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(CloudAccount.self, from: legacy) }
+    }
+
+    @Test func accountReadFailureKeepsSignInAvailable() async throws {
+        let server = Server()
+        let cloud = RayNeoCloud(client: credentials, readAccount: { throw Keychain.Failure(status: -1) }) {
+            try await server.respond(to: $0)
+        }
+        let runtime = GlassesRuntime(voice: .live(cloud), cloud: cloud)
+        await runtime.restoreAccount()
+        let state = await runtime.state
+        #expect(state.account.configured)
+        #expect(state.account.email == nil)
+        #expect(state.issue?.contains("Keychain") == true)
+        try await runtime.login(email: "a@example.net", password: "abc")
+        #expect(await runtime.state.account.email == "a@example.net")
+    }
+
+    @Test func restoredRegionIsIndependentOfTheServiceOrigin() async throws {
+        let account = try CloudAccount.login(
+            validLogin, email: "a@example.net", domain: "https://xr-api-sg-p.rayneo.com", region: "eu")
+        let cloud = RayNeoCloud(client: credentials, readAccount: { account }) { _ in throw URLError(.badURL) }
+        try await cloud.restore()
+        let request = try await cloud.prepareVoice(.assistant("en-US"), model: "RayNeo iO", network: nil).request
+        #expect(request.url?.host == "xr-api-sg-p.rayneo.com")
+        #expect(request.value(forHTTPHeaderField: "region") == "eu")
+    }
+
+    @Test func invalidSavedRegionDoesNotFallBackToTheDeviceOrServiceRegion() async throws {
+        let account = try CloudAccount.login(
+            validLogin, email: "a@example.net", domain: "https://xr-api-sg-p.rayneo.com", region: "")
+        let cloud = RayNeoCloud(client: credentials, readAccount: { account }) { _ in throw URLError(.badURL) }
+        let runtime = GlassesRuntime(voice: .live(cloud), cloud: cloud)
+        await runtime.restoreAccount()
+        let state = await runtime.state
+        #expect(state.account.configured)
+        #expect(state.account.email == nil)
+        #expect(state.issue?.contains(CloudError.routeFailed.localizedDescription) == true)
+    }
+
     @Test func productionAPIOriginRejectsUntrustedRedirectsAndCredentials() throws {
         for value in [
             "http://xr-api-eu-p.rayneo.com", "https://xr-api-eu-p.rayneo.com.example.org",
@@ -174,7 +220,7 @@ struct CloudTests {
         let cloud = RayNeoCloud(client: credentials, transport: { try await server.respond(to: $0) })
         try await cloud.login(email: "a@example.net", password: "abc")
         async let voices = cloud.voiceLanguages()
-        async let stream = cloud.voiceRequest(language: "ja-JP", model: "RayNeo iO")
+        async let stream = cloud.prepareVoice(.assistant("ja-JP"), model: "RayNeo iO", network: nil).request
         let (languages, request) = try await (voices, stream)
         #expect(languages.first(where: \.selected)?.languageCode == "ja-JP")
         #expect(request.url?.scheme == "wss")
@@ -269,7 +315,7 @@ struct CloudTests {
         await #expect(throws: CloudError.signInRequired) { try await cloud.voiceLanguages() }
         #expect(await cloud.email == nil)
         await #expect(throws: CloudError.signInRequired) {
-            try await cloud.voiceRequest(language: "en-US", model: "RayNeo iO")
+            try await cloud.prepareVoice(.assistant("en-US"), model: "RayNeo iO", network: nil).request
         }
     }
 
@@ -321,7 +367,7 @@ struct CloudTests {
         try await cloud.login(email: "owner@example.net", password: "fixture")
         await #expect(throws: CloudError.rejectedRequest) { try await cloud.voiceLanguages() }
         #expect(await cloud.email != nil)
-        let request = try await cloud.voiceRequest(language: "en-US", model: "RayNeo iO")
+        let request = try await cloud.prepareVoice(.assistant("en-US"), model: "RayNeo iO", network: nil).request
         #expect(request.value(forHTTPHeaderField: "xtcl-access-token") == "fresh")
         let requests = await server.calls
         #expect(requests.filter { $0.url?.path == "/authapi/token/refresh" }.count == 1)

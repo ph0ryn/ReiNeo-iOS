@@ -73,10 +73,6 @@ enum VoiceFailure: LocalizedError, Equatable {
     }
 }
 
-extension UUID {
-    var compact: String { uuidString.replacingOccurrences(of: "-", with: "").lowercased() }
-}
-
 extension Data {
     fileprivate mutating func string(_ field: UInt64, _ value: String) { blob(field, Data(value.utf8)) }
 }
