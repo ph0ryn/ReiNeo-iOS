@@ -25,9 +25,12 @@ final class DashboardRequest {
 
 extension GlassesRuntime {
     public func refreshDashboard() {
-        guard state.connection.ready, dashboardRequest == nil else { return }
-        requestDashboard(.reading)
-        publish()
+        guard state.connection.ready else { return }
+        if dashboardRequest == nil {
+            requestDashboard(.reading)
+            publish()
+        }
+        pushCurrentWeather()
     }
 
     public func saveDashboard(_ changes: DashboardLayout, replacing original: DashboardLayout) {

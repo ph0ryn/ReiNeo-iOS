@@ -8,6 +8,7 @@ private actor WeatherService {
     private var online = true
 
     func disconnect() { online = false }
+    func reconnect() { online = true }
 
     func respond(_ request: URLRequest) throws -> Data {
         switch request.url?.path {
@@ -82,6 +83,22 @@ struct WeatherRuntimeTests {
         #expect(await g.runtime.state.dashboard.issue != nil)
         try await expectWeather(g, location: id)
         #expect(await g.runtime.hasWeatherRefresh)
+    }
+
+    @Test func openingDashboardRetriesFailedInitialWeather() async throws {
+        let g = try await connected()
+        let (initial, _) = try #require(await locations(g).first)
+        let fix = WeatherLocation(point: try GeoPoint(latitude: 35, longitude: 139), time: .now)
+        await service.disconnect()
+        await g.runtime.handle(.weatherLocation(initial, .fix(fix)))
+        for await state in await g.runtime.updates() where state.dashboard.weatherIssue != nil { break }
+        await service.reconnect()
+        await g.runtime.refreshDashboard()
+        let (retry, _) = try #require(await locations(g).first)
+        #expect(retry != initial)
+        try await expectWeather(g, location: retry)
+        #expect(await service.requests.count == 2)
+        #expect(await g.runtime.state.dashboard.weatherIssue == nil)
     }
 
     @Test func automaticPushJoinsAnMFiRequestBeforeMFiDisconnects() async throws {
