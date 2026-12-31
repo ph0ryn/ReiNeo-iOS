@@ -39,7 +39,7 @@ struct NavigationRuntimeTests {
 
     func acceptProfiles(_ g: ConnectedGlasses, _ id: UUID) async throws {
         let query = try NavigationHandshake(
-            identity: RouteIdentity(sid: id.uuidString), destination: "Test", locale: "en", region: "US")
+            identity: RouteIdentity(sid: id), destination: "Test", locale: "en", region: "US")
         try await g.receive(32, samples.capabilities(query).encoded)
     }
 

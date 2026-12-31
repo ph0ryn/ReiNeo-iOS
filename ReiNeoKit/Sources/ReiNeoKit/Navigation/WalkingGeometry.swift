@@ -33,8 +33,6 @@ extension GeoPoint {
 
 public enum WalkingTurn: Int, Sendable {
     case unknown = 0
-    case depart = 1
-    case straight = 2
     case slightLeft = 3
     case left = 4
     case sharpLeft = 5
@@ -48,8 +46,6 @@ public enum WalkingTurn: Int, Sendable {
     var text: String {
         switch self {
         case .unknown: ""
-        case .depart: "Follow the path"
-        case .straight: "Continue straight"
         case .slightLeft: "Bear left"
         case .left: "Turn left"
         case .sharpLeft: "Sharp left"
@@ -61,9 +57,9 @@ public enum WalkingTurn: Int, Sendable {
         }
     }
 
-    init(angle: Double) {
+    init?(angle: Double) {
         switch abs(angle) {
-        case ..<30: self = .straight
+        case ..<30: return nil
         case ..<60: self = angle < 0 ? .slightLeft : .slightRight
         case ..<120: self = angle < 0 ? .left : .right
         case ..<155: self = angle < 0 ? .sharpLeft : .sharpRight
@@ -105,8 +101,7 @@ struct WalkingGeometry {
             while after < p.count - 1 && cumulative[after] - cumulative[i] < 8 { after += 1 }
             let difference = p[i].bearing(to: p[after]) - p[before].bearing(to: p[i])
             let angle = (difference + 540).truncatingRemainder(dividingBy: 360) - 180
-            let turn = WalkingTurn(angle: angle)
-            guard turn != .straight else { continue }
+            guard let turn = WalkingTurn(angle: angle) else { continue }
             if let last = steps.last, cumulative[i] - last.along < 10, angle.sign == previousAngle.sign {
                 guard abs(angle) > abs(previousAngle) else { continue }
                 steps.removeLast()

@@ -122,11 +122,10 @@ struct NavigationTiles {
         guard var request = requests[key], request.loading.remove(tile) != nil else { return [] }
         defer { update(request, for: key, now: now) }
         guard let bytes else { return [try failed(key, tile: tile, retryable: true)] }
-        let fragments = try NavigationFragments.split(bytes, type: 0x68, header: header(key, tile))
+        let (crc, fragments) = try NavigationFragments.split(bytes, type: 0x68, header: header(key, tile))
         let probe = now.advanced(by: .milliseconds(1500))
         request.pending[tile] = Sent(
-            crc: NavigationFragments.crc32(bytes), fragments: fragments,
-            checkAt: probe < request.deadline ? probe : nil)
+            crc: crc, fragments: fragments, checkAt: probe < request.deadline ? probe : nil)
         return fragments
     }
 

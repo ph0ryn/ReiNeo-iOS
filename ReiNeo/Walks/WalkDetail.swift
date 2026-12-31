@@ -166,7 +166,6 @@ struct WalkDetail: View {
         case .slightRight, .right, .sharpRight: "arrow.turn.up.right"
         case .turnBackRight, .turnBackLeft: "arrow.uturn.backward"
         case .destination: "flag.checkered"
-        case .straight, .depart: "arrow.up"
         default: "location.fill"
         }
     }

@@ -33,7 +33,6 @@ struct NavigationHandshake {
     }
 
     var sid: String { profile.identity.sid }
-    func query() throws -> Message { try profile.query() }
 
     mutating func disconnected() {
         ready = false
@@ -51,7 +50,7 @@ struct NavigationHandshake {
     mutating func reconnected() throws -> [Message] {
         guard phase == .reconnecting else { return [] }
         phase = .checkingRecovery
-        return [try query()]
+        return [try profile.query()]
     }
 
     mutating func confirm(_ proceed: Bool) throws -> [Message] {

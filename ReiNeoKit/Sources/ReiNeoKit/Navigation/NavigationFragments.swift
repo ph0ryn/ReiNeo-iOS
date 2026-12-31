@@ -13,8 +13,10 @@ enum NavigationFragments {
         return ~value
     }
 
-    static func split(_ data: Data, type: UInt32, header: [String: Any]) throws -> [Message] {
-        guard type == 0x68 || type == 0x3c || type == 0x20 else { throw WireError.unsupported }
+    static func split(_ data: Data, type: UInt32, header: [String: Any]) throws
+        -> (crc: UInt32, fragments: [Message])
+    {
+        guard type == 0x68 || type == 0x3c else { throw WireError.unsupported }
         guard data.count >= (type == 0x68 ? 9 : 1) else { throw WireError.malformed }
         guard data.count <= (type == 0x68 ? 65536 : 131072) else { throw WireError.tooLarge }
         let size = 4096
@@ -22,8 +24,9 @@ enum NavigationFragments {
         var fields = header
         fields["total_len"] = data.count
         fields["fragment_count"] = count
-        fields["crc32"] = crc32(data)
-        return try (0..<count).map { index in
+        let crc = crc32(data)
+        fields["crc32"] = crc
+        let fragments = try (0..<count).map { index in
             let offset = index * size
             let fragment = Data(data.dropFirst(offset).prefix(size))
             fields["fragment_index"] = index
@@ -31,5 +34,6 @@ enum NavigationFragments {
             fields["fragment_len"] = fragment.count
             return try Message(type: type, object: fields, data: fragment)
         }
+        return (crc, fragments)
     }
 }

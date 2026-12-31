@@ -98,30 +98,23 @@ public struct WalkingRoute: Equatable, Sendable, Identifiable {
         body["local_polyline6"] = polyline
         body["overview_bounds"] = bounds
         body["local_bounds"] = bounds
-        return try NavigationFragments.split(Data(Message.json(body).utf8), type: 0x3c, header: fields)
+        return try NavigationFragments.split(Data(Message.json(body).utf8), type: 0x3c, header: fields).fragments
     }
 }
 
 struct RouteIdentity: Equatable, Sendable {
-    let sid: String
+    let sessionID: UUID
     let token: String
-    let revision: Int
-    let generation: Int
+    let revision = 1
+    let generation = 1
 
-    init(sid: String = UUID().uuidString, token: String = UUID().uuidString, revision: Int = 1, generation: Int = 1)
-        throws
-    {
-        let compact =
-            sid.utf8.count == 32
-            && sid.utf8.allSatisfy { (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) }
-        guard compact || UUID(uuidString: sid) != nil, (1...128).contains(token.utf8.count),
-            revision > 0, generation > 0
-        else { throw WireError.malformed }
-        self.sid = sid
+    init(sid: UUID = UUID(), token: String = UUID().uuidString) throws {
+        guard (1...128).contains(token.utf8.count) else { throw WireError.malformed }
+        sessionID = sid
         self.token = token
-        self.revision = revision
-        self.generation = generation
     }
+
+    var sid: String { sessionID.uuidString }
 
     var json: [String: Any] {
         ["sid": sid, "route_token": token, "route_revision": revision, "route_generation": generation]
@@ -129,7 +122,7 @@ struct RouteIdentity: Equatable, Sendable {
 
     func matches(_ body: [String: Any]) -> Bool {
         body["sid"] as? String == sid && body["route_token"] as? String == token
-            && body["route_generation"] as? Int == generation && body["route_revision"] as? Int == revision
+            && body.integer("route_generation") == generation && body.integer("route_revision") == revision
     }
 }
 

@@ -1,13 +1,13 @@
 import Foundation
 
-public struct WalkingFix: Equatable, Sendable {
-    public let point: GeoPoint
-    public let time: Date
-    public let accuracy: Double
-    public let speed: Double?
-    public let course: Double?
+struct WalkingFix: Equatable, Sendable {
+    let point: GeoPoint
+    let time: Date
+    let accuracy: Double
+    let speed: Double?
+    let course: Double?
 
-    public init(point: GeoPoint, time: Date, accuracy: Double, speed: Double? = nil, course: Double? = nil) {
+    init(point: GeoPoint, time: Date, accuracy: Double, speed: Double? = nil, course: Double? = nil) {
         self.point = point
         self.time = time
         self.accuracy = accuracy

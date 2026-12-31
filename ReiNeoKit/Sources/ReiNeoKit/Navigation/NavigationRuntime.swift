@@ -40,7 +40,7 @@ final class WalkSession {
     init(route: WalkingRoute, peer: UUID) throws {
         self.peer = peer
         self.route = route
-        let identity = try RouteIdentity(sid: id.uuidString)
+        let identity = try RouteIdentity(sid: id)
         let area = Locale.current.region?.identifier ?? ""
         let region = area.wholeMatch(of: /[A-Z]{2}/) != nil ? area : "US"
         handshake = try NavigationHandshake(
@@ -154,7 +154,7 @@ extension GlassesRuntime {
             switch update {
             case .ready:
                 guard state.navigation.phase == .authorizing else { return }
-                try transition(walk, sending: [walk.handshake.query()])
+                try transition(walk, sending: [walk.handshake.profile.query()])
             case .fix(let fix):
                 guard state.navigation.phase != .authorizing, walk.guidance.update(fix, now: .now) else { return }
                 if walk.handshake.phase == .guiding { try guide(walk) }

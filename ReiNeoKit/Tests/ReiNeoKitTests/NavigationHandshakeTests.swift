@@ -7,12 +7,12 @@ struct NavigationHandshakeTests {
     let shape = NavigationShapeTests()
     func make() throws -> NavigationHandshake {
         try NavigationHandshake(
-            identity: RouteIdentity(sid: shape.sid, token: shape.token), destination: "Test Station",
+            identity: RouteIdentity(sid: shape.sessionID, token: shape.token), destination: "Test Station",
             locale: "ja_JP", region: "JP")
     }
 
     func capabilities(_ handshake: NavigationHandshake, partial: Bool = false) throws -> Message {
-        var body = try handshake.query().object()
+        var body = try handshake.profile.query().object()
         for key in ["engine", "map", "route_scene"] {
             body["supported_\(key)_profiles"] = body.removeValue(forKey: "requested_\(key)_profiles")
         }
@@ -40,7 +40,7 @@ struct NavigationHandshakeTests {
     @Test func startWaitsForAllProfilesAndBothRepliesInEitherOrder() throws {
         for readyFirst in [false, true] {
             var session = try make()
-            let query = try session.query()
+            let query = try session.profile.query()
             #expect(query.type == 0x30 && query.mode == 1 && query.sequence == 1)
             #expect(query.encoded.count == 258)
             #expect(try query.object()["request_id"] as? String == "capability-" + shape.sid)
@@ -118,10 +118,16 @@ struct NavigationHandshakeTests {
         _ = try session.receive(Message(type: 0x24, object: result))
         #expect(session.phase == .recovering)
         result["new_frame_required"] = false
-        result["route_generation"] = 2
-        _ = try session.receive(Message(type: 0x24, object: result))
-        #expect(session.phase == .recovering)
-        result["route_generation"] = 1
+        let mismatches: [(String, Any)] = [
+            ("sid", UUID().uuidString), ("route_token", UUID().uuidString),
+            ("route_revision", 2), ("route_generation", 2), ("route_revision", true), ("route_generation", true),
+        ]
+        for (key, value) in mismatches {
+            var wrong = result
+            wrong[key] = value
+            _ = try session.receive(Message(type: 0x24, object: wrong))
+            #expect(session.phase == .recovering)
+        }
         _ = try session.receive(Message(type: 0x24, object: result, sequence: 1, mode: 2))
         #expect(session.phase == .recovering)
         _ = try session.receive(Message(type: 0x24, object: result))
