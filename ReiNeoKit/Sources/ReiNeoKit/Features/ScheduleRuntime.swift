@@ -19,10 +19,9 @@ final class ScheduleSync {
     }
     var step: Step
     var reader = ScheduleReader()
-    var deadline: Task<Void, Never>?
+    let deadline = SessionDeadline()
 
     init(_ step: Step) { self.step = step }
-    deinit { deadline?.cancel() }
 }
 
 extension GlassesRuntime {
@@ -168,9 +167,7 @@ extension GlassesRuntime {
     }
 
     private func armScheduleDeadline(_ sync: ScheduleSync) {
-        sync.deadline?.cancel()
-        sync.deadline = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(6)) } catch { return }
+        sync.deadline.arm(after: .seconds(6)) { [weak self] in
             await self?.scheduleExpired()
         }
     }

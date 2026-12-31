@@ -26,7 +26,7 @@ final class GlassesLogJob {
     var retryAt: ContinuousClock.Instant?
     var retries = 0
     var nextCheck: ContinuousClock.Instant { min(retryAt ?? expires, expires) }
-    var timeout: Task<Void, Never>?
+    let timeout = SessionDeadline()
     var inspection: Task<Void, Never>?
 
     init(forwarding: Bool) { self.forwarding = forwarding }
@@ -34,10 +34,7 @@ final class GlassesLogJob {
     // Re-enabling logs only applies to future downloads.
     func revokeForwarding() { forwarding = false }
 
-    deinit {
-        timeout?.cancel()
-        inspection?.cancel()
-    }
+    deinit { inspection?.cancel() }
 }
 
 extension GlassesRuntime {
@@ -107,11 +104,8 @@ extension GlassesRuntime {
     }
 
     private func scheduleLogCheck(_ job: GlassesLogJob) {
-        job.timeout?.cancel()
         let id = job.id
-        let deadline = job.nextCheck
-        job.timeout = Task { [weak self] in
-            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+        job.timeout.arm(at: job.nextCheck) { [weak self] in
             await self?.checkLogProgress(id, at: .now)
         }
     }
@@ -198,7 +192,7 @@ extension GlassesRuntime {
                         finishGlassesLogs(.failed("Diagnostic file checksum mismatch."))
                         return
                     }
-                    job.timeout?.cancel()
+                    job.timeout.cancel()
                     job.receiver = nil
                     state.glassesLogs = .inspecting
                     inspectLogFile(data, job: job)

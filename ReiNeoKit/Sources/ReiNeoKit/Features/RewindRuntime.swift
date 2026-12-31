@@ -25,7 +25,7 @@ final class RewindSession {
     var replies: RewindText
     let feed = AudioFeed(capacity: RewindWindow.packetLimit + 1)
     var task: Task<Void, Never>?
-    var timeout: Task<Void, Never>?
+    let timeout = SessionDeadline()
     var waitingUntil: ContinuousClock.Instant?
     var ready = false
 
@@ -103,11 +103,10 @@ extension GlassesRuntime {
             if session.waitingUntil != nil {
                 session.waitingUntil = nil
                 packets = session.window.drain()
-                session.timeout?.cancel()
-                session.timeout = nil
+                session.timeout.cancel()
             }
             if let packet { packets += try session.window.accept(packet) }
-            if session.timeout == nil || session.window.finished {
+            if session.timeout.end == nil || session.window.finished {
                 setRewindDeadline(session)
             }
             guard !packets.isEmpty else { return }
@@ -127,9 +126,7 @@ extension GlassesRuntime {
         _ session: RewindSession, until deadline: ContinuousClock.Instant = .now.advanced(by: .seconds(30))
     ) {
         let token = session.token
-        session.timeout?.cancel()
-        session.timeout = Task { [weak self] in
-            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+        session.timeout.arm(at: deadline) { [weak self] in
             await self?.rewindFailed(token, .timeout)
         }
     }
@@ -209,7 +206,7 @@ extension GlassesRuntime {
         rememberRewind(session.id)
         session.feed.close()
         session.task?.cancel()
-        session.timeout?.cancel()
+        session.timeout.cancel()
         if let failure {
             sendSpeech(29, on: session.link, try failure.message(session.id))
             state.rewind.issue =
