@@ -87,6 +87,14 @@ public struct GlassesState: Sendable, Equatable {
         !unlinking && !systemSetup.waitingForPicker && !systemSetup.requiresSelection
     }
 
+    public var canReconnect: Bool {
+        guard allowsAutomaticConnection, discovery == .idle, pendingChange == nil else { return false }
+        switch connection {
+        case .waiting, .disconnected, .connected: return true
+        default: return false
+        }
+    }
+
     public var canFindAccessory: Bool {
         guard !bluetoothUnavailable, discovery == .idle, accessory.canPair, systemSetup != .unavailable,
             allowsAutomaticConnection

@@ -68,7 +68,7 @@ struct ConnectionView: View {
                 if let allowed = model.state.ancs {
                     LabeledContent("Share Notifications", value: allowed ? "Allowed" : "Not allowed")
                 }
-                if model.state.unlinkTarget != nil && !model.state.systemSetup.requiresSelection && !model.needsSelection {
+                if model.state.canReconnect {
                     Button("Reconnect", systemImage: "arrow.clockwise") {
                         Task { await model.runtime.reconnect() }
                     }
@@ -218,12 +218,10 @@ private struct UnlinkGlassesSection: View {
                         if await model.runtime.state.connection == .unpaired { removed = pair.peer.name }
                     }
                 }
-            } message: { pair in
-                let effect = pair.connected
-                    ? "This ends current activities and stops automatic reconnection. You’ll need to pair again."
-                    : "Your glasses aren’t connected. Reconnect first to unlink them too. If you continue now, only this iPhone will forget them."
-                Text("\(effect)\n\n\(bluetoothHelp)")
+            } message: { _ in
+                Text("This ends current activities and stops automatic reconnection. Keep your glasses nearby until they confirm unlinking.")
             }
+            .onDisappear { proposed = nil }
         } else if let removed, model.state.connection == .unpaired {
             Section {
                 Label("Removed \(removed) from ReiNeo", systemImage: "checkmark.circle")

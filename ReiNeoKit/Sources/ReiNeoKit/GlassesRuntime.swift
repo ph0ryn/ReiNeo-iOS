@@ -195,40 +195,32 @@ public actor GlassesRuntime {
     }
 
     private var unlinkTarget: UnlinkTarget? {
-        guard let registration, selected == nil, state.discovery == .idle,
-            !state.systemSetup.waitingForPicker, !state.unlinking, state.pendingChange == nil,
-            device == nil || device?.isReady == true
+        guard state.connection.ready, state.canReconnect,
+            let device, device.isReady, device.peer.id == registeredPeer
         else { return nil }
-        let peer = device?.peer ?? Peer(id: registration.id, name: registration.name)
-        return UnlinkTarget(peer: peer, connection: device?.id)
+        return UnlinkTarget(peer: device.peer, connection: device.id)
     }
 
     public func unlink(
         _ target: UnlinkTarget, removeAccessory: @MainActor @Sendable (UUID) async throws -> Void
     ) async {
         guard !state.unlinking else { return }
-        guard active, target == unlinkTarget else {
+        guard active, let connection = target.connection, target == unlinkTarget else {
             report("The connection changed. Review your glasses before unlinking.")
             return
         }
         state.issue = nil
-        if target.connected, !sendUnlinkRequest() { return }
+        guard sendUnlinkRequest() else { return }
         state.connection = .unlinking(target.peer.name)
         defer {
             state.connection = offlineConnection
             publish()
         }
-        var warnings: [String] = []
-        if let connection = target.connection {
-            notifyMac()
-            let confirmed = await withCheckedContinuation { reply in
-                unlinkReply = reply
-                armDeadline(id: connection, seconds: 2)
-                publish()
-            }
-            if !confirmed {
-                warnings.append("The glasses didn’t confirm the unlink request. They may still be paired.")
-            }
+        notifyMac()
+        let confirmed = await withCheckedContinuation { reply in
+            unlinkReply = reply
+            armDeadline(id: connection, seconds: 2)
+            publish()
         }
 
         // Cancel by peripheral even when iOS is already trying to reopen a lost link.
@@ -237,6 +229,10 @@ public actor GlassesRuntime {
         endConnection()
         stopWalk()
         endAnswers(reason: nil)
+        guard confirmed else {
+            report("The glasses didn’t confirm unlinking. ReiNeo kept your registration. Reconnect to try again.")
+            return
+        }
         do {
             try deleteRegistration()
         } catch {
@@ -256,12 +252,11 @@ public actor GlassesRuntime {
                 try await removeAccessory(id)
             } catch {
                 log("iOS accessory removal failed. " + error.localizedDescription)
-                warnings.append(
+                report(
                     "iOS didn’t confirm removal. If the glasses are in Settings → Bluetooth, tap ⓘ, then Forget This Device."
                 )
             }
         }
-        if !warnings.isEmpty { report(warnings.joined(separator: " ")) }
     }
 
     private func sendUnlinkRequest() -> Bool {

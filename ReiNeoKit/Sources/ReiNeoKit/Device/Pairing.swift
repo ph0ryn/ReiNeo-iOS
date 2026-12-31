@@ -29,7 +29,8 @@ enum PairingError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .differentOwner: "These glasses are registered to another device. Their registration hasn’t changed."
+        case .differentOwner:
+            "These glasses are already paired and the registration doesn’t match this iPhone. Unlink them in the original app. If you can’t, contact RayNeo support at service@rayneo.com."
         case .differentGlasses: "The connected glasses don’t match your saved pair."
         case .registrationLost: "The glasses are no longer paired. Select them again to pair."
         case .selectionRequired: "Choose the glasses you want to pair."

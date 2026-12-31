@@ -239,9 +239,11 @@ iOS の管理対象になった機器は、起動時に許可済みの一覧と�
 
 初回のペアリング中は、新しく発行したクライアント識別子をメモリ内だけに保持する。グラスが提示した機器情報と認証応答を確認し、登録先を再読み出しして照合する。iOS が追加の認可を求める場合は [finishAuthorization](https://developer.apple.com/documentation/accessorysetupkit/asaccessorysession/finishauthorization(for:settings:completionhandler:)) の成功も待つ。照合と必要な認可が済んでから登録情報を Keychain に保存する。待機中の接続は機能、MFi、Mac に渡さない。旧バージョンが残した未確定の登録は起動時に削除する。
 
-「Unlink Glasses」の確定時には、確認画面を開いたときの機器と接続を照合する。認証済みの BLE 接続では、通常通知の転送をオフにする要求に続けて、バス 16 で受領確認付きの `0x14`（値なし）を送る。同じ接続の `0x15` または `0x17`（値が 1 バイトの `0`）を最長 2 秒待つ。通信 ACK だけでは解除を確認できない。
+「Unlink Glasses」は登録済みグラスの BLE 接続を認証した後だけ表示する。確定時には、確認画面を開いたときの機器と接続を照合する。通常通知の転送をオフにする要求に続けて、バス 16 で受領確認付きの `0x14`（値なし）を送る。同じ接続の `0x15` または `0x17`（値が 1 バイトの `0`）を最長 2 秒待つ。通信 ACK だけでは解除を確認できない。
 
-未接続、応答前の切断、時間切れでも、BLE と MFi の接続待ちや復旧処理を止め、Keychain のグラス登録と該当機器の移行・認可状態を消す。iOS が管理するグラスは、登録を削除した後に `GlassesSetup` が Bluetooth 識別子の一致する認可済み機器だけを [removeAccessory](https://developer.apple.com/documentation/accessorysetupkit/asaccessorysession/removeaccessory(_:completionhandler:)) に渡す。これにより iOS から届く削除通知で再認可待ちに戻ることはない。
+応答前の切断や時間切れでは、遅れて届いた応答を次の解除に使わないように接続を閉じる。登録先の照合に必要なクライアント識別子を含む Keychain の登録を残し、iOS にアクセサリの削除を要求しない。
+
+解除を確認したら BLE と MFi の接続待ちや復旧処理を止め、Keychain のグラス登録と該当機器の移行・認可状態を消す。iOS が管理するグラスは、登録を削除した後に `GlassesSetup` が Bluetooth 識別子の一致する認可済み機器だけを [removeAccessory](https://developer.apple.com/documentation/accessorysetupkit/asaccessorysession/removeaccessory(_:completionhandler:)) に渡す。これにより iOS から届く削除通知で再認可待ちに戻ることはない。
 
 接続の復元直後は、認証が済むまで通常の機能メッセージを最大 128 件保留する。受信から 5 秒以上経ったメッセージは配信せず、満杯のときは先に取り除く。それでも収まらない場合は、開始と停止の片方だけを実行しないように接続ごと破棄する。登録済みのグラスを自動復元中なら、時間を置いて接続し直す。認証の拒否では再試行しない。
 
