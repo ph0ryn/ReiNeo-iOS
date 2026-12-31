@@ -73,6 +73,27 @@ struct ToDoTests {
         #expect(await g.runtime.state.issue != nil)
     }
 
+    @Test func deletingTheLastToDoRequestsOneDeletionAndConfirmsAnEmptyList() async throws {
+        let g = ConnectedGlasses()
+        try await g.connect()
+        await g.runtime.loadToDos()
+        try await g.receive(22, report([2]).encoded)
+        await g.runtime.deleteToDos(g.runtime.state.toDos.items)
+        #expect(try await g.messages(on: 22).map(\.type) == [15, 15])
+        try await g.receive(22, report([2]).encoded)
+        let sent = try await g.messages(on: 22)
+        try #require(sent.map(\.type) == [7, 15])
+        let deletion = try sent[0].object()
+        #expect(deletion.integer("eventType") == 1)
+        #expect(deletion.integer("todoTotal") == 1)
+        #expect(deletion["eventIDList"] as? [Int] == [2])
+        try await g.receive(22, report([]).encoded)
+        let list = await g.runtime.state.toDos
+        #expect(list.loaded && !list.busy)
+        #expect(list.items.isEmpty)
+        #expect(list.deletion == .init(deleted: 1, remaining: [], unconfirmed: []))
+    }
+
     @Test func deletingMultipleItemsSeparatesRemainingFromUnconfirmed() async throws {
         let glasses = ConnectedGlasses()
         try await glasses.connect()
@@ -84,6 +105,10 @@ struct ToDoTests {
         await runtime.deleteToDos(first)
         try await glasses.receive(22, report([1, 2, 3]).encoded)
         #expect(await runtime.state.toDos.busy)
+        let sent = try await glasses.messages(on: 22)
+        let deletion = try #require(sent.first { $0.type == 7 }).object()
+        #expect(deletion.integer("todoTotal") == 2)
+        #expect(deletion["eventIDList"] as? [Int] == [1, 2])
         try await glasses.receive(22, Message(type: 14, text: #"{"sourceType":7,"successCount":2}"#).encoded)
         #expect(await runtime.state.toDos.items.count == 3)
         try await glasses.receive(22, report([1, 3]).encoded)
@@ -116,7 +141,7 @@ struct ToDoTests {
         try await g.receive(22, report([2, 3, 1]).encoded)
         let write = try await g.messages(on: 22)
         #expect(write.map(\.type) == [7, 15])
-        #expect(try write.first?.object().integer("todoTotal") == 2)
+        #expect(try write.first?.object().integer("todoTotal") == 1)
         #expect(try write.first?.object()["eventIDList"] as? [Int] == [1])
         try await g.receive(22, report([2, 3]).encoded)
         #expect(await g.runtime.state.toDos.deletion == .init(deleted: 1, remaining: [], unconfirmed: []))

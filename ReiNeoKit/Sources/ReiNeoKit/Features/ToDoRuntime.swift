@@ -107,7 +107,7 @@ extension GlassesRuntime {
                 type: 7,
                 object: [
                     "eventType": 1,
-                    "todoTotal": state.toDos.items.count - ids.count, "eventIDList": ids.sorted(),
+                    "todoTotal": ids.count, "eventIDList": ids.sorted(),
                 ])
             guard request.encoded.count <= 65531 else { throw WireError.tooLarge }
             guard send(22, request.encoded) != nil else { return }
