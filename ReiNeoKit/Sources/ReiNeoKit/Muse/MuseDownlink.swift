@@ -81,6 +81,10 @@ extension GlassesRuntime {
     func lostMuseAccessory() {
         if pendingMuseReady == .mfi { pendingMuseReady = nil }
         guard let museLink else { return }
+        if museLink.refreshLink == .mfi {
+            museLink.refreshing.removeAll()
+            museLink.refreshLink = nil
+        }
         for pipe in museLink.streams.values where pipe.pending.values.contains(where: { $0.link == .mfi }) {
             closeMuse(pipe, error: 2)
         }

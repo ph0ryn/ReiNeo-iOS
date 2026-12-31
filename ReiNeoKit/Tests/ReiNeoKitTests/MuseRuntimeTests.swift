@@ -436,4 +436,25 @@ struct MuseRuntimeTests {
         #expect(await g.runtime.state.muse.openStreams == 0)
         #expect(await g.runtime.state.connection.ready)
     }
+
+    @Test func losingMFiClearsPendingMuseRefreshSoReconnectedMFiCanRefreshImmediately() async throws {
+        defer { cleanup() }
+        let g = try await setup()
+        await g.runtime.handle(.accessory(g.id, .connected("com.rayneo.venus.pub")))
+        try await g.receive(6, CapabilityPacket.response("OK", caps).encoded(), on: .mfi)
+        #expect(await g.runtime.state.mfiVerified)
+        _ = try await g.outgoingMuse()
+
+        await g.runtime.refreshMuse()
+        #expect(try await g.outgoingMuse().map(\.packet) == [.getStatus, .getTokenStatus, .getPairingMode])
+
+        await g.runtime.handle(.accessory(g.id, .notFound))
+        await g.runtime.handle(.accessory(g.id, .connected("com.rayneo.venus.pub")))
+        try await g.receive(6, CapabilityPacket.response("OK", caps).encoded(), on: .mfi)
+        #expect(await g.runtime.state.mfiVerified)
+        _ = try await g.outgoingMuse()
+
+        await g.runtime.refreshMuse()
+        #expect(try await g.outgoingMuse().map(\.packet) == [.getStatus, .getTokenStatus, .getPairingMode])
+    }
 }

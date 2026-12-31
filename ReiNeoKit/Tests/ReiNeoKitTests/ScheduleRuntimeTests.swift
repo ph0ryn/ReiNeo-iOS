@@ -211,4 +211,42 @@ struct ScheduleRuntimeTests {
         if case .confirmed = await result.value { Issue.record("A failed preflight cannot confirm an edit") }
         #expect(try await requestTypes().isEmpty)
     }
+
+    @Test func replacingScheduleContinuesWhenBackgroundedDuringStaleToDoCheck() async throws {
+        let old = try await open([1])
+        try await g.receive(22, Message(type: 4).encoded)
+        await g.runtime.replaceSchedule(events(1), replacing: old)
+        #expect(try await requestTypes() == [1])
+        await g.runtime.setForeground(false)
+        try await g.receive(22, ToDoTests().report([2]).encoded)
+        #expect(try await requestTypes() == [0])
+        try await g.receive(22, sample.reply([3]).encoded)
+        #expect(await g.runtime.state.schedule.issue != nil)
+        #expect(await !g.runtime.state.schedule.busy)
+    }
+
+    @Test func backgroundedListsDeferNotificationsUntilForegroundAndClearHiddenToDoCount() async throws {
+        try await connect()
+        await g.runtime.showToDos(true)
+        #expect(try await requestTypes() == [1])
+        try await g.receive(22, ToDoTests().report([5]).encoded)
+        #expect(await g.runtime.state.toDos.loaded)
+
+        await g.runtime.showToDos(false)
+        try await g.receive(22, Message(type: 4).encoded)
+        #expect(try await requestTypes().isEmpty)
+        #expect(await g.runtime.state.toDos.stale)
+
+        await g.runtime.showToDos(true)
+        #expect(try await requestTypes() == [1])
+        try await g.receive(22, ToDoTests().report([5]).encoded)
+        #expect(await !g.runtime.state.toDos.stale)
+        await g.runtime.setForeground(false)
+        try await g.receive(22, Message(type: 4).encoded)
+        #expect(try await requestTypes().isEmpty)
+        #expect(await g.runtime.state.toDos.stale)
+
+        await g.runtime.setForeground(true)
+        #expect(try await requestTypes() == [1])
+    }
 }

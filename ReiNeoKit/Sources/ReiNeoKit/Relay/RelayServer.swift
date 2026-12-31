@@ -355,7 +355,7 @@ actor RelayService {
                 return RelayResponse(
                     id: request.id, result: .error(code: .invalid, message: "Invalid log wait duration.", resume: nil))
             }
-            var response = readLogs(id: request.id, after: after, limit: limit)
+            var response = readLogs(id: request.id, after: after, limit: limit, flushPending: waitMs == 0)
             if waitMs > 0, case .logs(let page) = response.result, page.records.isEmpty,
                 let socket = activeSockets[connectionID]
             {
@@ -367,20 +367,20 @@ actor RelayService {
                 await timer.value
                 logWaiters.removeValue(forKey: connectionID)
                 guard activeSockets[connectionID] != nil, expectedGeneration == generation else { return stale }
-                response = readLogs(id: request.id, after: .cursor(page.next), limit: limit)
+                response = readLogs(id: request.id, after: .cursor(page.next), limit: limit, flushPending: false)
             }
             let epoch = journalEpoch
             guard await isLogsAuthorized(expectedGeneration), expectedGeneration == generation else { return stale }
             // A clear can rotate the journal while the runtime checks permission.
             if epoch != journalEpoch, case .logs(let page) = response.result {
-                return readLogs(id: request.id, after: .cursor(page.next), limit: limit)
+                return readLogs(id: request.id, after: .cursor(page.next), limit: limit, flushPending: false)
             }
             return response
         }
     }
 
-    private func readLogs(id: UUID, after: LogsAfter, limit: Int?) -> RelayResponse {
-        flush()
+    private func readLogs(id: UUID, after: LogsAfter, limit: Int?, flushPending: Bool = true) -> RelayResponse {
+        if flushPending { flush() }
         do {
             let store = try openJournal()
             let read = try store.read(after: after, limit: limit ?? RelayProtocol.defaultLogLimit)

@@ -38,7 +38,7 @@ extension GlassesRuntime {
         }
         if [3, 10].contains(message.type), scheduleSync == nil {
             scheduleStale = true
-            if scheduleVisible && !state.schedule.busy { loadSchedule() }
+            if active && scheduleVisible && !state.schedule.busy { loadSchedule() }
         }
         if message.type == 16, let sync = scheduleSync {
             handleSchedule(message, sync: sync)
@@ -90,11 +90,23 @@ extension GlassesRuntime {
         }
         state.schedule.busy = true
         state.schedule.issue = nil
-        if toDosStale {
+        if state.toDos.stale {
             beginToDos(.beforeSchedule(events, current))
         } else {
             querySchedule(.checking(events))
         }
+    }
+
+    func continueReplacingSchedule(_ events: [Appointment], replacing current: [ScheduledItem]) {
+        guard state.connection.ready, scheduleSync == nil else { return }
+        defer { publish() }
+        guard toDoSync == nil, state.schedule.loaded, state.schedule.items == current else {
+            state.schedule.busy = false
+            state.schedule.issue = "Review the current schedule on your glasses before replacing it."
+            return
+        }
+        state.schedule.busy = true
+        querySchedule(.checking(events))
     }
 
     func checkScheduleIDs(for change: ToDoChange) {
@@ -137,7 +149,7 @@ extension GlassesRuntime {
                 state.schedule.busy = false
                 beginToDos(.checkEdit(change))
             case .checking(let events):
-                guard items == previous, !toDosStale else {
+                guard items == previous, !state.toDos.stale else {
                     finishSchedule("The schedule on your glasses changed. Review the latest list before sending.")
                     return
                 }
@@ -224,7 +236,7 @@ extension GlassesRuntime {
             change.reject("Disconnected before checking the schedule.")
         }
         scheduleStale = false
-        toDosStale = false
+        state.toDos.stale = false
         scheduleSync = nil
         deferredList = nil
         eventQueryInterrupted = false

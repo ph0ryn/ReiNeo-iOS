@@ -161,8 +161,8 @@ extension GlassesRuntime {
 
     func handleToDos(_ message: Message) {
         if [4, 10].contains(message.type), toDoSync == nil {
-            toDosStale = true
-            if !state.toDos.busy, toDosVisible || state.toDos.deletion?.unconfirmed.isEmpty == false {
+            state.toDos.stale = true
+            if !state.toDos.busy, (active && toDosVisible) || state.toDos.deletion?.unconfirmed.isEmpty == false {
                 loadToDos()
             }
             return
@@ -178,13 +178,13 @@ extension GlassesRuntime {
             toDoSync = nil
             state.toDos.busy = false
             state.toDos.loaded = true
-            toDosStale = false
+            state.toDos.stale = false
             state.toDos.items = list
             switch operation {
             case .read: break
             case .beforeSchedule(let events, let current):
                 state.schedule.busy = false
-                replaceSchedule(events, replacing: current)
+                continueReplacingSchedule(events, replacing: current)
             case .checkEdit(let change):
                 if change.draft.item == nil && scheduleStale {
                     change.reject("The schedule changed. Check the latest list before saving.")

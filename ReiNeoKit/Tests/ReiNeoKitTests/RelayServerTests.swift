@@ -744,6 +744,49 @@ struct RelayServerTests {
         #expect(page.generation == firstGeneration)
         #expect(page.records.contains { $0.record.text == "Persisted across restart" })
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func longPollWaitsForScheduledBatchFlushInsteadOfSplittingPendingWrites() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let runtime = GlassesRuntime()
+        let (stream, writer) = AsyncStream<RelayInput>.makeStream()
+        await runtime.captureRelayInputs(writer)
+        let service = RelayService(
+            runtime: runtime, file: file, environment: .loopback(), flushInterval: .milliseconds(250))
+        let task = Task { await service.process(stream) }
+        defer {
+            writer.finish()
+            task.cancel()
+        }
+        await runtime.applyMac(try RelaySettings(key: key, logs: true))
+        let port = try await waitForRelaying(runtime)
+
+        let initialReply = try await clientSend(
+            port: port, key: key, request: RelayRequest(op: .logs(after: .now, limit: 10)))
+        guard case .logs(let initial) = initialReply.result else {
+            Issue.record("Expected initial cursor")
+            return
+        }
+
+        await runtime.recordDiagnostic("first")
+        let follow = Task {
+            try await clientSend(
+                port: port, key: key,
+                request: RelayRequest(op: .logs(after: .cursor(initial.next), limit: 10, waitMs: 2_000)))
+        }
+        for _ in 0..<50 where await service.waitingLogReaders == 0 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await service.waitingLogReaders == 1)
+        await runtime.recordDiagnostic("second")
+
+        let reply = try await follow.value
+        guard case .logs(let page) = reply.result else {
+            Issue.record("Expected batched log page, got \(reply)")
+            return
+        }
+        #expect(page.records.compactMap(\.record.text) == ["first", "second"])
+    }
 }
 
 private extension RelayNetworkEnvironment {

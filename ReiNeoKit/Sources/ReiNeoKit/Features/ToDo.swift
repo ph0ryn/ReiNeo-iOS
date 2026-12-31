@@ -70,6 +70,7 @@ public struct ToDoList: Sendable, Equatable {
     }
     public internal(set) var items: [ToDo] = []
     public internal(set) var loaded = false
+    public internal(set) var stale = false
     public internal(set) var busy = false
     public internal(set) var deletion: Deletion?
 }

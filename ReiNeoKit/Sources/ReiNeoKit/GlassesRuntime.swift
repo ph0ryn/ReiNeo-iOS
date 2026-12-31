@@ -63,7 +63,6 @@ public actor GlassesRuntime {
     var scheduleVisible = false
     var toDosVisible = false
     var scheduleStale = false
-    var toDosStale = false
     var deferredList: GlassesList?
     var eventQueryInterrupted = false
     var logJob: GlassesLogJob?
@@ -508,6 +507,8 @@ public actor GlassesRuntime {
             if foreground {
                 checkAccessory()
                 refreshWeatherIfNeeded()
+                if scheduleVisible && scheduleStale { loadSchedule() }
+                if toDosVisible && state.toDos.stale { loadToDos() }
             }
             sendForeground()
         }

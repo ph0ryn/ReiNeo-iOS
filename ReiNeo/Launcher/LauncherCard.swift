@@ -131,7 +131,7 @@ struct LauncherCard: View {
         case .navigation: return "Walking Routes"
         case .toDos:
             if state.toDos.busy { return "Checking…" }
-            guard state.toDos.loaded else { return "On your glasses" }
+            guard state.toDos.loaded, !state.toDos.stale else { return "On your glasses" }
             return "\(state.toDos.items.count { !$0.completed }) open"
         case .focus: return "On your glasses"
         case .muse: return state.muse.summary
