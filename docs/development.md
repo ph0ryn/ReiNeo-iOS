@@ -57,7 +57,7 @@ xcodebuild -project ReiNeo.xcodeproj -scheme ReiNeo \
 ## Muse の接続
 
 1. 登録済みの対応機を接続し、「Apps」→「Muse」で「iPhone Relay」と、グラスが報告する「SDK Token」「Muse App」の状態を確認する。
-2. トークンが未設定なら「Enter SDK Token」から本人の [Muse SDK トークン](https://gadgets.muse.ai/settings/sdk-tokens)を入力して保存する。既存のトークンはそのまま使える。「Forward Logs」がオンの場合、入力したトークンも通信ログに残り、Mac に転送される。
+2. トークンが未設定なら「Enter SDK Token」から本人の [Muse SDK トークン](https://gadgets.muse.ai/settings/sdk-tokens)を入力して保存する。既存のトークンはそのまま使える。「Share Logs」がオンの場合、入力したトークンも通信ログに記録され、ペアリング済みの Mac から取得できる。
 3. 未ペアリングなら「Start Pairing」を押す。Muse アプリの「Settings」→「Devices」で該当する「MuseGadget」を追加する。ネットワーク選択では「RayNeo Phone Network」を選ぶ。ReiNeo に戻り「Paired」を確認する。解除は Muse アプリで行う。
 4. 音声入力も使う場合は、RayNeo へのサインインと「Voice Language」を確認し、グラスから入力を開始する。
 
@@ -71,62 +71,45 @@ xcodebuild -project ReiNeo.xcodeproj -scheme ReiNeo \
 
 ### 初回の設定
 
-Mac と iPhone で Tailscale を接続する。Mac の Tailscale IPv4 アドレスを確認し、ターミナルで次のコマンドを実行する。例の IP は実際の値に置き換える。
+Mac と iPhone で Tailscale を接続する。
+
+1. iPhone で「Settings」→「Mac Link」→「Create Pairing Key」を押し、共有鍵を作成する。
+2. 「Share Pairing File」で `mac-link.json` を Mac に安全に渡し、Mac 側で取り込む。取り込み後は一時コピーを削除する。
 
 ```sh
 swift build --package-path ReiNeoKit --product reineo-mac
-ReiNeoKit/.build/debug/reineo-mac setup 100.80.10.20 33967
+ReiNeoKit/.build/debug/reineo-mac pair /path/to/mac-link.json
 ```
 
-`setup` は既存のファイルを上書きしない。標準の保存先は `~/Library/Application Support/ReiNeo/MacLink/`。`REINEO_MAC_HOME` を使う場合は、以降のコマンドも同じディレクトリで実行する。
+設定の標準保存先は `~/Library/Application Support/ReiNeo/MacLink/pairing.json`（パーミッション `0600`）。`REINEO_MAC_HOME` を使う場合は、以降のコマンドも同じディレクトリで実行する。ポートは `33967` 固定。ペアリング解除は Mac 側で `reineo-mac unpair`、失効とログ削除は iPhone 側の「Reset Mac Link」で行う。
 
-事前共有鍵を含む `mac-link.json` を自分の iPhone に安全に渡し、「Settings」→「Mac Link」→「Import Mac Configuration」で読み込む。読み込み後は転送用のコピーを取り除き、Mac 上の原本を保管する。ポートの既定値は 33967。
+### 操作とログの取得
 
-### 接続と操作
+iPhone の「Settings」→「Mac Link」で必要な権限だけをオンにする。「Allow Mac Control」で生バイトの送信、「Share Logs」で送受信・診断ログの記録と公開を許可する。どちらか一方でもオンで Tailscale 上の待ち受けが有効になると、状態が「Relaying」になる。ログには認証情報、音声、会話本文、徒歩案内中の位置が含まれる。
 
 ```sh
-ReiNeoKit/.build/debug/reineo-mac serve
+# 現在末尾のカーソルだけを取得
+ReiNeoKit/.build/debug/reineo-mac logs --now
+
+# 指定経路（ble / mfi）に生バイトを送信（--stdin で生バイト入力も可）
+ReiNeoKit/.build/debug/reineo-mac send ble 01020304
+
+# カーソル以降のログを取得（--follow で追従出力）
+ReiNeoKit/.build/debug/reineo-mac logs --after <GENERATION_UUID>:<SEQUENCE> --limit 100
 ```
 
-Mac は設定した Tailscale アドレスで待ち受ける。iPhone で送信先を確かめ、必要な権限だけを有効にする。「Allow Mac Control」で通信の操作、「Forward Logs」で送受信記録の転送を許可する。ログには認証情報、音声、会話本文、徒歩案内中の位置が含まれる。開発時に内容を表示するには `serve --live` を使う。
-
-| 待ち受け中の入力 | 動作 |
+| コマンド | 動作 |
 | --- | --- |
-| `state` | iPhone の権限とグラスの接続状態を表示 |
-| `status` | BLE で現在の状態を照会 |
-| `frame BLE 14 0801100c1a0c7b22616374696f6e223a317d` | バス 14 に録音一覧の読み取り要求を送信。ヘッダー、連番、CRC は Mac が付ける |
-| `ble HEX`、`mfi HEX` | 指定経路に 16 進数のバイト列をそのまま送信。フレームを含めた入力が必要 |
-| `quit` | 待ち受けを終了 |
+| `reineo-mac pair <file\|->` | iPhone から共有した `mac-link.json` を検証して保存 |
+| `reineo-mac unpair` | Mac 側のペアリング設定を削除 |
+| `reineo-mac send <ble\|mfi> <HEX\|--stdin>` | 指定経路の実送信キューへ生バイトを 1 回投入（フレーム解釈・自動再送なし） |
+| `reineo-mac logs --now` | 現在末尾のカーソルだけを取得 |
+| `reineo-mac logs [--after CURSOR] [--limit N] [--follow]` | 記録済みログをカーソル指定で取得（省略時は保持先頭から） |
 
-開発終了時は iPhone の両権限をオフにする。iOS のサスペンド中に応答がない場合は、グラスを操作するか ReiNeo を開き、`state` で再接続を確認する。設定変更の成否が不明なときは先に読み取りで確認する。
+標準出力は 1 実行 1 JSON（`--follow` 時は JSON Lines）、時刻は Unix ミリ秒、バイト列は Base64 で出力する。終了コードは `0`（成功）、`2`（入力不正）、`3`（接続・認証失敗）、`4`（iPhone 側の明示拒否）、`5`（送信後の応答消失で結果不明）、`6`（カーソル失効またはリセット）。
 
-### ログの確認
+iOS のサスペンド中に応答がない場合は ReiNeo を前面に開いてから再実行する。送信結果が `outcome_unknown`（終了コード `5`）のときは自動で再送せず、`logs` で実際の送受信記録を確認する。
 
-「Glasses」→「Storage & Logs」で iPhone の未送信件数と送信済み件数を確認する。グラス本体の診断データは「Collect Glasses Logs」で取得する。ログ転送がオフの間は診断ファイルの検査だけを行う。Mac の受信記録は `received.sqlite` に保存される。
+### ログの管理
 
-フレームの件数や受領確認を調べるには `frames` を使う。通信本文、音声、診断メッセージは出力しない。引数に 0〜255 のバス番号を指定すると、そのバスだけを表示する。
-
-```sh
-ReiNeoKit/.build/debug/reineo-mac frames
-ReiNeoKit/.build/debug/reineo-mac frames 15
-```
-
-同じ `frame` の断片を受信順にまとめ、フレームごとに JSON を 1 行出力する。`time` と `endTime` は iPhone で最初と最後の断片を記録した時刻（Unix エポックからのミリ秒）、`size` はヘッダーを含むバイト数。`connection`、`bus`、`sequence` で送信と受領確認を照合し、`link` で BLE と MFi を区別できる。`needsAck` は確認の要求、`acknowledgment` は確認応答を表す。
-
-| `result` | 意味 |
-| --- | --- |
-| `verified` | 長さ、CRC、バス、番号、応答種別が一致した。共通メッセージでは `messageType` も出力する |
-| `omitted` | 予定や通知の本文など、通信記録に含めない範囲がある |
-| `incomplete` | 記録の末尾などでフレーム全体がまだ届いていない |
-| `invalid` | 断片を結合した結果がフレームの形式や記録情報と一致しない |
-
-元の断片、診断記録、フレームを特定できなかった範囲も確認するには `export` を使う。
-
-```sh
-umask 077
-ReiNeoKit/.build/debug/reineo-mac export > "$HOME/reineo-trace.jsonl"
-```
-
-出力は 1 行 1 件の JSON。時刻は Unix エポックからのミリ秒、バイト列は Base64 で表す。`chunk`、`offset`、`size` でコールバック内の範囲を、`frame` で複数回に分かれたフレームを照合する。除外された範囲は理由とサイズから判別する。出力先には機密データを保管できる場所を選ぶ。
-
-グラスから取得したログは `kind` が `deviceLog` の行に入る。`text` はアーカイブ内のファイル名を示す。テキストログや RNEvents の辞書・イベントファイルを復元するには、同じ `chunk` の行を `offset` 順に並べ、Base64 を復号した `bytes` を連結する。
+「Glasses」→「Storage & Logs」で iPhone に保存されているログ件数・容量と除外・退避状況を確認でき、「Delete All Logs」で全削除できる。ログは本文合計 64 MiB まで保持し、上限を超えると古い記録から自動で削除される。グラス本体の診断データは「Collect Glasses Logs」で取得し、「Share Logs」がオンの間だけ `kind` が `deviceLog` の記録として保存される。`text` はアーカイブ内のファイル名を示し、同じ `chunk` の行を `offset` 順に並べて Base64 復号すると元のファイルを復元できる。

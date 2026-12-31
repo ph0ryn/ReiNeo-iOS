@@ -55,6 +55,10 @@ final class AccessoryStreams: NSObject, @preconcurrency StreamDelegate {
         report(.failed(reason))
     }
 
+    enum EnqueueResult {
+        case queued, notOpen, full
+    }
+
     func write(_ bytes: Data, receipt: UInt16?) {
         guard active else { return }
         do { try queue.append(bytes, receipt: receipt) } catch {
@@ -62,6 +66,15 @@ final class AccessoryStreams: NSObject, @preconcurrency StreamDelegate {
             return
         }
         flush()
+    }
+
+    func tryWrite(_ bytes: Data) -> EnqueueResult {
+        guard active, isOpen else { return .notOpen }
+        do { try queue.append(bytes, receipt: nil) } catch {
+            return .full
+        }
+        flush()
+        return .queued
     }
 
     private func flush(checkingForStall: Bool = false) {

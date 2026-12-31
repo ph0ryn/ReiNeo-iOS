@@ -178,7 +178,7 @@ private struct MuseTokenView: View {
                         .privacySensitive()
                     Text("[Get an SDK Token](https://gadgets.muse.ai/settings/sdk-tokens)")
                 } footer: {
-                    Text("ReiNeo sends this token to your glasses. If Forward Logs is on, the token is also recorded on this iPhone and sent to your Mac.")
+                    Text("ReiNeo sends this token to your glasses. If Share Logs is on, the token is also recorded in communication logs on this iPhone.")
                 }
             }
             .navigationTitle("Muse SDK Token")

@@ -212,6 +212,24 @@ final class BluetoothLink: NSObject {
         }
     }
 
+    func remoteWrite(_ data: Data, id: UUID, request: UUID) {
+        guard connection == id, peripheral != nil else {
+            events.yield(.remoteWrite(request, .noGlasses))
+            return
+        }
+        guard characteristics[Self.send] != nil else {
+            events.yield(.remoteWrite(request, .linkUnavailable))
+            return
+        }
+        do {
+            try writes.append(data)
+            flush()
+            events.yield(.remoteWrite(request, .queued))
+        } catch {
+            events.yield(.remoteWrite(request, .busy))
+        }
+    }
+
     private func flush() {
         guard let peripheral, let id = connection, let output = characteristics[Self.send] else { return }
         let limit = peripheral.maximumWriteValueLength(for: .withoutResponse)

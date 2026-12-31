@@ -1,44 +1,65 @@
 import Foundation
 
 public struct MacState: Equatable, Sendable {
-    public enum Status: String, Sendable { case off, connecting, online, waiting }
+    public enum Status: String, Sendable { case off, relaying, unavailable }
+    public internal(set) var paired = false
     public internal(set) var address: String?
-    public internal(set) var port: UInt16?
+    public internal(set) var port: UInt16 = RelayProtocol.defaultPort
     public internal(set) var control = false
     public internal(set) var logs = false
     public internal(set) var status: Status = .off
     public internal(set) var stats = LogStatistics()
-    public internal(set) var error: String?
+    public internal(set) var serverError: String?
+    public internal(set) var logError: String?
     public internal(set) var missed = 0
-    public var enabled: Bool { control || logs }
+    public var enabled: Bool { paired && (control || logs) }
 }
 
-struct RelayPreferences: Codable, Sendable {
-    let config: RelayConfig
+struct RelaySettings: Codable, Sendable, Equatable {
+    let key: Data
+    let port: UInt16
     var control: Bool
     var logs: Bool
 
+    init(key: Data, port: UInt16 = RelayProtocol.defaultPort, control: Bool = false, logs: Bool = false) throws {
+        guard key.count == 32 else { throw RelayError.invalidKey }
+        guard port >= 1024 else { throw RelayError.invalidPort }
+        self.key = key
+        self.port = port
+        self.control = control
+        self.logs = logs
+    }
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            key: fields.decode(Data.self, forKey: .key),
+            port: fields.decode(UInt16.self, forKey: .port),
+            control: fields.decode(Bool.self, forKey: .control),
+            logs: fields.decode(Bool.self, forKey: .logs))
+    }
+
+    var enabled: Bool { control || logs }
+
     func continuesLogging(from previous: Self?) -> Bool {
-        logs && previous?.logs == true && previous?.config == config
+        logs && previous?.logs == true && previous?.key == key
     }
 }
 
 enum RelayInput: Sendable {
-    case configure(UUID, RelayPreferences?)
+    case configure(UUID, RelaySettings?)
     case glasses(UUID?, Bool)
     case diagnostic(Diagnostic)
     case deviceLogs([TraceRecord])
     case bytes(UUID, Link, TraceRecord.Kind, Data, Date)
-    case command(RelayCommand)
     case gap(Int)
-    case foreground, clear, retry
+    case foreground, refresh, clearLogs
 }
 
-/// Synchronous side of Mac Link, confined to the runtime. The agent drains its stream independently.
+/// Synchronous side of Mac Link, confined to GlassesRuntime. RelayService drains its stream independently.
 final class MacRelay {
-    private(set) var preferences: RelayPreferences?
+    private(set) var settings: RelaySettings?
     private(set) var generation = UUID()
-    private var control = RelayControl()
     private var recorder: AsyncStream<RelayInput>.Continuation?
     private var dropped = 0
     private var queued = 0
@@ -50,22 +71,22 @@ final class MacRelay {
 
     deinit { recorder?.finish() }
 
-    func configure(_ prefs: RelayPreferences?, state: inout MacState) {
-        preferences = prefs
+    func configure(_ next: RelaySettings?, state: inout MacState) {
+        let keyChanged = settings?.key != next?.key
+        settings = next
         generation = UUID()
-        state.address = prefs?.config.address
-        state.port = prefs?.config.port
-        state.control = prefs?.control == true
-        state.logs = prefs?.logs == true
-        state.error = nil
-        state.status = state.enabled ? .connecting : .off
-        record(.configure(generation, prefs), state: &state)
-    }
-
-    func accept(_ command: RelayCommand, generation: UUID, active: UUID?, mfi: Bool) -> CommandResult {
-        guard generation == self.generation else { return .stale }
-        guard preferences?.control == true else { return .disabled }
-        return control.accept(command, active: active, mfi: mfi)
+        state.paired = next != nil
+        state.port = next?.port ?? RelayProtocol.defaultPort
+        state.control = next?.control == true
+        state.logs = next?.logs == true
+        state.serverError = nil
+        if next == nil || keyChanged {
+            state.logError = nil
+            state.missed = 0
+            dropped = 0
+        }
+        if !state.enabled { state.status = .off }
+        record(.configure(generation, next), state: &state)
     }
 
     func record(_ item: RelayInput, state: inout MacState) {
@@ -86,69 +107,93 @@ final class MacRelay {
         recorder.yield(item)
     }
 
-    func consumed(_ count: Int) { queued -= count }
+    func consumed(_ count: Int) { queued = max(0, queued - count) }
 }
 
 extension GlassesRuntime {
     func startRecorder() {
         let (stream, writer) = AsyncStream<RelayInput>.makeStream()
         macRelay.attach(writer)
-        let agent = RelayAgent(runtime: self)
-        Task { await agent.process(stream) }
+        let service = RelayService(runtime: self)
+        Task { await service.process(stream) }
         do {
             let vault = Keychain()
-            #if DEBUG
-            let file = URL.cachesDirectory.appending(path: "mac-link.json")
-            if FileManager.default.fileExists(atPath: file.path) {
-                try configureMac(try Data(contentsOf: file))
-                try FileManager.default.removeItem(at: file)
-                return
+            if let saved = try? vault.read(.relay, as: RelaySettings.self) {
+                applyMac(saved)
+            } else {
+                // Drop legacy v1 Keychain format cleanly.
+                try? vault.delete(.relay)
+                applyMac(nil)
             }
-            #endif
-            applyMac(try vault.read(.relay, as: RelayPreferences.self))
-        } catch { report("Couldn’t load Mac Link. " + error.localizedDescription) }
+        }
     }
 
     func record(_ item: RelayInput) { macRelay.record(item, state: &state.mac) }
     func consumedRecords(_ count: Int) { macRelay.consumed(count) }
 
-    public func configureMac(_ data: Data) throws {
-        guard data.count <= 4096 else { throw RelayError.invalidPacket }
-        let config = try JSONDecoder().decode(RelayConfig.self, from: data)
-        try saveMac(.init(config: config, control: false, logs: false))
+    public func createMacPairing() throws {
+        let next = try RelaySettings(key: Handshake.random(count: 32))
+        try saveMac(next)
     }
 
-    public func updateMac(address: String, port: UInt16) throws {
-        guard let old = macRelay.preferences else { throw RelayError.invalidKey }
-        let config = try RelayConfig(address: address, port: port, key: old.config.key)
-        try saveMac(.init(config: config, control: false, logs: false))
+    public func pairingFileData() throws -> Data {
+        guard let settings = macRelay.settings else { throw RelayError.notConfigured }
+        let address: String
+        if let current = state.mac.address, TailscaleAddress.isValid(current) {
+            address = current
+        } else {
+            switch TailscaleNetwork.resolve() {
+            case .found(let iface): address = iface.address
+            case .none: throw RelayBindError(message: "Tailscale isn’t connected on this iPhone.")
+            case .ambiguous(let list):
+                let ips = list.map(\.address).joined(separator: ", ")
+                throw RelayBindError(message: "Multiple Tailscale interfaces detected (\(ips)).")
+            }
+        }
+        let pairing = try RelayPairing(address: address, port: settings.port, key: settings.key)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(pairing)
     }
 
     public func allowMac(control: Bool, logs: Bool) throws {
-        guard var prefs = macRelay.preferences else { throw RelayError.invalidKey }
-        prefs.control = control
-        prefs.logs = logs
-        try saveMac(prefs)
+        guard var settings = macRelay.settings else { throw RelayError.notConfigured }
+        settings.control = control
+        settings.logs = logs
+        try saveMac(settings)
     }
 
-    public func forgetMac() throws {
+    public func resetMacLink() throws {
         try Keychain().delete(.relay)
+        cancelPendingRemoteWrite(.stale)
+        logJob?.revokeForwarding()
         applyMac(nil)
     }
 
-    public func retryMac() { record(.retry) }
-    public func clearSentLogs() { record(.clear) }
-
-    private func saveMac(_ prefs: RelayPreferences) throws {
-        try Keychain().save(prefs, for: .relay)
-        applyMac(prefs)
+    public func clearAllLogs() {
+        logJob?.revokeForwarding()
+        state.mac.missed = 0
+        record(.clearLogs)
+        publish()
     }
 
-    @discardableResult func applyMac(_ prefs: RelayPreferences?) -> UUID {
-        if prefs?.continuesLogging(from: macRelay.preferences) != true {
+    public func refreshMacLink() {
+        record(.refresh)
+    }
+
+    private func saveMac(_ settings: RelaySettings) throws {
+        try Keychain().save(settings, for: .relay)
+        applyMac(settings)
+    }
+
+    @discardableResult func applyMac(_ settings: RelaySettings?) -> UUID {
+        if settings?.continuesLogging(from: macRelay.settings) != true {
             logJob?.revokeForwarding()
         }
-        macRelay.configure(prefs, state: &state.mac)
+        if settings?.control != true || settings?.key != macRelay.settings?.key {
+            cancelPendingRemoteWrite(.stale)
+        }
+        macRelay.configure(settings, state: &state.mac)
         notifyMac()
         publish()
         return macRelay.generation
@@ -160,24 +205,104 @@ extension GlassesRuntime {
         record(.glasses(state.connection.ready ? device?.id : nil, connected))
     }
 
-    func performRemote(_ command: RelayCommand, generation: UUID) -> CommandResult {
-        let available: Bool
-        if case .connected = state.accessory { available = true } else { available = false }
-        let result = macRelay.accept(
-            command, generation: generation, active: state.connection.ready ? device?.id : nil, mfi: available)
-        if result == .accepted {
-            record(.command(command))
-            request(.write(command.connection, command.link, command.bytes))
+    func performRemoteSend(
+        id: UUID, link: Link, bytes: Data, expectedGeneration: UUID
+    ) async -> RelayResponse {
+        guard expectedGeneration == macRelay.generation else {
+            return RelayResponse(
+                id: id, result: .error(code: .stale, message: "Mac Link settings changed.", resume: nil))
         }
-        return result
+        guard macRelay.settings?.control == true else {
+            return RelayResponse(
+                id: id,
+                result: .error(code: .disabled, message: "Mac control is turned off on this iPhone.", resume: nil))
+        }
+        guard !bytes.isEmpty, bytes.count <= RelayProtocol.maxSendBytes else {
+            return RelayResponse(
+                id: id,
+                result: .error(
+                    code: .invalid,
+                    message: "Payload must be between 1 and \(RelayProtocol.maxSendBytes) bytes.",
+                    resume: nil))
+        }
+        guard pendingRemoteWrite == nil else {
+            return RelayResponse(
+                id: id,
+                result: .error(code: .busy, message: "Another remote write is already in progress.", resume: nil))
+        }
+        guard state.connection.ready, let connection = device?.id else {
+            return RelayResponse(
+                id: id,
+                result: .error(code: .noGlasses, message: "Glasses aren’t connected.", resume: nil))
+        }
+        if link == .mfi {
+            guard case .connected = state.accessory else {
+                return RelayResponse(
+                    id: id,
+                    result: .error(code: .linkUnavailable, message: "MFi link isn’t available.", resume: nil))
+            }
+        }
+
+        let outcome = await withCheckedContinuation { (continuation: CheckedContinuation<RemoteWriteOutcome, Never>) in
+            let timeout = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                await self?.completeRemoteWrite(id, outcome: .stale)
+            }
+            pendingRemoteWrite = PendingRemoteWrite(
+                id: id, connection: connection, link: link, continuation: continuation, timeout: timeout)
+            request(.remoteWrite(id, connection, link, bytes))
+        }
+
+        switch outcome {
+        case .queued:
+            return RelayResponse(id: id, result: .queued(connection: connection, link: link, bytes: bytes.count))
+        case .noGlasses:
+            return RelayResponse(
+                id: id, result: .error(code: .noGlasses, message: "Glasses disconnected before queueing.", resume: nil))
+        case .linkUnavailable:
+            return RelayResponse(
+                id: id, result: .error(code: .linkUnavailable, message: "\(link.rawValue.uppercased()) link isn’t ready.", resume: nil))
+        case .busy:
+            return RelayResponse(
+                id: id, result: .error(code: .busy, message: "The \(link.rawValue.uppercased()) send queue is full.", resume: nil))
+        case .stale:
+            return RelayResponse(
+                id: id, result: .error(code: .stale, message: "The write was cancelled before queueing.", resume: nil))
+        }
     }
 
-    func updateMacStatus(_ status: MacState.Status, stats: LogStatistics?, issue: String?, generation: UUID) {
+    func completeRemoteWrite(_ id: UUID, outcome: RemoteWriteOutcome) {
+        guard let pending = pendingRemoteWrite, pending.id == id else { return }
+        pendingRemoteWrite = nil
+        pending.timeout.cancel()
+        pending.continuation.resume(returning: outcome)
+    }
+
+    func cancelPendingRemoteWrite(_ outcome: RemoteWriteOutcome, link: Link? = nil) {
+        guard let pending = pendingRemoteWrite else { return }
+        if let link, pending.link != link { return }
+        pendingRemoteWrite = nil
+        pending.timeout.cancel()
+        pending.continuation.resume(returning: outcome)
+    }
+
+    func updateMacStatus(
+        _ status: MacState.Status,
+        address: String?,
+        port: UInt16,
+        stats: LogStatistics?,
+        serverError: String?,
+        logError: String?,
+        generation: UUID
+    ) {
         guard generation == macRelay.generation else { return }
         let previous = state.mac
         state.mac.status = status
+        state.mac.address = address
+        state.mac.port = port
         if let stats { state.mac.stats = stats }
-        state.mac.error = issue
+        state.mac.serverError = serverError
+        state.mac.logError = logError
         if state.mac != previous { publish() }
     }
 }

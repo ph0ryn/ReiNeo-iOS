@@ -54,7 +54,7 @@ struct RunningAppCard: View {
             case .recordings:
                 RecorderControls()
                 if model.state.mac.logs {
-                    Text("Mac Link is also forwarding audio to your Mac.").font(.footnote).foregroundStyle(.orange)
+                    Text("Mac Link is recording audio in communication logs.").font(.footnote).foregroundStyle(.orange)
                 }
             case .teleprompter:
                 if let script = model.state.prompt.script {

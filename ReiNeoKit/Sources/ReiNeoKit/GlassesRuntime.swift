@@ -95,7 +95,16 @@ public actor GlassesRuntime {
     var shortcutSequence: UInt32 = 0
     var networkRequests: [String: ForwardedRequest] = [:]
     var notificationCheck: Task<Void, Never>?
+    struct PendingRemoteWrite {
+        let id: UUID
+        let connection: UUID
+        let link: Link
+        let continuation: CheckedContinuation<RemoteWriteOutcome, Never>
+        let timeout: Task<Void, Never>
+    }
+
     let macRelay = MacRelay()
+    var pendingRemoteWrite: PendingRemoteWrite?
 
     public init() {
         let cloud = RayNeoCloud(vault: Keychain())
@@ -613,7 +622,7 @@ public actor GlassesRuntime {
             if case .bytes(.mfi, _) = input {
                 guard case .connected = state.accessory else { return }
             }
-            if case .bytes(let link, let bytes) = input, state.mac.enabled {
+            if case .bytes(let link, let bytes) = input, state.mac.logs {
                 record(.bytes(id, link, .received, bytes, .now))
             }
             do {
@@ -631,6 +640,7 @@ public actor GlassesRuntime {
         case .accessory(let id, let status):
             guard let device, device.id == id, status != state.accessory else { return }
             if case .connected = state.accessory {
+                cancelPendingRemoteWrite(.linkUnavailable, link: .mfi)
                 device.reset(.mfi)
                 for index in wakes.indices where wakes[index].link == .mfi { wakes[index].link = nil }
                 disconnectSpeech(on: .mfi)
@@ -661,8 +671,10 @@ public actor GlassesRuntime {
             report(issue)
         case .written(let id, let link, let bytes, let receipt):
             guard device?.id == id else { return }
-            if state.mac.enabled { record(.bytes(id, link, .written, bytes, .now)) }
+            if state.mac.logs { record(.bytes(id, link, .written, bytes, .now)) }
             if let receipt, link == .mfi { completeMuseWrite(receipt, on: .mfi) }
+        case .remoteWrite(let request, let outcome):
+            completeRemoteWrite(request, outcome: outcome)
         case .diagnostic(let text):
             log(text)
         }
@@ -867,6 +879,7 @@ public actor GlassesRuntime {
         state.accessory = .disconnected
         state.mfiVerified = false
         if !state.unlinking { state.connection = offlineConnection }
+        cancelPendingRemoteWrite(.noGlasses)
         notifyMac()
     }
 

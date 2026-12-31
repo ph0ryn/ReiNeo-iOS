@@ -299,7 +299,7 @@ final class ReiNeoUITests: XCTestCase {
         app.reveal(collect)
         XCTAssertTrue(collect.waitForExistence(timeout: 3))
         XCTAssertFalse(collect.isEnabled)
-        let delete = app.buttons["Delete Sent Logs"]
+        let delete = app.buttons["Delete All Logs"]
         app.reveal(delete)
         XCTAssertFalse(delete.isEnabled)
     }
@@ -330,7 +330,7 @@ final class ReiNeoUITests: XCTestCase {
         app.reveal(row)
         XCTAssertTrue(row.waitForExistence(timeout: 3))
         row.tap()
-        XCTAssertTrue(app.buttons["import-mac"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["create-mac-pairing"].waitForExistence(timeout: 3))
         XCTAssertFalse(app.switches["mac-control"].exists)
         XCTAssertFalse(app.switches["log-forwarding"].exists)
     }

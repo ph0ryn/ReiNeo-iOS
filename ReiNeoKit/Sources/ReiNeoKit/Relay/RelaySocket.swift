@@ -1,16 +1,19 @@
 import Foundation
 import Network
 import Security
+import Synchronization
 
-/// One reader per TLS stream. Each send is a single length-prefixed Network.framework write.
+/// Length-prefixed TLS-PSK JSON transport for single request/response exchanges.
 package final class RelaySocket: Sendable {
     private let connection: NWConnection
-    private static let maximum = 256 * 1024
+    private static let maximum = RelayProtocol.maxFrameBytes
 
-    package static func parameters(key: Data) -> NWParameters {
+    package static func parameters(
+        key: Data, localEndpoint: NWEndpoint? = nil, interface: NWInterface? = nil
+    ) -> NWParameters {
         let options = NWProtocolTLS.Options()
         let security = options.securityProtocolOptions
-        let identity = Data("dev.ph0ryn.ReiNeo.mac/1".utf8)
+        let identity = Data(RelayProtocol.pskIdentity.utf8)
         let secret = key.withUnsafeBytes { DispatchData(bytes: $0) }
         let label = identity.withUnsafeBytes { DispatchData(bytes: $0) }
         sec_protocol_options_add_pre_shared_key(security, secret as __DispatchData, label as __DispatchData)
@@ -20,16 +23,15 @@ package final class RelaySocket: Sendable {
         let tcp = NWProtocolTCP.Options()
         tcp.connectionTimeout = 10
         tcp.noDelay = true
-        tcp.enableKeepalive = true
-        tcp.keepaliveIdle = 30
-        return NWParameters(tls: options, tcp: tcp)
+        let params = NWParameters(tls: options, tcp: tcp)
+        if let localEndpoint { params.requiredLocalEndpoint = localEndpoint }
+        if let interface { params.requiredInterface = interface }
+        return params
     }
 
-    convenience init(config: RelayConfig) {
-        self.init(
-            NWConnection(
-                host: .init(config.address), port: .init(rawValue: config.port)!,
-                using: Self.parameters(key: config.key)))
+    package convenience init(pairing: RelayPairing) throws {
+        guard let port = NWEndpoint.Port(rawValue: pairing.port) else { throw RelayError.invalidPort }
+        self.init(NWConnection(host: .init(pairing.address), port: port, using: Self.parameters(key: pairing.key)))
     }
 
     package init(_ connection: NWConnection) {
@@ -43,11 +45,16 @@ package final class RelaySocket: Sendable {
         connection.start(queue: .global(qos: .utility))
     }
 
+    package var remoteEndpoint: NWEndpoint { connection.endpoint }
+    package var currentPath: NWPath? { connection.currentPath }
+
     package func cancel() { connection.cancel() }
 
-    package func send(_ message: RelayMessage) async throws {
-        let body = try JSONEncoder().encode(message)
-        guard body.count <= Self.maximum else { throw RelayError.invalidPacket }
+    package func send<Message: Encodable>(_ message: Message) async throws {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        let body = try encoder.encode(message)
+        guard (1...Self.maximum).contains(body.count) else { throw RelayError.invalidPacket }
         var length = UInt32(body.count).bigEndian
         var data = withUnsafeBytes(of: &length) { Data($0) }
         data.append(body)
@@ -64,15 +71,45 @@ package final class RelaySocket: Sendable {
         }
     }
 
-    package func receive() async throws -> RelayMessage {
+    package func receive<Message: Decodable>(_ type: Message.Type = Message.self) async throws -> Message {
         try await withTaskCancellationHandler {
             let header = try await readExactly(4)
             let total = header.reduce(0) { ($0 << 8) | Int($1) }
             guard (1...Self.maximum).contains(total) else { throw RelayError.invalidPacket }
             let body = try await readExactly(total)
-            return try JSONDecoder().decode(RelayMessage.self, from: body)
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .millisecondsSince1970
+            return try decoder.decode(Message.self, from: body)
         } onCancel: {
             self.cancel()
+        }
+    }
+
+    package func withTimeout<T: Sendable>(
+        _ duration: Duration, operation: @Sendable () async throws -> T
+    ) async throws -> T {
+        let expired = Mutex(false)
+        let timer = Task {
+            try await Task.sleep(for: duration)
+            expired.withLock { $0 = true }
+            self.cancel()
+        }
+        defer { timer.cancel() }
+        do {
+            return try await operation()
+        } catch {
+            if expired.withLock({ $0 }) { throw RelayError.timeout }
+            throw error
+        }
+    }
+
+    package func sendAndReceive(
+        _ request: RelayRequest, timeout: Duration = .seconds(15)
+    ) async throws -> RelayResponse {
+        defer { self.cancel() }
+        return try await withTimeout(timeout) {
+            try await self.send(request)
+            return try await self.receive(RelayResponse.self)
         }
     }
 

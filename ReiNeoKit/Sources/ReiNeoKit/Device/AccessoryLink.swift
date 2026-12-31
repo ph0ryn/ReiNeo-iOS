@@ -229,5 +229,21 @@ final class AccessoryLink: NSObject {
         }
         streams.write(data, receipt: receipt)
     }
+
+    func remoteWrite(_ data: Data, id: UUID, request: UUID) {
+        guard let target, target.id == id else {
+            events.yield(.remoteWrite(request, .noGlasses))
+            return
+        }
+        guard let streams else {
+            events.yield(.remoteWrite(request, .linkUnavailable))
+            return
+        }
+        switch streams.tryWrite(data) {
+        case .queued: events.yield(.remoteWrite(request, .queued))
+        case .notOpen: events.yield(.remoteWrite(request, .linkUnavailable))
+        case .full: events.yield(.remoteWrite(request, .busy))
+        }
+    }
 }
 #endif

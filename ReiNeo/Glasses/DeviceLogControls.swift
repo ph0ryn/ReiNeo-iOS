@@ -46,11 +46,11 @@ struct DeviceLogControls: View {
         } footer: {
             if model.state.mac.logs {
                 Text(
-                    "Keep Forward Logs on for the same Mac throughout the download. Logs may include credentials."
+                    "Keep Share Logs on throughout the download to save diagnostics in communication logs. Logs may include credentials."
                 )
             } else {
                 Text(
-                    "ReiNeo checks the diagnostic file and discards it. To save logs, turn on Forward Logs before collecting."
+                    "ReiNeo checks the diagnostic file and discards it. To save logs, turn on Share Logs before collecting."
                 )
             }
         }

@@ -49,7 +49,7 @@ struct RecordingsView: View {
                     if let reason = model.state.recordingControls.blocker { Text(reason) }
                     Text("Audio is saved on this iPhone. Ask for permission before you record someone.")
                     if model.state.mac.logs {
-                        Text("Mac Link is also forwarding audio to your Mac.").foregroundStyle(.orange)
+                        Text("Mac Link is recording audio in communication logs.").foregroundStyle(.orange)
                     }
                 }
             }

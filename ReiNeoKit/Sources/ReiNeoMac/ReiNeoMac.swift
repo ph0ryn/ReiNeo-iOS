@@ -1,265 +1,332 @@
-#if os(macOS)
 import Darwin
 import Foundation
 import Network
 import ReiNeoKit
 
-private func printLine(_ line: String, to handle: FileHandle = .standardOutput) {
-    handle.write(Data((line + "\n").utf8))
+enum ExitCode: Int32 {
+    case ok = 0
+    case usage = 2
+    case transport = 3
+    case rejected = 4
+    case unknown = 5
+    case cursor = 6
 }
 
-private struct ConsoleError: LocalizedError {
+struct CLIErrorOutput: Encodable {
+    let ok = false
+    let code: String
     let message: String
-    var errorDescription: String? { message }
-    init(_ message: String) { self.message = message }
 }
 
-private actor Server {
-    private let archive: MacArchive
-    private let live: Bool
-    private var current: RelaySocket?
-    private var status: RelayStatus?
-    private var received = 0
+struct PairOutput: Encodable {
+    let ok = true
+    let action = "pair"
+    let address: String
+    let port: UInt16
+}
 
-    init(file: URL, live: Bool) throws {
-        archive = try MacArchive(file: file)
-        self.live = live
-    }
+struct UnpairOutput: Encodable {
+    let ok = true
+    let action = "unpair"
+    let removed: Bool
+}
 
-    func serve(_ connection: NWConnection) async {
-        let socket = RelaySocket(connection)
-        let deadline = Task {
-            do { try await Task.sleep(for: .seconds(12)) } catch { return }
-            socket.cancel()
-        }
-        defer {
-            deadline.cancel()
-            socket.cancel()
-            if current === socket {
-                current = nil
-                status = nil
-                printLine("iPhone disconnected. Stored \(received) records.")
-            }
-        }
-        do {
-            guard case .hello(let hello) = try await socket.receive(), hello.version == 1 else {
-                throw RelayError.incompatible
-            }
-            deadline.cancel()
-            current?.cancel()
-            current = socket
-            status = hello
-            showStatus()
-            try await socket.send(.pong(0))
-            while current === socket {
-                let message = try await socket.receive()
-                guard current === socket else { return }
-                switch message {
-                case .hello(let state):
-                    guard state.version == 1 else { throw RelayError.incompatible }
-                    if state != status {
-                        status = state
-                        showStatus()
-                    }
-                case .record(let item) where status?.logs == true:
-                    try archive.receive(item)
-                    received += 1
-                    try await socket.send(.receipt(item.id))
-                    if live { try display(item) }
-                case .reply(let id, let item) where status?.control == true:
-                    printLine("Reply \(id.uuidString)")
-                    try display(item)
-                case .result(let id, let result):
-                    printLine("Command \(id.uuidString) \(result.rawValue)")
-                case .ping(let id): try await socket.send(.pong(id))
-                case .pong: break
-                default: throw RelayError.invalidPacket
-                }
-            }
-        } catch {
-            if current === socket, let failure = error as? LocalizedError {
-                printLine(failure.errorDescription ?? "Mac Link stopped.", to: .standardError)
-            }
-        }
-    }
-
-    private func showStatus() {
-        guard let status else {
-            printLine("No iPhone connected.")
-            return
-        }
-        let device = status.connection == nil ? "offline" : "online"
-        printLine(
-            "iPhone connected. Glasses \(device), MFi \(status.mfi), control \(status.control), logs \(status.logs)."
-        )
-    }
-
-    private func display(_ record: TraceRecord) throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        encoder.dateEncodingStrategy = .iso8601
-        printLine(String(decoding: try encoder.encode(record), as: UTF8.self))
-    }
-
-    func interpret(_ line: String) async {
-        let fields = line.split(whereSeparator: \.isWhitespace)
-        guard let first = fields.first?.lowercased() else { return }
-        if first == "state" {
-            showStatus()
-            return
-        }
-        if first == "help" {
-            printLine(ReiNeoMac.commands)
-            return
-        }
-        guard let socket = current, let status, let connection = status.connection, status.control else {
-            printLine("Not sent. Connect the glasses and enable Mac control.", to: .standardError)
-            return
-        }
-        do {
-            let link: Link
-            let bytes: Data
-            switch first {
-            case "status" where fields.count == 1:
-                link = .ble
-                bytes = try RelayCommand.status()
-            case "ble", "mfi":
-                link = first == "ble" ? .ble : .mfi
-                bytes = try Self.hex(fields.dropFirst().joined())
-            case "frame" where fields.count >= 4:
-                guard
-                    let target = Link.allCases.first(where: { $0.rawValue.lowercased() == fields[1].lowercased() }),
-                    let bus = UInt8(fields[2])
-                else { throw RelayError.invalidPacket }
-                link = target
-                bytes = try RelayCommand.packet(
-                    bus: bus, payload: Self.hex(fields.dropFirst(3).joined()),
-                    number: .random(in: 32768...65535))
-            default: throw ConsoleError(ReiNeoMac.commands)
-            }
-            guard link != .mfi || status.mfi else { throw ConsoleError("The MFi stream is closed.") }
-            let action = RelayCommand(connection: connection, link: link, bytes: bytes)
-            try await socket.send(.write(action))
-        } catch { printLine("Not sent. " + error.localizedDescription, to: .standardError) }
-    }
-
-    private static func hex(_ input: String) throws -> Data {
-        guard !input.isEmpty, input.utf8.count <= 262144, input.utf8.count.isMultiple(of: 2),
-            input.allSatisfy(\.isHexDigit)
-        else { throw RelayError.invalidPacket }
-        var data = Data()
-        var index = input.startIndex
-        while index < input.endIndex {
-            let end = input.index(index, offsetBy: 2)
-            guard let value = UInt8(input[index..<end], radix: 16) else { throw RelayError.invalidPacket }
-            data.append(value)
-            index = end
-        }
-        return data
-    }
+struct CLIProblem: Error {
+    let exitCode: ExitCode
+    let code: String
+    let message: String
 }
 
 @main
-enum ReiNeoMac {
-    static let commands = """
-        state                    Show relay permissions and connected links.
-        status                   Request a fresh general status report on BLE.
-        ble HEX | mfi HEX        Send exact hexadecimal bytes over one link.
-        frame BLE|MFi BUS HEX    Wrap payload bytes in a CoreConnect frame on decimal BUS.
-        quit                     Close the listener.
-        """
-
-    static let help = """
-        reineo-mac setup TAILSCALE_IPV4 [PORT]
-        reineo-mac serve [--live]
-        reineo-mac export
-        reineo-mac frames [BUS]
-
-        setup creates a private mac-link.json. Import it on your iPhone.
-        serve reads commands from standard input. --live also prints log contents.
-        export emits the archive as one JSON object per line, with Base64 byte ranges.
-        frames checks and joins each frame, optionally filtering by decimal BUS.
-        It prints only metadata, including lengths, message types and acknowledgment flags.
-        Set REINEO_MAC_HOME to choose a dedicated private directory.
-
-        \(commands)
-        """
-
+struct ReiNeoMac {
     static func main() async {
-        do { try await run() } catch {
-            printLine("Mac Link: " + error.localizedDescription, to: .standardError)
-            exit(EXIT_FAILURE)
-        }
-    }
-
-    private static func run() async throws {
         umask(0o077)
         let args = Array(CommandLine.arguments.dropFirst())
+        let code = await run(args: args)
+        Darwin.exit(code.rawValue)
+    }
+
+    static func run(args: [String]) async -> ExitCode {
+        guard let command = args.first else {
+            fputs(usage, stderr)
+            return .usage
+        }
+        if command == "-h" || command == "--help" || command == "help" {
+            fputs(usage, stderr)
+            return .ok
+        }
+
         let home =
-            ProcessInfo.processInfo.environment["REINEO_MAC_HOME"].map {
-                URL(fileURLWithPath: $0, isDirectory: true)
-            }
+            ProcessInfo.processInfo.environment["REINEO_MAC_HOME"].map { URL(fileURLWithPath: $0, isDirectory: true) }
             ?? URL.applicationSupportDirectory.appending(path: "ReiNeo/MacLink", directoryHint: .isDirectory)
-        let config = home.appending(path: "mac-link.json")
-        let file = home.appending(path: "received.sqlite")
-        switch args.first {
-        case "setup" where args.count == 2 || args.count == 3:
-            guard let port: UInt16 = args.count == 3 ? UInt16(args[2]) : 33967 else { throw RelayError.invalidPort }
-            let settings = try RelayConfig.generate(address: args[1], port: port)
-            try FileManager.default.createDirectory(
-                at: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            try JSONEncoder().encode(settings).write(to: config, options: .withoutOverwriting)
-            printLine("Saved private pairing file at \(config.path).")
-        case "export" where args.count == 1, "frames" where args.count == 1 || args.count == 2:
-            let bus = args.count == 2 ? UInt8(args[1]) : nil
-            guard args.count == 1 || bus != nil else {
-                throw ConsoleError("Use a decimal bus number from 0 to 255.")
-            }
-            guard FileManager.default.fileExists(atPath: file.path) else {
-                throw ConsoleError("No archive exists yet.")
-            }
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .millisecondsSince1970
-            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-            func emit(_ item: some Encodable) throws {
-                printLine(String(decoding: try encoder.encode(item), as: UTF8.self))
-            }
-            let archive = try MacArchive(file: file)
-            if args.first == "frames" {
-                try archive.enumerateFrames(bus: bus, emit)
-            } else {
-                try archive.enumerate(emit)
-            }
-        case "serve" where args.count == 1 || args == ["serve", "--live"]:
-            let settings = try JSONDecoder().decode(RelayConfig.self, from: Data(contentsOf: config))
-            let params = RelaySocket.parameters(key: settings.key)
-            params.requiredLocalEndpoint = .hostPort(
-                host: .init(settings.address), port: .init(rawValue: settings.port)!)
-            params.allowLocalEndpointReuse = true
-            let listener = try NWListener(using: params)
-            let server = try Server(file: file, live: args.contains("--live"))
-            let (events, writer) = AsyncThrowingStream<String, Error>.makeStream()
-            listener.newConnectionHandler = { connection in Task { await server.serve(connection) } }
-            listener.stateUpdateHandler = { state in
-                switch state {
-                case .ready: printLine("Listening on Tailscale port \(settings.port). Type help for commands.")
-                case .failed(let error): writer.finish(throwing: error)
-                case .cancelled: writer.finish()
-                default: break
+        let pairingFile = home.appending(path: "pairing.json")
+
+        do {
+            switch command {
+            case "pair":
+                return try runPair(args: Array(args.dropFirst()), home: home, destination: pairingFile)
+            case "unpair":
+                guard args.count == 1 else {
+                    throw CLIProblem(exitCode: .usage, code: "invalid_args", message: "Usage: reineo-mac unpair")
                 }
+                return try runUnpair(file: pairingFile)
+            case "send":
+                return try await runSend(args: Array(args.dropFirst()), pairingFile: pairingFile)
+            case "logs":
+                return try await runLogs(args: Array(args.dropFirst()), pairingFile: pairingFile)
+            default:
+                throw CLIProblem(exitCode: .usage, code: "unknown_command", message: "Unknown command: \(command)")
             }
-            listener.start(queue: .global())
-            defer { listener.cancel() }
-            DispatchQueue.global().async {
-                while let line = readLine() { writer.yield(line) }
-            }
-            for try await line in events {
-                if line == "quit" { return }
-                await server.interpret(line)
-            }
-        case nil, "help", "-h", "--help": printLine(help)
-        default: throw ConsoleError(help)
+        } catch let problem as CLIProblem {
+            emitJSON(CLIErrorOutput(code: problem.code, message: problem.message))
+            return problem.exitCode
+        } catch {
+            emitJSON(CLIErrorOutput(code: "error", message: error.localizedDescription))
+            return .transport
         }
     }
+
+    private static func runPair(args: [String], home: URL, destination: URL) throws -> ExitCode {
+        guard args.count == 1 else {
+            throw CLIProblem(exitCode: .usage, code: "invalid_args", message: "Usage: reineo-mac pair <file|->")
+        }
+        let raw: Data
+        if args[0] == "-" {
+            raw = FileHandle.standardInput.readDataToEndOfFile()
+        } else {
+            let source = URL(fileURLWithPath: args[0])
+            do {
+                raw = try Data(contentsOf: source)
+            } catch {
+                throw CLIProblem(exitCode: .usage, code: "read_failed", message: "Couldn’t read \(args[0]): \(error.localizedDescription)")
+            }
+        }
+        guard raw.count <= 4096 else {
+            throw CLIProblem(exitCode: .usage, code: "invalid_pairing", message: "Pairing file exceeds 4,096 bytes.")
+        }
+        let pairing: RelayPairing
+        do {
+            pairing = try JSONDecoder().decode(RelayPairing.self, from: raw)
+        } catch {
+            throw CLIProblem(exitCode: .usage, code: "invalid_pairing", message: error.localizedDescription)
+        }
+
+        try FileManager.default.createDirectory(
+            at: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let encoded = try encoder.encode(pairing)
+        try encoded.write(to: destination, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
+        emitJSON(PairOutput(address: pairing.address, port: pairing.port))
+        return .ok
+    }
+
+    private static func runUnpair(file: URL) throws -> ExitCode {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: file.path) {
+            try fm.removeItem(at: file)
+            emitJSON(UnpairOutput(removed: true))
+        } else {
+            emitJSON(UnpairOutput(removed: false))
+        }
+        return .ok
+    }
+
+    private static func runSend(args: [String], pairingFile: URL) async throws -> ExitCode {
+        guard args.count == 2 else {
+            throw CLIProblem(
+                exitCode: .usage, code: "invalid_args", message: "Usage: reineo-mac send <ble|mfi> <HEX|--stdin>")
+        }
+        guard let link = Link(rawValue: args[0].lowercased()) else {
+            throw CLIProblem(exitCode: .usage, code: "invalid_link", message: "Link must be ble or mfi.")
+        }
+        let bytes: Data
+        if args[1] == "--stdin" {
+            bytes = FileHandle.standardInput.readDataToEndOfFile()
+        } else {
+            guard let decoded = decodeHex(args[1]) else {
+                throw CLIProblem(exitCode: .usage, code: "invalid_hex", message: "Payload must be valid hexadecimal.")
+            }
+            bytes = decoded
+        }
+        guard !bytes.isEmpty, bytes.count <= RelayProtocol.maxSendBytes else {
+            throw CLIProblem(
+                exitCode: .usage, code: "invalid_payload",
+                message: "Payload must be between 1 and \(RelayProtocol.maxSendBytes) bytes.")
+        }
+
+        let pairing = try loadPairing(from: pairingFile)
+        let request = RelayRequest(op: .send(link: link, bytes: bytes))
+        let socket = try RelaySocket(pairing: pairing)
+        defer { socket.cancel() }
+
+        do {
+            try await socket.withTimeout(.seconds(15)) {
+                try await socket.send(request)
+            }
+        } catch {
+            throw CLIProblem(
+                exitCode: .transport, code: "connection_failed",
+                message: "Couldn’t send request to iPhone: \(error.localizedDescription)")
+        }
+
+        let response: RelayResponse
+        do {
+            response = try await socket.withTimeout(.seconds(15)) {
+                try await socket.receive(RelayResponse.self)
+            }
+        } catch {
+            throw CLIProblem(
+                exitCode: .unknown, code: "outcome_unknown",
+                message: "Lost connection after sending request; iPhone may have queued the bytes (\(error.localizedDescription)).")
+        }
+
+        emitJSON(response)
+        return exitCode(for: response)
+    }
+
+    private static func runLogs(args: [String], pairingFile: URL) async throws -> ExitCode {
+        var now = false
+        var follow = false
+        var afterCursor: LogCursor?
+        var limit: Int?
+
+        var index = 0
+        while index < args.count {
+            let arg = args[index]
+            switch arg {
+            case "--now":
+                now = true
+                index += 1
+            case "--follow":
+                follow = true
+                index += 1
+            case "--after":
+                guard index + 1 < args.count, let parsed = LogCursor(parsing: args[index + 1]) else {
+                    throw CLIProblem(
+                        exitCode: .usage, code: "invalid_cursor",
+                        message: "Provide --after as <GENERATION_UUID>:<SEQUENCE>.")
+                }
+                afterCursor = parsed
+                index += 2
+            case "--limit":
+                guard index + 1 < args.count, let value = Int(args[index + 1]),
+                    (1...RelayProtocol.maxLogLimit).contains(value)
+                else {
+                    throw CLIProblem(
+                        exitCode: .usage, code: "invalid_limit",
+                        message: "Limit must be between 1 and \(RelayProtocol.maxLogLimit).")
+                }
+                limit = value
+                index += 2
+            default:
+                throw CLIProblem(exitCode: .usage, code: "invalid_args", message: "Unknown option: \(arg)")
+            }
+        }
+
+        if now && afterCursor != nil {
+            throw CLIProblem(exitCode: .usage, code: "invalid_args", message: "Choose either --now or --after.")
+        }
+
+        let pairing = try loadPairing(from: pairingFile)
+        var after: LogsAfter = now ? .now : afterCursor.map(LogsAfter.cursor) ?? .oldest
+
+        if !follow {
+            let response = try await fetchLogs(pairing: pairing, after: after, limit: limit)
+            emitJSON(response)
+            return exitCode(for: response)
+        }
+
+        var printedInitial = false
+        while true {
+            let response = try await fetchLogs(pairing: pairing, after: after, limit: limit)
+            switch response.result {
+            case .logs(let page):
+                if !page.records.isEmpty || !printedInitial {
+                    emitJSON(response)
+                    printedInitial = true
+                }
+                after = .cursor(page.next)
+                if !page.hasMore {
+                    try await Task.sleep(for: .milliseconds(500))
+                }
+            case .error, .queued:
+                emitJSON(response)
+                return exitCode(for: response)
+            }
+        }
+    }
+
+    private static func fetchLogs(pairing: RelayPairing, after: LogsAfter, limit: Int?) async throws -> RelayResponse {
+        let request = RelayRequest(op: .logs(after: after, limit: limit))
+        let socket = try RelaySocket(pairing: pairing)
+        do {
+            return try await socket.sendAndReceive(request, timeout: .seconds(15))
+        } catch {
+            throw CLIProblem(
+                exitCode: .transport, code: "connection_failed",
+                message: "Couldn’t reach iPhone: \(error.localizedDescription)")
+        }
+    }
+
+    private static func loadPairing(from file: URL) throws -> RelayPairing {
+        guard FileManager.default.fileExists(atPath: file.path) else {
+            throw CLIProblem(
+                exitCode: .usage, code: "not_paired",
+                message: "No pairing found at \(file.path). Run `reineo-mac pair <file>` first.")
+        }
+        do {
+            return try JSONDecoder().decode(RelayPairing.self, from: Data(contentsOf: file))
+        } catch {
+            throw CLIProblem(exitCode: .usage, code: "invalid_pairing", message: error.localizedDescription)
+        }
+    }
+
+    private static func exitCode(for response: RelayResponse) -> ExitCode {
+        switch response.result {
+        case .queued, .logs:
+            return .ok
+        case .error(let code, _, _):
+            switch code {
+            case .cursorExpired, .cursorReset: return .cursor
+            default: return .rejected
+            }
+        }
+    }
+
+    private static func decodeHex(_ raw: String) -> Data? {
+        let cleaned = raw.filter { !$0.isWhitespace }
+        guard !cleaned.isEmpty, cleaned.count.isMultiple(of: 2) else { return nil }
+        var bytes = Data(capacity: cleaned.count / 2)
+        var index = cleaned.startIndex
+        while index < cleaned.endIndex {
+            let next = cleaned.index(index, offsetBy: 2)
+            guard let byte = UInt8(cleaned[index..<next], radix: 16) else { return nil }
+            bytes.append(byte)
+            index = next
+        }
+        return bytes
+    }
+
+    private static func emitJSON<T: Encodable>(_ value: T) {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(value),
+            var line = String(data: data, encoding: .utf8)
+        else { return }
+        line.append("\n")
+        fputs(line, stdout)
+        fflush(stdout)
+    }
+
+    private static let usage = """
+        reineo-mac pair <file|->
+        reineo-mac unpair
+        reineo-mac send <ble|mfi> <HEX|--stdin>
+        reineo-mac logs --now
+        reineo-mac logs [--after <GENERATION_UUID>:<SEQUENCE>] [--limit <N>] [--follow]
+
+        """
 }
-#endif

@@ -46,11 +46,6 @@ struct TraceCapture {
     private mutating func consume(_ length: Int, frame: Frame? = nil, reason: String?) -> [TraceRecord] {
         var left = length
         let frameID = frame == nil ? nil : UUID()
-        let media = frame.map { message in
-            if message.bus == 28 { return true }
-            guard [13, 14, 19, 20, 23, 27, 29].contains(message.bus) else { return false }
-            return (try? Message(decoding: message.payload).data.isEmpty) != true
-        }
         var records: [TraceRecord] = []
         while left > 0 {
             let part = pending[0]
@@ -61,7 +56,7 @@ struct TraceCapture {
                 kind: reason == nil ? direction : .omitted, link: link, bytes: data, text: reason,
                 chunk: part.id, frame: frameID, offset: part.consumed, size: size, bus: frame?.bus,
                 sequence: frame?.number,
-                acknowledgment: frame?.isAck, media: media)
+                acknowledgment: frame?.isAck)
             records.append(record)
             pending[0].consumed += size
             left -= size

@@ -44,58 +44,96 @@ struct MacRuntimeTests {
         #expect(events.suffix(3) == ["gap 2", "disconnected", "data"])
     }
 
-    @Test func aSplitReplyDoesNotIncludeAnAdjacentPushFromTheSameBus() throws {
-        let id = UUID()
-        var window = ReplyWindow()
-        let request = RelayCommand(connection: id, link: .ble, bytes: try RelayCommand.status())
-        window.open(request)
-        var stream = TraceCapture(connection: id, link: .ble, direction: .received)
-        let reply = try Frame(number: 4, bus: 15, payload: GlassesSettingsTests().status.encoded).encode()
-        let push = try Frame(number: 5, bus: 15, payload: Message(type: 9, text: "{}").encoded).encode()
-        #expect(window.replies(to: stream.append(reply.prefix(4))).isEmpty)
-        let batch = window.replies(to: stream.append(Data(reply.dropFirst(4)) + push))
-        let bytes = batch.compactMap { message -> Data? in
-            if case .reply(request.id, let record) = message { return record.bytes }
-            return nil
-        }
-        #expect(bytes.count == 2)
-        #expect(bytes.reduce(Data(), +) == reply)
-    }
-
-    @Test func remoteControlAndLoggingRequireIndependentPermission() async throws {
+    @Test func remoteSendRequiresControlPermissionAndQueuesOnActualLink() async throws {
         let glasses = ConnectedGlasses()
         try await glasses.connect()
-        let config = try RelayConfig(address: "100.82.7.8", port: 34938, key: Data(0..<32))
-        let command = RelayCommand(connection: glasses.id, link: .ble, bytes: try RelayCommand.status())
         let runtime = glasses.runtime
-        let logOnly = await runtime.applyMac(.init(config: config, control: false, logs: true))
-        #expect(await runtime.performRemote(command, generation: logOnly) == .disabled)
-        let interactive = await runtime.applyMac(.init(config: config, control: true, logs: false))
-        let state = await runtime.state.mac
-        #expect(state.control && !state.logs)
-        #expect(await runtime.performRemote(command, generation: logOnly) == .stale)
-        #expect(await runtime.performRemote(command, generation: interactive) == .accepted)
-        #expect(await runtime.performRemote(command, generation: interactive) == .duplicate)
+        let key = Data(0..<32)
+
+        let logOnly = await runtime.applyMac(try RelaySettings(key: key, control: false, logs: true))
+        let denied = await runtime.performRemoteSend(
+            id: UUID(), link: .ble, bytes: Data([1, 2, 3]), expectedGeneration: logOnly)
+        guard case .error(.disabled, _, _) = denied.result else {
+            Issue.record("Expected disabled, got \(denied)")
+            return
+        }
+
+        let controlOnly = await runtime.applyMac(try RelaySettings(key: key, control: true, logs: false))
+        let stale = await runtime.performRemoteSend(
+            id: UUID(), link: .ble, bytes: Data([1, 2, 3]), expectedGeneration: logOnly)
+        guard case .error(.stale, _, _) = stale.result else {
+            Issue.record("Expected stale, got \(stale)")
+            return
+        }
+
+        let mfiMissing = await runtime.performRemoteSend(
+            id: UUID(), link: .mfi, bytes: Data([1, 2, 3]), expectedGeneration: controlOnly)
+        guard case .error(.linkUnavailable, _, _) = mfiMissing.result else {
+            Issue.record("Expected link_unavailable, got \(mfiMissing)")
+            return
+        }
+
+        // Simulate controller receiving `.remoteWrite` and confirming `.queued`
+        let reqID = UUID()
+        let responder = Task {
+            for await command in runtime.output {
+                if case .remoteWrite(let id, let conn, let link, let data) = command {
+                    #expect(id == reqID)
+                    #expect(conn == glasses.id)
+                    #expect(link == .ble)
+                    #expect(data == Data([0xaa, 0xbb]))
+                    await runtime.handle(.remoteWrite(id, .queued))
+                    break
+                }
+            }
+        }
+        let queued = await runtime.performRemoteSend(
+            id: reqID, link: .ble, bytes: Data([0xaa, 0xbb]), expectedGeneration: controlOnly)
+        await responder.value
+        #expect(queued.result == .queued(connection: glasses.id, link: .ble, bytes: 2))
+
         await runtime.handle(.closed(glasses.id, "test"))
-        #expect(await runtime.performRemote(command, generation: interactive) == .stale)
+        let disconnected = await runtime.performRemoteSend(
+            id: UUID(), link: .ble, bytes: Data([1]), expectedGeneration: controlOnly)
+        guard case .error(.noGlasses, _, _) = disconnected.result else {
+            Issue.record("Expected no_glasses, got \(disconnected)")
+            return
+        }
     }
 
-    @Test func aLiveReplyIsLimitedToTheRequestedBusAndDoesNotExposeVoice() throws {
-        let id = UUID()
-        let request = RelayCommand(connection: id, link: .ble, bytes: try RelayCommand.status())
-        var window = ReplyWindow()
-        window.open(request)
-        var stream = TraceCapture(connection: id, link: .ble, direction: .received)
-        let other = try Frame(number: 3, bus: 19, payload: Message(type: 14, data: Data([1])).encoded).encode()
-        #expect(window.replies(to: stream.append(other)).isEmpty)
-        let response = try Frame(number: 7, bus: 15, payload: GlassesSettingsTests().status.encoded).encode()
-        let a = window.replies(to: stream.append(response))
-        #expect(a.count == 1)
-        #expect(window.replies(to: stream.append(response)).isEmpty)
-        let voice = RelayCommand(
-            connection: id, link: .ble,
-            bytes: try RelayCommand.packet(bus: 19, payload: Message(type: 1).encoded, number: 2))
-        window.open(voice)
-        #expect(window.replies(to: stream.append(other)).isEmpty)
+    @Test func concurrentRemoteSendReturnsBusyWithoutDroppingFirstRequest() async throws {
+        let glasses = ConnectedGlasses()
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        let gen = await runtime.applyMac(try RelaySettings(key: Data(0..<32), control: true, logs: false))
+
+        let firstID = UUID()
+        let (sawFirst, notifyFirst) = AsyncStream<Void>.makeStream()
+        let watcher = Task {
+            for await command in runtime.output {
+                if case .remoteWrite(let id, _, _, _) = command, id == firstID {
+                    notifyFirst.yield()
+                    notifyFirst.finish()
+                    break
+                }
+            }
+        }
+
+        async let firstResult = runtime.performRemoteSend(
+            id: firstID, link: .ble, bytes: Data([1, 2]), expectedGeneration: gen)
+
+        var iterator = sawFirst.makeAsyncIterator()
+        _ = await iterator.next()
+        await watcher.value
+
+        let secondResult = await runtime.performRemoteSend(
+            id: UUID(), link: .ble, bytes: Data([3, 4]), expectedGeneration: gen)
+        guard case .error(.busy, _, _) = secondResult.result else {
+            Issue.record("Expected busy, got \(secondResult)")
+            return
+        }
+
+        await runtime.handle(.remoteWrite(firstID, .queued))
+        #expect(await firstResult.result == .queued(connection: glasses.id, link: .ble, bytes: 2))
     }
 }

@@ -2,19 +2,26 @@ import Foundation
 import SQLite3
 
 public struct LogStatistics: Equatable, Sendable {
-    public internal(set) var pending = 0
-    public internal(set) var sent = 0
+    public internal(set) var count = 0
     public internal(set) var omitted = 0
     public internal(set) var bytes: Int64 = 0
-    public internal(set) var sentBytes: Int64 = 0
-    public var pendingBytes: Int64 { bytes - sentBytes }
+    public internal(set) var evictedThrough: Int64 = 0
+    public internal(set) var dropped = 0
 }
 
-/// Owned by the recorder actor, never by the Bluetooth or view event loop.
+enum JournalRead: Equatable, Sendable {
+    case page(LogsPage)
+    case expired(resume: LogCursor)
+    case reset(resume: LogCursor)
+    case invalid(String)
+}
+
+/// Owned by the relay service actor, never by the Bluetooth or view event loop.
 final class TraceJournal {
     private let db: OpaquePointer
-    // The iPhone recorder is the only writer. Avoid rescanning audio history on every receipt.
-    private var totals: LogStatistics?
+    private let retentionBytes: Int64
+    private let maxRecordBytes: Int
+    private var cached: LogStatistics?
     private let copy = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
     struct Failure: LocalizedError {
@@ -25,7 +32,13 @@ final class TraceJournal {
         }
     }
 
-    init(file: URL) throws {
+    init(
+        file: URL,
+        retentionBytes: Int64 = RelayProtocol.defaultRetentionBytes,
+        maxRecordBytes: Int = RelayProtocol.maxPageBytes
+    ) throws {
+        self.retentionBytes = max(retentionBytes, Int64(maxRecordBytes))
+        self.maxRecordBytes = maxRecordBytes
         var folder = file.deletingLastPathComponent()
         try FileManager.default.createDirectory(
             at: folder, withIntermediateDirectories: true,
@@ -52,28 +65,41 @@ final class TraceJournal {
             PRAGMA journal_mode=WAL;
             PRAGMA synchronous=NORMAL;
             PRAGMA secure_delete=ON;
+            CREATE TABLE IF NOT EXISTS meta(
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                generation TEXT NOT NULL,
+                evicted_through INTEGER NOT NULL DEFAULT 0,
+                dropped INTEGER NOT NULL DEFAULT 0
+            );
             CREATE TABLE IF NOT EXISTS trace(
-                sequence INTEGER PRIMARY KEY,
+                sequence INTEGER PRIMARY KEY AUTOINCREMENT,
                 id TEXT NOT NULL UNIQUE,
                 record BLOB NOT NULL,
-                omitted INTEGER NOT NULL,
-                sent INTEGER NOT NULL DEFAULT 0
+                omitted INTEGER NOT NULL
             );
-            CREATE INDEX IF NOT EXISTS trace_pending ON trace(sent,sequence);
             """)
+        try ensureMeta()
     }
 
     deinit { sqlite3_close(db) }
+
+    static func destroy(file: URL) throws {
+        let fm = FileManager.default
+        for suffix in ["", "-wal", "-shm"] {
+            let target = URL(fileURLWithPath: file.path + suffix)
+            if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
+        }
+    }
 
     private func check(_ code: Int32) throws {
         guard code == SQLITE_OK else { throw Failure(code: code) }
     }
 
-    fileprivate func execute(_ sql: String) throws {
+    private func execute(_ sql: String) throws {
         try check(sqlite3_exec(db, sql, nil, nil, nil))
     }
 
-    fileprivate func statement<T>(_ sql: String, body: (OpaquePointer) throws -> T) throws -> T {
+    private func statement<T>(_ sql: String, body: (OpaquePointer) throws -> T) throws -> T {
         var prepared: OpaquePointer?
         try check(sqlite3_prepare_v2(db, sql, -1, &prepared, nil))
         guard let prepared else { throw Failure(code: SQLITE_ERROR) }
@@ -87,7 +113,8 @@ final class TraceJournal {
             try body()
             try execute("COMMIT")
         } catch {
-            if sqlite3_get_autocommit(db) == 0 { try execute("ROLLBACK") }
+            if sqlite3_get_autocommit(db) == 0 { try? execute("ROLLBACK") }
+            cached = nil
             throw error
         }
     }
@@ -98,135 +125,230 @@ final class TraceJournal {
         try check(sqlite3_reset(stmt))
     }
 
+    private func ensureMeta() throws {
+        try transaction {
+            try statement("INSERT OR IGNORE INTO meta(singleton,generation,evicted_through,dropped) VALUES(1,?,0,0)") {
+                stmt in
+                try check(sqlite3_bind_text(stmt, 1, UUID().uuidString, -1, copy))
+                try finishRow(stmt)
+            }
+        }
+    }
+
+    private func readMeta() throws -> (generation: UUID, evictedThrough: Int64, dropped: Int) {
+        try statement("SELECT generation, evicted_through, dropped FROM meta WHERE singleton=1") { stmt in
+            let code = sqlite3_step(stmt)
+            guard code == SQLITE_ROW, let ptr = sqlite3_column_text(stmt, 0),
+                let generation = UUID(uuidString: String(cString: ptr))
+            else { throw Failure(code: code == SQLITE_ROW ? SQLITE_CORRUPT : code) }
+            return (generation, sqlite3_column_int64(stmt, 1), Int(sqlite3_column_int64(stmt, 2)))
+        }
+    }
+
+    func generation() throws -> UUID { try readMeta().generation }
+
     func append(_ records: [TraceRecord]) throws {
         guard !records.isEmpty else { return }
-        var length: Int64 = 0
-        var omitted = 0
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        var preparedRows: [(id: String, bytes: Data, omitted: Bool)] = []
+        preparedRows.reserveCapacity(records.count)
+        for record in records {
+            var data = try encoder.encode(record)
+            var omitted = record.kind == .omitted
+            if data.count > maxRecordBytes {
+                let placeholder = TraceRecord(
+                    id: record.id, time: record.time, connection: record.connection, kind: .omitted,
+                    link: record.link, text: "Record exceeded transfer size limit",
+                    chunk: record.chunk, frame: record.frame, offset: record.offset,
+                    size: record.size ?? record.bytes?.count, bus: record.bus,
+                    sequence: record.sequence, acknowledgment: record.acknowledgment)
+                data = try encoder.encode(placeholder)
+                omitted = true
+            }
+            preparedRows.append((record.id.uuidString, data, omitted))
+        }
+
         try transaction {
             try statement("INSERT INTO trace(id,record,omitted) VALUES(?,?,?)") { stmt in
-                let encoder = JSONEncoder()
-                for record in records {
-                    let bytes = try encoder.encode(record)
-                    length += Int64(bytes.count)
-                    if record.kind == .omitted { omitted += 1 }
-                    try check(sqlite3_bind_text(stmt, 1, record.id.uuidString, -1, copy))
-                    try bytes.withUnsafeBytes { raw in
+                for row in preparedRows {
+                    try check(sqlite3_bind_text(stmt, 1, row.id, -1, copy))
+                    try row.bytes.withUnsafeBytes { raw in
                         try check(sqlite3_bind_blob(stmt, 2, raw.baseAddress, Int32(raw.count), copy))
                     }
-                    try check(sqlite3_bind_int(stmt, 3, record.kind == .omitted ? 1 : 0))
+                    try check(sqlite3_bind_int(stmt, 3, row.omitted ? 1 : 0))
                     try finishRow(stmt)
                 }
             }
+            try trimToRetention()
         }
-        totals?.pending += records.count
-        totals?.omitted += omitted
-        totals?.bytes += length
+        cached = nil
     }
 
-    func pending(limit: Int) throws -> [TraceRecord] {
-        var records: [TraceRecord] = []
-        try enumerate(limit: limit) { records.append($0) }
-        return records
-    }
-
-    fileprivate func enumerate(limit: Int, _ visit: (TraceRecord) throws -> Void) throws {
-        try statement("SELECT record FROM trace WHERE sent=0 ORDER BY sequence LIMIT ?") { stmt in
-            try check(sqlite3_bind_int(stmt, 1, Int32(limit)))
-            let decoder = JSONDecoder()
-            while true {
-                let code = sqlite3_step(stmt)
-                if code == SQLITE_DONE { return }
-                guard code == SQLITE_ROW, let ptr = sqlite3_column_blob(stmt, 0) else { throw Failure(code: code) }
-                let data = Data(bytes: ptr, count: Int(sqlite3_column_bytes(stmt, 0)))
-                try visit(decoder.decode(TraceRecord.self, from: data))
-            }
-        }
-    }
-
-    fileprivate func contains(_ record: TraceRecord) throws -> Bool {
-        try statement("SELECT record FROM trace WHERE id=?") { stmt in
-            try check(sqlite3_bind_text(stmt, 1, record.id.uuidString, -1, copy))
+    private func trimToRetention() throws {
+        var total = try statement("SELECT COALESCE(sum(length(record)), 0) FROM trace") { stmt -> Int64 in
             let code = sqlite3_step(stmt)
-            if code == SQLITE_DONE { return false }
-            guard code == SQLITE_ROW, let ptr = sqlite3_column_blob(stmt, 0) else { throw Failure(code: code) }
-            let data = Data(bytes: ptr, count: Int(sqlite3_column_bytes(stmt, 0)))
-            guard try JSONDecoder().decode(TraceRecord.self, from: data) == record else {
-                throw RelayError.invalidPacket
+            guard code == SQLITE_ROW else { throw Failure(code: code) }
+            return sqlite3_column_int64(stmt, 0)
+        }
+        guard total > retentionBytes else { return }
+
+        var maxEvicted: Int64 = 0
+        var toDelete: [Int64] = []
+        try statement("SELECT sequence, length(record) FROM trace ORDER BY sequence ASC") { stmt in
+            while total > retentionBytes {
+                let code = sqlite3_step(stmt)
+                if code == SQLITE_DONE { break }
+                guard code == SQLITE_ROW else { throw Failure(code: code) }
+                let seq = sqlite3_column_int64(stmt, 0)
+                let size = sqlite3_column_int64(stmt, 1)
+                // Always retain at least the newest row if it is the last remaining row.
+                if total - size == 0 { break }
+                toDelete.append(seq)
+                maxEvicted = seq
+                total -= size
             }
-            return true
+        }
+        guard let last = toDelete.last else { return }
+        try statement("DELETE FROM trace WHERE sequence <= ?") { stmt in
+            try check(sqlite3_bind_int64(stmt, 1, last))
+            try finishRow(stmt)
+        }
+        try statement("UPDATE meta SET evicted_through = max(evicted_through, ?) WHERE singleton = 1") { stmt in
+            try check(sqlite3_bind_int64(stmt, 1, maxEvicted))
+            try finishRow(stmt)
         }
     }
 
-    func acknowledge(_ ids: [UUID]) throws {
-        var accepted = 0
-        var acceptedBytes: Int64 = 0
+    func recordDropped(_ count: Int) throws {
+        guard count > 0 else { return }
         try transaction {
-            try statement("UPDATE trace SET sent=1 WHERE id=? AND sent=0 RETURNING length(record)") { stmt in
-                for id in ids {
-                    try check(sqlite3_bind_text(stmt, 1, id.uuidString, -1, copy))
-                    switch sqlite3_step(stmt) {
-                    case SQLITE_ROW:
-                        accepted += 1
-                        acceptedBytes += sqlite3_column_int64(stmt, 0)
-                        try finishRow(stmt)
-                    case SQLITE_DONE:
-                        try check(sqlite3_reset(stmt))
-                    case let error:
-                        throw Failure(code: error)
-                    }
+            try statement("UPDATE meta SET dropped = dropped + ? WHERE singleton = 1") { stmt in
+                try check(sqlite3_bind_int64(stmt, 1, Int64(count)))
+                try finishRow(stmt)
+            }
+        }
+        cached = nil
+    }
+
+    func read(
+        after: LogsAfter,
+        limit: Int = RelayProtocol.defaultLogLimit,
+        maxBytes: Int = RelayProtocol.maxPageBytes
+    ) throws -> JournalRead {
+        let clampedLimit = max(1, min(limit, RelayProtocol.maxLogLimit))
+        try execute("BEGIN DEFERRED")
+        do {
+            let meta = try readMeta()
+            let maxSeq = try statement("SELECT COALESCE(max(sequence), 0) FROM trace") { stmt -> Int64 in
+                let code = sqlite3_step(stmt)
+                guard code == SQLITE_ROW else { throw Failure(code: code) }
+                return sqlite3_column_int64(stmt, 0)
+            }
+            let ceiling = max(maxSeq, meta.evictedThrough)
+            let result: JournalRead
+            switch after {
+            case .now:
+                result = .page(
+                    LogsPage(
+                        generation: meta.generation, records: [],
+                        next: LogCursor(generation: meta.generation, sequence: ceiling),
+                        hasMore: false, dropped: meta.dropped))
+            case .oldest:
+                result = try fetchPage(
+                    afterSequence: meta.evictedThrough, meta: meta, limit: clampedLimit, maxBytes: maxBytes)
+            case .cursor(let cursor):
+                if cursor.generation != meta.generation {
+                    result = .reset(resume: LogCursor(generation: meta.generation, sequence: meta.evictedThrough))
+                } else if cursor.sequence < meta.evictedThrough {
+                    result = .expired(resume: LogCursor(generation: meta.generation, sequence: meta.evictedThrough))
+                } else if cursor.sequence > ceiling {
+                    result = .invalid("Cursor sequence \(cursor.sequence) is ahead of stored logs (\(ceiling)).")
+                } else {
+                    result = try fetchPage(
+                        afterSequence: cursor.sequence, meta: meta, limit: clampedLimit, maxBytes: maxBytes)
                 }
             }
+            try execute("COMMIT")
+            return result
+        } catch {
+            if sqlite3_get_autocommit(db) == 0 { try? execute("ROLLBACK") }
+            throw error
         }
-        totals?.pending -= accepted
-        totals?.sent += accepted
-        totals?.sentBytes += acceptedBytes
+    }
+
+    private func fetchPage(
+        afterSequence: Int64,
+        meta: (generation: UUID, evictedThrough: Int64, dropped: Int),
+        limit: Int,
+        maxBytes: Int
+    ) throws -> JournalRead {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .millisecondsSince1970
+        var entries: [LogEntry] = []
+        var usedBytes = 0
+        var hasMore = false
+        try statement("SELECT sequence, record FROM trace WHERE sequence > ? ORDER BY sequence ASC LIMIT ?") { stmt in
+            try check(sqlite3_bind_int64(stmt, 1, afterSequence))
+            try check(sqlite3_bind_int(stmt, 2, Int32(limit + 1)))
+            while true {
+                let code = sqlite3_step(stmt)
+                if code == SQLITE_DONE { break }
+                guard code == SQLITE_ROW, let ptr = sqlite3_column_blob(stmt, 1) else {
+                    throw Failure(code: code)
+                }
+                let seq = sqlite3_column_int64(stmt, 0)
+                let size = Int(sqlite3_column_bytes(stmt, 1))
+                if entries.count >= limit || (!entries.isEmpty && usedBytes + size > maxBytes) {
+                    hasMore = true
+                    break
+                }
+                let data = Data(bytes: ptr, count: size)
+                let record = try decoder.decode(TraceRecord.self, from: data)
+                entries.append(LogEntry(seq: seq, record: record))
+                usedBytes += size
+            }
+        }
+        let nextSeq = entries.last?.seq ?? afterSequence
+        return .page(
+            LogsPage(
+                generation: meta.generation, records: entries,
+                next: LogCursor(generation: meta.generation, sequence: nextSeq),
+                hasMore: hasMore, dropped: meta.dropped))
     }
 
     func statistics() throws -> LogStatistics {
-        if let totals { return totals }
+        if let cached { return cached }
+        let meta = try readMeta()
         let result = try statement(
-            """
-            SELECT count(*), sum(sent), sum(omitted), sum(length(record)),
-                   sum(length(record)) FILTER (WHERE sent=1)
-            FROM trace
-            """
-        ) {
-            stmt in
+            "SELECT count(*), COALESCE(sum(omitted), 0), COALESCE(sum(length(record)), 0) FROM trace"
+        ) { stmt in
             let code = sqlite3_step(stmt)
             guard code == SQLITE_ROW else { throw Failure(code: code) }
-            let sent = Int(sqlite3_column_int64(stmt, 1))
             return LogStatistics(
-                pending: Int(sqlite3_column_int64(stmt, 0)) - sent, sent: sent,
-                omitted: Int(sqlite3_column_int64(stmt, 2)), bytes: sqlite3_column_int64(stmt, 3),
-                sentBytes: sqlite3_column_int64(stmt, 4))
+                count: Int(sqlite3_column_int64(stmt, 0)),
+                omitted: Int(sqlite3_column_int64(stmt, 1)),
+                bytes: sqlite3_column_int64(stmt, 2),
+                evictedThrough: meta.evictedThrough,
+                dropped: meta.dropped)
         }
-        totals = result
+        cached = result
         return result
     }
 
-    func clearSent() throws {
-        try execute("DELETE FROM trace WHERE sent=1")
-        totals = nil
+    @discardableResult
+    func reset() throws -> UUID {
+        let next = UUID()
+        try transaction {
+            try execute("DELETE FROM trace")
+            try statement("UPDATE meta SET generation = ?, evicted_through = 0, dropped = 0 WHERE singleton = 1") {
+                stmt in
+                try check(sqlite3_bind_text(stmt, 1, next.uuidString, -1, copy))
+                try finishRow(stmt)
+            }
+        }
+        cached = nil
         try check(sqlite3_wal_checkpoint_v2(db, nil, SQLITE_CHECKPOINT_TRUNCATE, nil, nil))
+        return next
     }
 }
-
-#if os(macOS)
-/// Acknowledge only after a durable commit. Duplicate UUIDs must carry identical content.
-package final class MacArchive {
-    private let journal: TraceJournal
-
-    package init(file: URL) throws {
-        journal = try TraceJournal(file: file)
-        try journal.execute("PRAGMA synchronous=FULL")
-    }
-
-    package func receive(_ item: TraceRecord) throws {
-        if try !journal.contains(item) { try journal.append([item]) }
-    }
-
-    package func enumerate(_ body: (TraceRecord) throws -> Void) throws {
-        try journal.enumerate(limit: -1, body)
-    }
-}
-#endif

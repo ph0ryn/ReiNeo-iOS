@@ -29,16 +29,16 @@ struct StorageView: View {
         }
         .navigationTitle("Storage & Logs")
         .alert(
-            "Delete \(mac.stats.sent.formatted()) sent records (\(size(mac.stats.sentBytes))) from this iPhone?",
+            "Delete all saved communication logs (\(size(mac.stats.bytes))) from this iPhone?",
             isPresented: $deleting
         ) {
             Button("Cancel", role: .cancel) {}
-            Button("Delete Sent Logs", role: .destructive) { Task { await model.runtime.clearSentLogs() } }
+            Button("Delete All Logs", role: .destructive) { Task { await model.runtime.clearAllLogs() } }
         }
         .toolbar {
             Button("Refresh", systemImage: "arrow.clockwise") { Task { await refresh() } }
         }
-        .task(id: mac.stats.sent == 0) { await measure() }
+        .task(id: mac.stats.count == 0) { await measure() }
         .refreshable { await refresh() }
     }
 
@@ -96,22 +96,24 @@ struct StorageView: View {
 
     @ViewBuilder private var logs: some View {
         Section {
-            if let issue = mac.error {
+            if let issue = mac.logError {
                 Text(issue).foregroundStyle(.red)
-            } else {
-                LabeledContent("Waiting for Mac", value: count(mac.stats.pending, bytes: mac.stats.pendingBytes))
-                LabeledContent("Sent to Mac", value: count(mac.stats.sent, bytes: mac.stats.sentBytes))
-                if mac.stats.omitted > 0 { LabeledContent("Excluded Ranges", value: mac.stats.omitted.formatted()) }
             }
-            if mac.missed > 0 { LabeledContent("Missed Events", value: mac.missed.formatted()) }
+            LabeledContent("Saved Logs", value: count(mac.stats.count, bytes: mac.stats.bytes))
+            if mac.stats.omitted > 0 { LabeledContent("Excluded Ranges", value: mac.stats.omitted.formatted()) }
+            if mac.stats.evictedThrough > 0 {
+                LabeledContent("Evicted Oldest", value: "Through #\(mac.stats.evictedThrough.formatted())")
+            }
+            let dropped = mac.missed + mac.stats.dropped
+            if dropped > 0 { LabeledContent("Missed Events", value: dropped.formatted()) }
             LabeledContent("Recent Activity", value: model.state.diagnostics.count.formatted())
-            Button("Delete Sent Logs", role: .destructive) { deleting = true }
-                .disabled(mac.stats.sent == 0 || mac.error != nil)
+            Button("Delete All Logs", role: .destructive) { deleting = true }
+                .disabled(mac.stats.count == 0 && mac.logError == nil)
         } header: {
             Text("Communication Logs")
         } footer: {
             Text(
-                "These sizes count log records only. Deleting sent logs keeps pending records, the Mac archive and your glasses unchanged."
+                "Logs are kept up to 64 MB on this iPhone, removing the oldest records first. Deleting logs clears all saved records and resets Mac cursors."
             )
         }
     }

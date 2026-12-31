@@ -6,42 +6,57 @@ extension MacState.Status {
     var label: String {
         switch self {
         case .off: "Off"
-        case .connecting: "Connecting"
-        case .online: "Connected"
-        case .waiting: "Reconnecting"
+        case .relaying: "Relaying"
+        case .unavailable: "Unavailable"
         }
+    }
+}
+
+private struct PairingFileTransfer: Transferable {
+    let export: @Sendable () async throws -> Data
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .json) { item in
+            try await item.export()
+        }
+        .suggestedFileName("mac-link.json")
     }
 }
 
 struct MacLinkView: View {
     @Environment(GlassesModel.self) private var model
     private var mac: MacState { model.state.mac }
-    @State private var importing = false
-    @State private var editing = false
-    @State private var address = ""
-    @State private var port = ""
-    @State private var confirmation: Permission?
+    @State private var confirmation: Action?
     @State private var errorText: String?
 
-    private enum Permission { case control, logs, forget }
+    private enum Action { case control, logs, reset }
 
     var body: some View {
         Form {
-            if let address = mac.address, let port = mac.port {
+            if mac.paired {
                 Section {
                     LabeledContent("Mac Link", value: mac.status.label)
-                    LabeledContent("Glasses", value: model.connected ? "Connected" : "Offline")
-                    Button {
-                        edit(address, port)
-                    } label: {
-                        LabeledContent("Tailscale", value: "\(address):\(String(port))")
+                    LabeledContent(
+                        "Tailscale",
+                        value: mac.address.map { "\($0):\(String(mac.port))" } ?? "Not Connected")
+                    if mac.address != nil {
+                        ShareLink(
+                            item: PairingFileTransfer { try await model.runtime.pairingFileData() },
+                            preview: SharePreview("mac-link.json", image: Image(systemName: "doc.text"))
+                        ) {
+                            Label("Share Pairing File", systemImage: "square.and.arrow.up")
+                        }
+                        .accessibilityIdentifier("share-mac-pairing")
                     }
-                    if mac.enabled && mac.status != .online {
-                        Button("Reconnect to Mac") { Task { await model.runtime.retryMac() } }
+                    if mac.status == .unavailable || mac.address == nil {
+                        Button("Refresh") { Task { await model.runtime.refreshMacLink() } }
                     }
                 } footer: {
-                    Text(
-                        "Your glasses keep working without a Mac. Tailscale needs to be connected on both devices.")
+                    if mac.address == nil {
+                        Text("Connect Tailscale on this iPhone to share mac-link.json and accept Mac requests.")
+                    } else {
+                        Text("Paired Macs on your Tailscale network connect directly to this iPhone.")
+                    }
                 }
                 Section {
                     Toggle(
@@ -59,12 +74,12 @@ struct MacLinkView: View {
                     .accessibilityIdentifier("mac-control")
                 } footer: {
                     Text(
-                        "Lets this Mac send commands to your glasses over Bluetooth LE or MFi. Commands expire when the connection closes."
+                        "Lets a paired Mac send raw bytes to your glasses over Bluetooth LE or MFi."
                     )
                 }
                 Section {
                     Toggle(
-                        "Forward Logs",
+                        "Share Logs",
                         isOn: Binding(
                             get: { mac.logs },
                             set: { value in
@@ -78,47 +93,49 @@ struct MacLinkView: View {
                     .accessibilityIdentifier("log-forwarding")
                 } footer: {
                     Text(
-                        "Logs can include credentials, audio, conversations, device data and your position during walks. Unsent records stay on this iPhone."
+                        "Records communication logs on this iPhone and lets a paired Mac fetch them. Logs can include credentials, audio, conversations, device data and your position during walks."
                     )
                 }
                 Section {
-                    Button("Forget Mac", role: .destructive) { confirmation = .forget }
+                    Button("Reset Mac Link", role: .destructive) { confirmation = .reset }
                 }
             } else {
                 Section {
                     VStack(spacing: 16) {
                         Image(systemName: "laptopcomputer.and.iphone").font(.largeTitle).foregroundStyle(.blue)
-                        Text("Pair a Mac").font(.headline)
+                        Text("Mac Link").font(.headline)
                         Text(
-                            "Use a Mac on your Tailscale network for development. To start, import its private mac-link.json file."
+                            "Create a private pairing key on this iPhone, then share mac-link.json to your Mac over Tailscale."
                         )
                         .multilineTextAlignment(.center).foregroundStyle(.secondary)
-                        Button("Import Mac Configuration", systemImage: "doc.badge.plus") { importing = true }
-                            .buttonStyle(.glassProminent)
-                            .accessibilityIdentifier("import-mac")
+                        Button("Create Pairing Key", systemImage: "key.fill") {
+                            Task {
+                                do {
+                                    try await model.runtime.createMacPairing()
+                                    errorText = nil
+                                } catch {
+                                    errorText = error.localizedDescription
+                                }
+                            }
+                        }
+                        .buttonStyle(.glassProminent)
+                        .accessibilityIdentifier("create-mac-pairing")
                     }
                     .padding(.vertical, 18).frame(maxWidth: .infinity)
                 } footer: {
-                    Text("Pairing leaves remote control and log forwarding off. You can turn each on separately.")
+                    Text("Creating a key leaves control and log sharing off. You can turn each on separately.")
                 }
             }
-            if let issue = errorText ?? mac.error {
+            if let issue = errorText ?? mac.serverError {
                 Section { Text(issue).font(.callout).foregroundStyle(.red) }
+            }
+            if let logIssue = mac.logError {
+                Section { Text(logIssue).font(.callout).foregroundStyle(.red) }
             }
         }
         .navigationTitle("Mac Link")
         .navigationBarTitleDisplayMode(.inline)
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
-            Task {
-                do {
-                    let url = try result.get()
-                    let access = url.startAccessingSecurityScopedResource()
-                    defer { if access { url.stopAccessingSecurityScopedResource() } }
-                    try await model.runtime.configureMac(Data(contentsOf: url))
-                    errorText = nil
-                } catch { errorText = "Couldn’t load Mac Link. Check the pairing file and try again." }
-            }
-        }
+        .task { await model.runtime.refreshMacLink() }
         .alert(
             dialogTitle,
             isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }),
@@ -129,62 +146,29 @@ struct MacLinkView: View {
             case .control:
                 Button("Allow Mac Control") { permissions(control: true, logs: mac.logs) }
             case .logs:
-                Button("Forward Logs") { permissions(control: mac.control, logs: true) }
-            case .forget:
-                Button("Forget Mac", role: .destructive) {
+                Button("Share Logs") { permissions(control: mac.control, logs: true) }
+            case .reset:
+                Button("Reset Mac Link", role: .destructive) {
                     Task {
-                        do { try await model.runtime.forgetMac() } catch { errorText = error.localizedDescription }
+                        do {
+                            try await model.runtime.resetMacLink()
+                            errorText = nil
+                        } catch {
+                            errorText = error.localizedDescription
+                        }
                     }
                 }
             }
         } message: { _ in
             Text(dialogMessage)
         }
-        .sheet(isPresented: $editing) {
-            NavigationStack {
-                Form {
-                    Section {
-                        TextField("Tailscale IPv4", text: $address).keyboardType(.decimalPad)
-                        TextField("Port", text: $port).keyboardType(.numberPad)
-                    } footer: {
-                        Text(
-                            "Changing the destination turns off both permissions. The Mac still needs the same pairing key."
-                        )
-                    }
-                    if let errorText { Text(errorText).foregroundStyle(.red) }
-                }
-                .navigationTitle("Mac Address")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel", systemImage: "xmark") { editing = false }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Save", systemImage: "checkmark") {
-                            guard let number = UInt16(port) else {
-                                errorText = "Enter a valid port."
-                                return
-                            }
-                            Task {
-                                do {
-                                    try await model.runtime.updateMac(address: address, port: number)
-                                    errorText = nil
-                                    editing = false
-                                } catch { errorText = error.localizedDescription }
-                            }
-                        }
-                    }
-                }
-            }
-            .presentationDetents([.medium, .large])
-        }
     }
 
     private var dialogTitle: String {
         switch confirmation {
-        case .control: "Allow control from \(mac.address ?? "this Mac")?"
-        case .logs: "Send logs to \(mac.address ?? "this Mac")?"
-        case .forget: "Forget This Mac?"
+        case .control: "Allow Mac Control?"
+        case .logs: "Record and Share Logs?"
+        case .reset: "Reset Mac Link?"
         case nil: ""
         }
     }
@@ -192,19 +176,13 @@ struct MacLinkView: View {
     private var dialogMessage: String {
         switch confirmation {
         case .control:
-            "This Mac can send raw commands, change settings and read replies. Only allow a Mac you trust."
+            "Any Mac with your pairing key on Tailscale can send raw bytes to your glasses over Bluetooth LE or MFi."
         case .logs:
-            "This iPhone saves logs and sends them to this Mac, including after reconnecting. Logs can include credentials, audio, conversations and walking locations."
-        case .forget: "The pairing key will be removed from this iPhone. Previously saved logs will remain."
+            "This iPhone records communication logs and lets paired Macs fetch them. Logs can include credentials, audio, conversations and walking locations."
+        case .reset:
+            "This removes the pairing key and deletes all saved communication logs on this iPhone."
         case nil: ""
         }
-    }
-
-    private func edit(_ host: String, _ number: UInt16) {
-        address = host
-        port = String(number)
-        errorText = nil
-        editing = true
     }
 
     private func permissions(control: Bool, logs: Bool) {

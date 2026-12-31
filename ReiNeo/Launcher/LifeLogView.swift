@@ -51,7 +51,7 @@ struct LifeLogView: View {
                         "When your glasses start a session, audio goes to RayNeo for transcription, even while this iPhone is locked. Journal saves the final text on this iPhone. Ask everyone before recording."
                     )
                     if model.state.mac.logs {
-                        Text("Mac Link is also forwarding audio to your Mac.").foregroundStyle(.orange)
+                        Text("Mac Link is recording audio in communication logs.").foregroundStyle(.orange)
                     }
                 }
             }

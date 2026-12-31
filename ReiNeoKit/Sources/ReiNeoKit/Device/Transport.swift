@@ -30,6 +30,10 @@ enum BluetoothUnavailable: Equatable, Sendable {
     }
 }
 
+enum RemoteWriteOutcome: String, Sendable, Equatable {
+    case queued, noGlasses, linkUnavailable, busy, stale
+}
+
 enum LinkEvent: Sendable {
     case connectionOpportunity(UUID)
     case waiting(UUID)
@@ -47,6 +51,7 @@ enum LinkEvent: Sendable {
     case ancs(UUID, Bool)
     case ancsRequestFailed(UUID, String)
     case written(UUID, Link, Data, receipt: UInt16? = nil)
+    case remoteWrite(UUID, RemoteWriteOutcome)
     case location(UUID, WalkLocationEvent)
     case weatherLocation(UUID, WeatherLocationEvent)
     case weatherNetwork(Bool)
@@ -66,6 +71,7 @@ enum LinkCommand: Sendable {
     case bond(UUID)
     case subscribe(UUID)
     case write(UUID, Link, Data, receipt: UInt16? = nil)
+    case remoteWrite(UUID, UUID, Link, Data)
     case monitorAccessory(UUID, Peer, String?)
     case pickAccessory(UUID)
     case startLocation(UUID), stopLocation(UUID)
