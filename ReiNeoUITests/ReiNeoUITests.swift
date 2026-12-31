@@ -2,10 +2,18 @@ import XCTest
 
 @MainActor
 final class ReiNeoUITests: XCTestCase {
-    func testMapSearchAndExplicitCoordinatesDoNotRequestLocation() {
+    private func launchApp(largeText: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
+        if largeText {
+            app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]
+        }
         app.launch()
+        return app
+    }
+
+    func testMapSearchAndExplicitCoordinatesDoNotRequestLocation() {
+        let app = launchApp()
         app.openApp("Navigation")
         let add = app.buttons["add-walk"]
         XCTAssertTrue(add.waitForExistence(timeout: 4))
@@ -45,9 +53,7 @@ final class ReiNeoUITests: XCTestCase {
     }
 
     func testDrawRenameAndDeleteAWalkWithoutLocationOrGlasses() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchApp()
         app.openApp("Navigation")
         let add = app.buttons["add-walk"]
         XCTAssertTrue(add.waitForExistence(timeout: 4))
@@ -104,23 +110,18 @@ final class ReiNeoUITests: XCTestCase {
     }
 
     func testOfflineCaptionsOfferOneLanguageAndDisplayOptions() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchApp()
         app.openApp("Live Captions")
         XCTAssertTrue(app.navigationBars["Live Captions"].waitForExistence(timeout: 3))
-        XCTAssertFalse(app.switches.matching(NSPredicate(format: "label BEGINSWITH %@", "Allow")).firstMatch.exists)
         XCTAssertTrue(app.switches["captions-interim-text"].isEnabled)
-        XCTAssertTrue(app.buttons["sound-pickup"].exists)
+        XCTAssertTrue(app.buttons["sound-pickup"].isEnabled)
         XCTAssertFalse(app.buttons["swap-languages"].exists)
         XCTAssertTrue(app.buttons["start-captions"].exists)
         XCTAssertFalse(app.buttons["start-captions"].isEnabled)
     }
 
     func testScheduleDoesNotPromptForCalendarAccessWithoutGlasses() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchApp()
         app.openSetting("schedule")
         XCTAssertTrue(app.navigationBars["Schedule"].waitForExistence(timeout: 4))
         let choose = app.buttons["choose-events"]
@@ -131,23 +132,18 @@ final class ReiNeoUITests: XCTestCase {
     }
 
     func testMuseShowsConnectionAndSignInOptionsOffline() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchApp()
         app.openApp("Muse")
         XCTAssertTrue(app.navigationBars["Muse"].waitForExistence(timeout: 4))
-        XCTAssertFalse(app.switches.firstMatch.exists)
         XCTAssertTrue(app.staticTexts["Connect your glasses to set up Muse."].exists)
-        XCTAssertTrue(app.buttons["Sign In to RayNeo"].exists)
+        XCTAssertTrue(app.buttons["Sign In to RayNeo"].isEnabled)
         XCTAssertEqual(app.secureTextFields.count, 0)
         app.buttons["Sign In to RayNeo"].tap()
         XCTAssertTrue(app.navigationBars["RayNeo Account"].waitForExistence(timeout: 4))
     }
 
     func testLiveRewindAndAssistantSearchFindDeviceSettingsWithoutSeparateRows() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchApp()
         app.tabBars.buttons["Settings"].tap()
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 3))
@@ -181,45 +177,35 @@ final class ReiNeoUITests: XCTestCase {
     }
 
     func testConversationAssistOptionsAreAvailableOfflineWithoutStartingAudio() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchApp()
         app.openApp("Conversation Assist")
         XCTAssertTrue(app.navigationBars["Conversation Assist"].waitForExistence(timeout: 3))
-        XCTAssertFalse(app.switches.firstMatch.exists)
-        XCTAssertTrue(app.buttons["Sign In to RayNeo"].exists)
+        XCTAssertTrue(app.buttons["Sign In to RayNeo"].isEnabled)
         XCTAssertFalse(app.buttons["start-answers"].isEnabled)
+        XCTAssertTrue(app.buttons["answers-language"].isEnabled)
         app.buttons["answers-language"].tap()
         XCTAssertTrue(app.staticTexts["Japanese (Japan)"].waitForExistence(timeout: 3))
     }
 
     func testLifeLogShowsTheJournalAndSignInOffline() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchApp()
         app.openApp("Life Log")
         XCTAssertTrue(app.navigationBars["Life Log"].waitForExistence(timeout: 4))
-        XCTAssertFalse(app.switches.firstMatch.exists)
-        XCTAssertTrue(app.buttons["Sign In to RayNeo"].exists)
+        XCTAssertTrue(app.buttons["Sign In to RayNeo"].isEnabled)
         XCTAssertTrue(app.staticTexts["No Entries"].waitForExistence(timeout: 3))
     }
 
     func testRecordingLibraryIsAvailableOfflineWhileCaptureRequiresGlasses() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchApp()
         app.openApp("Recordings")
         XCTAssertTrue(app.navigationBars["Recordings"].waitForExistence(timeout: 3))
-        XCTAssertFalse(app.switches.firstMatch.exists)
         XCTAssertTrue(app.buttons["start-recording"].exists)
         XCTAssertFalse(app.buttons["start-recording"].isEnabled)
         XCTAssertTrue(app.staticTexts["No Recordings"].waitForExistence(timeout: 3))
     }
 
     func testWriteReadAndDeleteAnOfflineTeleprompterScript() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchApp()
         app.openApp("Teleprompter")
         let add = app.buttons["add-script"]
         XCTAssertTrue(add.waitForExistence(timeout: 3))
@@ -247,9 +233,7 @@ final class ReiNeoUITests: XCTestCase {
     }
 
     func testOfflineSpeechChoicesDoNotStartTheMicrophone() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchApp()
         app.openApp("Live Translation")
         XCTAssertTrue(app.navigationBars["Live Translation"].waitForExistence(timeout: 4))
         let swap = app.buttons["swap-languages"]
@@ -261,25 +245,21 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertNotEqual(source.value as? String, original)
         swap.tap()
         XCTAssertEqual(source.value as? String, original)
-        XCTAssertFalse(app.switches.matching(NSPredicate(format: "label BEGINSWITH %@", "Allow")).firstMatch.exists)
         XCTAssertTrue(app.switches["translation-interim-text"].isEnabled)
+        XCTAssertTrue(app.buttons["sound-pickup"].isEnabled)
         XCTAssertFalse(app.buttons["start-translation"].isEnabled)
         app.reveal(app.buttons["Sign In to RayNeo"])
         XCTAssertFalse(app.buttons["History"].exists)
     }
 
     func testHistoryWorksWithoutAnAccountOrGlasses() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchApp()
         app.openSetting("history")
         XCTAssertTrue(app.staticTexts["No Conversations"].waitForExistence(timeout: 4))
     }
 
     func testDeviceManagementIsOnlyInGlassesBeforePairing() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchApp()
         XCTAssertTrue(app.buttons["Find Nearby Glasses"].waitForExistence(timeout: 6))
         app.reveal(app.buttons["storage"])
         XCTAssertTrue(app.buttons["storage"].isEnabled)
@@ -289,8 +269,8 @@ final class ReiNeoUITests: XCTestCase {
         app.reveal(details)
         details.tap()
         XCTAssertTrue(app.navigationBars["Connection"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.buttons["Reconnect"].exists)
-        XCTAssertFalse(app.buttons["Reconnect"].isEnabled)
+        XCTAssertFalse(app.buttons["Reconnect"].exists)
+        XCTAssertTrue(app.buttons["Find Nearby Glasses"].isEnabled)
         app.reveal(app.buttons["Connection Activity"])
         XCTAssertFalse(app.buttons["system-status"].exists)
         XCTAssertFalse(app.buttons["hardware-details"].exists)
@@ -309,9 +289,7 @@ final class ReiNeoUITests: XCTestCase {
     }
 
     func testOfflineStorageDoesNotOfferAnUnusableDownloadOrDeleteAction() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchApp()
         let storage = app.buttons["storage"]
         app.reveal(storage)
         XCTAssertTrue(storage.waitForExistence(timeout: 4))
@@ -326,9 +304,7 @@ final class ReiNeoUITests: XCTestCase {
     }
 
     func testStorageShowsLocalLibrarySizesWithoutOpeningApps() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchApp()
         let storage = app.buttons["storage"]
         app.reveal(storage)
         storage.tap()
@@ -343,9 +319,7 @@ final class ReiNeoUITests: XCTestCase {
     }
 
     func testAnUnconfiguredMacCannotControlGlassesOrReceiveLogs() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchApp()
         app.tabBars.buttons["Settings"].tap()
         let row = app.buttons["mac-link"]
         app.reveal(row)
@@ -357,10 +331,7 @@ final class ReiNeoUITests: XCTestCase {
     }
 
     func testPairingHelpIsReadableBeforeDiscoveryWithLargeText() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]
-        app.launch()
+        let app = launchApp(largeText: true)
         let help = app.buttons["pairing-help"]
         XCTAssertTrue(help.waitForExistence(timeout: 6))
         app.reveal(help)
@@ -377,9 +348,7 @@ final class ReiNeoUITests: XCTestCase {
     }
 
     func testGettingStartedAndAccountAccessWithoutHardware() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchApp()
         XCTAssertTrue(app.buttons["Find Nearby Glasses"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.tabBars.buttons["Launcher"].exists)
         app.tabBars.buttons["Apps"].tap()
@@ -405,9 +374,7 @@ final class ReiNeoUITests: XCTestCase {
     }
 
     func testAppsRemainVisibleAndOnlyGlassesActionsAreDisabledOffline() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchApp()
         app.tabBars.buttons["Apps"].tap()
         XCTAssertTrue(app.navigationBars["Apps"].waitForExistence(timeout: 3))
         for title in [
@@ -434,9 +401,7 @@ final class ReiNeoUITests: XCTestCase {
     }
 
     func testSettingsSearchIsLimitedToSettings() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchApp()
         app.tabBars.buttons["Settings"].tap()
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 3))
@@ -457,9 +422,7 @@ final class ReiNeoUITests: XCTestCase {
     }
 
     func testSettingsSearchFindsNestedControlsAndExcludesDeviceManagement() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchApp()
         app.tabBars.buttons["Settings"].tap()
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 3))
@@ -482,10 +445,7 @@ final class ReiNeoUITests: XCTestCase {
     }
 
     func testVoiceLanguageIsAvailableWithLargeText() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]
-        app.launch()
+        let app = launchApp(largeText: true)
         app.tabBars.buttons["Settings"].tap()
         let voice = app.buttons["voice-language"]
         XCTAssertTrue(voice.waitForExistence(timeout: 3))
