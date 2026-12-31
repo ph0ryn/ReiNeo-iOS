@@ -48,6 +48,84 @@ struct WalkingGuidanceTests {
         #expect(try afterTurn.first?.object()["arrival"] as? Bool == false)
     }
 
+    private func checkArrival(on route: WalkingRoute, at points: [GeoPoint], remaining: [Int]) {
+        var guidance = WalkingGuidance(route: route)
+        for (index, point) in points.enumerated() {
+            let location = fix(point, after: Double(index))
+            #expect(guidance.update(location, now: location.time) == true)
+            let reading = guidance.current(now: location.time)
+            #expect(reading.remaining == remaining[index])
+            #expect(reading.state == (index == points.count - 1 ? .arrived : .following))
+        }
+    }
+
+    @Test func outAndBackUsesMotionAtTheTurnAndConfirmsArrivalOnlyOnReturn() throws {
+        let a = try GeoPoint(latitude: 0, longitude: 0)
+        let b = try GeoPoint(latitude: 0.001, longitude: 0)
+        let middle = try GeoPoint(latitude: 0.0005, longitude: 0)
+        let route = try WalkingRoute(name: "Return", points: [a, b, a])
+        checkArrival(on: route, at: [a, a, middle, b, middle, a, a], remaining: [222, 222, 167, 111, 56, 0, 0])
+    }
+
+    @Test func sparseFixesAfterATurnaroundStillFollowTheReturnLegWithoutACourse() throws {
+        let a = try GeoPoint(latitude: 35, longitude: 139)
+        let b = try GeoPoint(latitude: 35.001, longitude: 139.001)
+        let middle = try GeoPoint(latitude: 35.0005, longitude: 139.0005)
+        var guidance = WalkingGuidance(route: try WalkingRoute(name: "Return", points: [a, b, a]))
+        for sample in [fix(a), fix(b, after: 100), fix(middle, after: 150)] {
+            #expect(guidance.update(sample, now: sample.time) == true)
+        }
+        #expect(guidance.current(now: now.addingTimeInterval(150)).remaining == 72)
+    }
+
+    @Test func courseResolvesANearOverlapWhenGPSMissesTheTurn() throws {
+        let a = try GeoPoint(latitude: 0, longitude: 0)
+        let b = try GeoPoint(latitude: 0.001, longitude: 0)
+        let c = try GeoPoint(latitude: 0, longitude: 0.000012)
+        let route = try WalkingRoute(name: "Parallel", points: [a, b, c])
+        var guidance = WalkingGuidance(route: route)
+        let nearTurn = try GeoPoint(latitude: 0.00097, longitude: 0)
+        let middle = try GeoPoint(latitude: 0.0005, longitude: 0)
+        for sample in [fix(a), fix(nearTurn, after: 80, course: 0), fix(middle, after: 120, course: 180)] {
+            #expect(guidance.update(sample, now: sample.time) == true)
+        }
+        #expect(guidance.current(now: now.addingTimeInterval(120)).remaining == 56)
+        let away = try GeoPoint(latitude: 0.0005, longitude: 0.001)
+        let lost = fix(away, after: 130)
+        #expect(guidance.update(lost, now: lost.time) == true)
+        #expect(guidance.current(now: lost.time).state == .offRoute)
+        for time in [160.0, 162.0] {
+            let sample = fix(c, after: time)
+            #expect(guidance.update(sample, now: sample.time) == true)
+        }
+        #expect(guidance.current(now: now.addingTimeInterval(162)).state == .arrived)
+    }
+
+    @Test(arguments: [false, true])
+    func crossingKeepsEachPassInRouteOrderEvenWhenReversed(reverse: Bool) throws {
+        let center = try GeoPoint(latitude: 0, longitude: 0)
+        var points = try [
+            GeoPoint(latitude: -0.0005, longitude: -0.0005), GeoPoint(latitude: 0.0005, longitude: 0.0005),
+            GeoPoint(latitude: 0.0005, longitude: -0.0005), GeoPoint(latitude: -0.0005, longitude: 0.0005),
+        ]
+        if reverse { points.reverse() }
+        let route = try WalkingRoute(name: "Crossing", points: points)
+        checkArrival(
+            on: route, at: [points[0], center, points[1], points[2], center, points[3], points[3]],
+            remaining: [426, 347, 268, 157, 79, 0, 0])
+    }
+
+    @Test func backtrackingNearTheStartDoesNotSkipTheTurnaround() throws {
+        let a = try GeoPoint(latitude: 0, longitude: 0)
+        let b = try GeoPoint(latitude: 0.001, longitude: 0)
+        let early = try GeoPoint(latitude: 0.00015, longitude: 0)
+        var guidance = WalkingGuidance(route: try WalkingRoute(name: "Return", points: [a, b, a]))
+        for sample in [fix(a), fix(early, after: 1), fix(a, after: 2, course: 180), fix(a, after: 4)] {
+            #expect(guidance.update(sample, now: sample.time) == true)
+            #expect(guidance.current(now: sample.time).remaining > 200)
+        }
+    }
+
     @Test func headingAndSpeedAreCalculatedOnlyForPlausibleMotion() throws {
         let route = try sample.path()
         for (lat, lon, heading, speed) in [

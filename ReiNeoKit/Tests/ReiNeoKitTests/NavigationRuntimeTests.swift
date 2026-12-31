@@ -13,9 +13,9 @@ struct NavigationRuntimeTests {
         return g
     }
 
-    func begin(_ g: ConnectedGlasses) async throws -> UUID {
+    func begin(_ g: ConnectedGlasses, route: WalkingRoute? = nil) async throws -> UUID {
         await g.runtime.setForeground(true)
-        await g.runtime.startWalk(try samples.shape.path())
+        await g.runtime.startWalk(try route ?? samples.shape.path())
         let current = await g.runtime.state.navigation
         #expect(current.phase == .authorizing)
         let id = try #require(current.id)
@@ -221,6 +221,27 @@ struct NavigationRuntimeTests {
         try await g.receive(32, tiles.encoded)
         try await g.receive(32, stale.encoded)
         #expect(try await g.messages(on: 32).map(\.type) == [3])
+    }
+
+    @Test func outAndBackArrivalSendsFinalGuidanceAndEndsTheWalk() async throws {
+        let g = try await capable()
+        let a = try GeoPoint(latitude: 0, longitude: 0)
+        let b = try GeoPoint(latitude: 0.0005, longitude: 0)
+        let route = try WalkingRoute(name: "Return", points: [a, b, a])
+        let id = try await begin(g, route: route)
+        _ = try await guide(g, id)
+        _ = try await g.messages(on: 32)
+        let start = Date.now.addingTimeInterval(-4)
+        for (index, point) in [a, b, a, a].enumerated() {
+            let fix = WalkingFix(point: point, time: start.addingTimeInterval(Double(index)), accuracy: 4)
+            await g.runtime.handle(.location(id, .fix(fix)))
+        }
+        #expect(await g.runtime.state.navigation.arrived == route.id)
+        #expect(await g.runtime.state.navigation.phase == .idle)
+        let messages = try await g.messages(on: 32)
+        #expect(try messages.last { $0.type == 0x34 }?.object()["arrival"] as? Bool == true)
+        #expect(messages.last?.type == 3)
+        #expect(try messages.last?.object()["reason_code"] as? Int == 4)
     }
 
     @Test func locationLossAndArrivalEndTheWalkEvenInTheBackground() async throws {

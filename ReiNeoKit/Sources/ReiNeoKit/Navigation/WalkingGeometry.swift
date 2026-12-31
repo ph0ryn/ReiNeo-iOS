@@ -118,24 +118,42 @@ struct WalkingGeometry {
         self.steps = steps
     }
 
-    func nearest(to point: GeoPoint, previous: Double?) -> Match {
-        var best = Match(distance: .infinity, along: 0)
+    func nearest(to fix: WalkingFix, previous: Double?, course: Double?) -> Match {
+        let tolerance = 2.0
+        var nearest = Double.infinity
+        var candidates: [(segment: Int, along: Double, distance: Double)] = []
         for i in points.indices.dropFirst() {
             let a = points[i - 1]
             let d = a.offset(to: points[i])
-            let q = a.offset(to: point)
+            let q = a.offset(to: fix.point)
             let square = d.east * d.east + d.north * d.north
             guard square > 0 else { continue }
             let t = max(0, min(1, (q.east * d.east + q.north * d.north) / square))
             let distance = hypot(q.east - t * d.east, q.north - t * d.north)
+            nearest = min(nearest, distance)
+            guard distance <= nearest + tolerance else { continue }
             let along = distances[i - 1] + t * (distances[i] - distances[i - 1])
-            let moreLikely: Bool
-            if let previous, abs(distance - best.distance) <= 2 {
-                moreLikely = abs(along - previous) < abs(best.along - previous)
-            } else {
-                moreLikely = distance < best.distance
+            candidates.append((i, along, distance))
+        }
+
+        // Only resolve overlaps within two metres of the closest point. A heading can
+        // move the match by one GPS accuracy radius either side of a missed turn.
+        var best = Match(distance: nearest, along: 0)
+        var bestScore = Double.infinity
+        for (i, along, distance) in candidates where distance <= nearest + tolerance {
+            let change = along - (previous ?? 0)
+            var score = abs(change)
+            if let course, previous != nil {
+                let bearing = points[i - 1].bearing(to: points[i])
+                score -= fix.accuracy * cos((bearing - course) * .pi / 180)
+            } else if change < 0 {
+                // Opposite projections can differ slightly even on the same path.
+                score += tolerance
             }
-            if moreLikely { best = Match(distance: distance, along: along) }
+            if score < bestScore {
+                best = Match(distance: nearest, along: along)
+                bestScore = score
+            }
         }
         return best
     }

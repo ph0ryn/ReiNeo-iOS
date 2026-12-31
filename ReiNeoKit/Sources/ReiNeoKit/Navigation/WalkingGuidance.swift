@@ -87,7 +87,8 @@ struct WalkingGuidance {
             approaching = nil
             return true
         }
-        let match = geometry.nearest(to: fix.point, previous: progress)
+        let movement = motion(fix)
+        let match = geometry.nearest(to: fix, previous: progress, course: movement.course)
         let remaining = max(0, geometry.length - match.along)
         let onPath = match.distance <= max(20, fix.accuracy * 1.5)
         let near =
@@ -104,7 +105,6 @@ struct WalkingGuidance {
         } else if approaching.map({ fix.time.timeIntervalSince($0) > 5 }) ?? true {
             approaching = fix.time
         }
-        let movement = motion(fix)
         var result = WalkInstruction(state: onPath ? .following : .offRoute, point: fix.point)
         result.speedHundredths = movement.speed.map { Int(($0 * 100).rounded()) } ?? -1
         result.headingHundredths = movement.course.map { min(35999, Int(($0 * 100).rounded())) } ?? -1
