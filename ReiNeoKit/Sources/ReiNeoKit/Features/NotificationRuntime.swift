@@ -1,6 +1,27 @@
 import Foundation
 
 extension GlassesRuntime {
+    private static let museNotificationsKey = "muse.notifications"
+
+    public func setMuseNotifications(_ enabled: Bool) {
+        guard active, state.connection.ready, state.info.supportsMuse else { return }
+        defaults.set(enabled, forKey: Self.museNotificationsKey)
+        syncMuseNotifications()
+        publish()
+    }
+
+    func syncMuseNotifications() {
+        guard state.connection.ready, let registeredPeer, registeredPeer == device?.peer.id else { return }
+        let preference = defaults.object(forKey: Self.museNotificationsKey) as? Bool ?? true
+        let enabled = state.info.supportsMuse && preference
+        guard state.notifications.museEnabled != enabled else { return }
+        do {
+            let message = try Message(type: 0x53, object: ["muse notification": enabled])
+            guard send(21, message.encoded) != nil else { return }
+            state.notifications.museEnabled = enabled
+        } catch { report("Couldn’t change Muse notifications.") }
+    }
+
     public func checkNotifications() {
         guard let device, device.isReady else { return }
         request(.readANCS(device.id))

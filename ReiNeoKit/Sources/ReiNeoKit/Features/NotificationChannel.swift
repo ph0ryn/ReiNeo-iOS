@@ -17,6 +17,7 @@ public struct NotificationChannel: Sendable, Equatable {
     public private(set) var delivery: Delivery?
     public private(set) var reportedSwitch: Bool?
     public private(set) var requested: Bool?
+    public internal(set) var museEnabled: Bool?
     var recheckAfterReply = false
     var testReceipt: UInt16?
     private var testID: String?

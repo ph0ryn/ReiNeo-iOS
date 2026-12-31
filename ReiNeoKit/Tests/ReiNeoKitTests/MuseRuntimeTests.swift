@@ -190,6 +190,72 @@ struct MuseRuntimeTests {
         #expect(!String(describing: contents).contains(token))
     }
 
+    @Test func museNotificationsSyncBeforePairingAndReadyWithoutIPhoneSharing() async throws {
+        defer { cleanup() }
+        let g = try ConnectedGlasses(runtime: runtime())
+        try await g.connect()
+        await g.runtime.handle(.ancs(g.id, false))
+        _ = try await g.messages(on: 21)
+
+        try await g.receive(6, CapabilityPacket.response("OK", caps).encoded())
+        #expect(try await g.messages(on: 21) == [Message(type: 0x53, object: ["muse notification": true])])
+        #expect(await !g.runtime.state.muse.ready)
+        #expect(await g.runtime.state.muse.paired == nil)
+
+        try await g.receive(6, CapabilityPacket.update(caps).encoded())
+        try await g.muse(.tokenStatus(1, 1))
+        try await g.muse(.tokenStatus(0, 0))
+        try await g.muse(.ready(true))
+        #expect(try await g.messages(on: 21).isEmpty)
+        #expect(await g.runtime.state.ancs == false)
+        #expect(await g.runtime.state.notifications.requested == nil)
+    }
+
+    @Test func museNotificationChoiceIsSharedAcrossConnectionsAndLeavesChatOpen() async throws {
+        defer { cleanup() }
+        let g = try await setup()
+        await g.runtime.setForeground(true)
+        try await g.muse(start)
+        #expect(try await g.outgoingMuse(waitFor: 1).map(\.packet) == [.opened(14, true)])
+        let off = try Message(type: 0x53, object: ["muse notification": false])
+        await g.runtime.setMuseNotifications(false)
+        #expect(try await g.messages(on: 21) == [off])
+        #expect(await g.runtime.state.notifications.museEnabled == false)
+        #expect(await g.runtime.state.muse.openStreams == 1)
+        #expect(!stream.cancelled.withLock { $0 })
+        await g.runtime.handle(.closed(g.id, "Disconnected"))
+
+        let other = try ConnectedGlasses(runtime: runtime())
+        try await other.connect()
+        try await other.receive(6, CapabilityPacket.update(caps).encoded())
+        #expect(try await other.messages(on: 21) == [off])
+        await other.runtime.setForeground(true)
+        try await other.muse(.status(enabled: nil, state: 4))
+        _ = try await other.outgoingMuse()
+        await other.runtime.setMuseNotifications(true)
+        #expect(try await other.messages(on: 21) == [Message(type: 0x53, object: ["muse notification": true])])
+        #expect(await other.runtime.state.notifications.museEnabled == true)
+        await other.runtime.setMuseNotifications(false)
+        #expect(try await other.outgoingMuse().isEmpty)
+        #expect(await other.runtime.state.muse.status == 4)
+    }
+
+    @Test(arguments: [CapabilityPacket.response("OK", [:]), .update(["small.muse.main": "0.9.0.0"])])
+    func unsupportedGlassesGetMuseOffWithoutOverwritingTheSavedChoice(_ report: CapabilityPacket) async throws {
+        defer { cleanup() }
+        let g = try ConnectedGlasses(runtime: runtime())
+        try await g.connect()
+        await g.runtime.setForeground(true)
+        try await g.receive(6, CapabilityPacket.update(["small.navigation.main": "1.0.0.0"]).encoded())
+        #expect(try await g.messages(on: 21).isEmpty)
+        try await g.receive(6, report.encoded())
+        #expect(try await g.messages(on: 21) == [Message(type: 0x53, object: ["muse notification": false])])
+        await g.runtime.setMuseNotifications(true)
+        #expect(try await g.messages(on: 21).isEmpty)
+        try await g.receive(6, CapabilityPacket.update(caps).encoded())
+        #expect(try await g.messages(on: 21) == [Message(type: 0x53, object: ["muse notification": true])])
+    }
+
     @Test func bleWindowWaitsForTransportAcknowledgmentAndDefersCloseUntilTheLastChunk() async throws {
         defer { cleanup() }
         let g = try await setup()

@@ -21,7 +21,8 @@ public struct MuseState: Equatable, Sendable {
 }
 
 extension GlassesInfo {
-    public var supportsMuse: Bool { supports("small.muse.main", minimum: [1, 0, 0, 0]) }
+    static let museCapability = "small.muse.main"
+    public var supportsMuse: Bool { supports(Self.museCapability, minimum: [1, 0, 0, 0]) }
 }
 
 final class MuseLink {

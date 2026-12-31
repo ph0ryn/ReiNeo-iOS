@@ -52,9 +52,11 @@ extension GlassesRuntime {
             send(6, try CapabilityPacket.response("OK", appCapabilities).encoded(), on: link)
         case .update(let values):
             state.info.capabilities.merge(values) { _, new in new }
+            if values[GlassesInfo.museCapability] != nil { syncMuseNotifications() }
         case .response("OK", let values):
             state.info.capabilities = values
             state.info.hasCapabilities = true
+            syncMuseNotifications()
             log("Received \(values.count) capabilities over \(link.rawValue)")
         case .response:
             state.info.hasCapabilities = true
