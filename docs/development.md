@@ -26,7 +26,7 @@ xcodebuild -project ReiNeo.xcodeproj -scheme ReiNeo \
   -configuration Release -destination 'generic/platform=iOS' build
 ```
 
-画面テストには、グラスの登録も ReiNeo の履歴もないテスト用の iPhone を使う。`DEVICE_ID` は Xcode に表示される端末の識別子、`YOUR_TEAM_ID` は[署名に使うチームの ID](#ビルドと署名) に置き換える。
+画面テストには、グラスが未登録で Mac Link が未設定のテスト用 iPhone を使う。RayNeo アカウントからサインアウトし、ReiNeo に会話履歴、録音、通信ログが残っていないことを確認する。`DEVICE_ID` は Xcode に表示される端末の識別子、`YOUR_TEAM_ID` は[署名に使うチームの ID](#ビルドと署名) に置き換える。
 
 ```sh
 xcodebuild -project ReiNeo.xcodeproj -scheme ReiNeo \
