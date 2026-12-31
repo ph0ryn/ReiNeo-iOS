@@ -52,7 +52,9 @@ public final class GlassesController {
         switch command {
         case .scan: bluetooth.search()
         case .stopScan: bluetooth.stopSearch()
-        case .cancelSelection(let peer): bluetooth.cancelSelection(peer)
+        case .cancelSelection(let peer):
+            accessory.stopWatching(peer)
+            bluetooth.cancelSelection(peer)
         case .connect(let peer):
             accessory.watch(peer)
             bluetooth.connect(peer)

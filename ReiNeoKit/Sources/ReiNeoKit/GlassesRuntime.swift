@@ -6,18 +6,21 @@ public actor GlassesRuntime {
     private var observers: [UUID: AsyncStream<GlassesState>.Continuation] = [:]
     private let commands = AsyncStream<LinkCommand>.makeStream()
     private let keychain = Keychain()
+    private let deleteRegistration: @Sendable () throws -> Void
     let defaults: UserDefaults
     let cloud: RayNeoCloud
     let voice: VoiceClient
     let museConnector: MuseConnector
     private let logger = Logger(subsystem: "dev.ph0ryn.ReiNeo", category: "Runtime")
     private var registration: Registration?
+    private var unlinkReply: CheckedContinuation<Bool, Never>?
     var registeredPeer: UUID? { registration?.confirmed == true ? registration?.id : nil }
+    private var offlineConnection: Connection { registration.map { .disconnected($0.name) } ?? .unpaired }
     private var selected: Peer?
     private var expectedPeer: UUID? {
         guard state.discovery == .idle else { return nil }
         if let selected { return selected.id }
-        return state.systemSetup.allowsAutomaticConnection ? registeredPeer : nil
+        return state.allowsAutomaticConnection ? registeredPeer : nil
     }
     private var requiresSystemAuthorization = false
     private var resumeAfterSearch = false
@@ -83,19 +86,17 @@ public actor GlassesRuntime {
     let macRelay = MacRelay()
 
     public init() {
-        defaults = .standard
-        museConnector = .live
-        recordings = RecordingLibrary()
         let cloud = RayNeoCloud(vault: Keychain())
-        self.cloud = cloud
-        voice = .live(cloud)
+        self.init(voice: .live(cloud), cloud: cloud)
     }
 
     init(
         voice: VoiceClient, recordings: RecordingLibrary = RecordingLibrary(),
         cloud: RayNeoCloud = RayNeoCloud(vault: Keychain()), defaults: sending UserDefaults = .standard,
-        muse: MuseConnector = .live
+        muse: MuseConnector = .live,
+        deleteRegistration: @escaping @Sendable () throws -> Void = { try Keychain().delete(.registration) }
     ) {
+        self.deleteRegistration = deleteRegistration
         self.recordings = recordings
         museConnector = muse
         self.cloud = cloud
@@ -146,6 +147,7 @@ public actor GlassesRuntime {
     private func unsubscribe(_ id: UUID) { observers.removeValue(forKey: id) }
 
     func publish() {
+        state.unlinkTarget = unlinkTarget
         state.microphoneOwner = audio?.owner
         state.microphoneInterrupted = audio?.interrupted == true
         for subscriber in observers.values { subscriber.yield(state) }
@@ -173,9 +175,94 @@ public actor GlassesRuntime {
         publish()
     }
 
+    private var unlinkTarget: UnlinkTarget? {
+        guard let registration, registration.confirmed, selected == nil, state.discovery == .idle,
+            !state.systemSetup.waitingForPicker, !state.unlinking, state.pendingChange == nil,
+            device == nil || device?.isReady == true
+        else { return nil }
+        let peer = device?.peer ?? Peer(id: registration.id, name: registration.name)
+        return UnlinkTarget(peer: peer, connection: device?.id)
+    }
+
+    public func unlink(
+        _ target: UnlinkTarget, removeAccessory: @MainActor @Sendable (UUID) async throws -> Void
+    ) async {
+        guard !state.unlinking else { return }
+        guard active, target == unlinkTarget else {
+            report("The connection changed. Review your glasses before unlinking.")
+            return
+        }
+        state.issue = nil
+        if target.connected, !sendUnlinkRequest() { return }
+        state.connection = .unlinking(target.peer.name)
+        defer {
+            state.connection = offlineConnection
+            publish()
+        }
+        var warnings: [String] = []
+        if let connection = target.connection {
+            notifyMac()
+            let confirmed = await withCheckedContinuation { reply in
+                unlinkReply = reply
+                armDeadline(id: connection, seconds: 2)
+                publish()
+            }
+            if !confirmed {
+                warnings.append("The glasses didn’t confirm the unlink request. They may still be paired.")
+            }
+        }
+
+        // Cancel by peripheral even when iOS is already trying to reopen a lost link.
+        let id = target.peer.id
+        request(.cancelSelection(id))
+        endConnection()
+        stopWalk()
+        endAnswers(reason: nil)
+        do {
+            try deleteRegistration()
+        } catch {
+            report("Couldn’t remove the glasses from ReiNeo. " + error.localizedDescription)
+            return
+        }
+        registration = nil
+        let managed = state.systemSetup.hasAuthorizedAccessory
+        clearSystemSetup(for: id)
+        state.companionApps = CompanionApp.catalog(including: [])
+        state.toDos = ToDoList()
+        completedRewinds.removeAll()
+        log("Removed glasses from ReiNeo")
+        if managed {
+            publish()
+            do {
+                try await removeAccessory(id)
+            } catch {
+                log("iOS accessory removal failed. " + error.localizedDescription)
+                warnings.append(
+                    "iOS didn’t confirm removal. If the glasses are in Settings → Bluetooth, tap ⓘ, then Forget This Device."
+                )
+            }
+        }
+        if !warnings.isEmpty { report(warnings.joined(separator: " ")) }
+    }
+
+    private func sendUnlinkRequest() -> Bool {
+        do {
+            let off = try NotificationChannel.display(false)
+            guard send(21, off.encoded) != nil else { return false }
+            return send(16, TLV(0x14, []).encoded, needsAck: true) != nil
+        } catch {
+            report("Couldn’t turn off notification forwarding. " + error.localizedDescription)
+            return false
+        }
+    }
+
+    private func finishUnlinkRequest(confirmed: Bool) {
+        unlinkReply?.resume(returning: confirmed)
+        unlinkReply = nil
+    }
+
     public func findGlasses() {
-        guard device == nil, selected == nil, state.systemSetup.allowsAutomaticConnection,
-            state.discovery != .scanning
+        guard device == nil, selected == nil, state.allowsAutomaticConnection, state.discovery != .scanning
         else { return }
         if state.discovery == .idle {
             switch state.connection {
@@ -186,7 +273,7 @@ public actor GlassesRuntime {
         cancelRetry()
         state.issue = nil
         state.nearby.removeAll()
-        state.connection = registration.map { .disconnected($0.name) } ?? .unpaired
+        state.connection = offlineConnection
         state.discovery = .scanning
         request(.scan)
         publish()
@@ -207,7 +294,7 @@ public actor GlassesRuntime {
     }
 
     public func pair(_ peer: Peer) {
-        guard device == nil, state.systemSetup.allowsAutomaticConnection,
+        guard device == nil, state.allowsAutomaticConnection,
             state.discovery != .idle, state.nearby.contains(peer)
         else {
             return
@@ -229,7 +316,7 @@ public actor GlassesRuntime {
     ) async throws -> Data {
         try Task.checkCancellation()
         guard registration == nil || registration?.id == id else { throw PairingError.differentGlasses }
-        guard device == nil, selected == nil, state.discovery == .idle,
+        guard !state.unlinking, device == nil, selected == nil, state.discovery == .idle,
             !state.systemSetup.waitingForPicker, !name.isEmpty
         else { throw PairingError.unexpectedState }
         let peer = Peer(id: id, name: registration?.name ?? name)
@@ -291,8 +378,7 @@ public actor GlassesRuntime {
     }
 
     public func reconnect() {
-        guard state.systemSetup.allowsAutomaticConnection, state.discovery == .idle, selected == nil,
-            let registration
+        guard state.allowsAutomaticConnection, state.discovery == .idle, selected == nil, let registration
         else { return }
         if case .waiting = state.connection { request(.cancelSelection(registration.id)) }
         if let device {
@@ -586,7 +672,12 @@ public actor GlassesRuntime {
     }
 
     private func expire(_ id: UUID) {
-        guard !Task.isCancelled, device?.id == id, device?.isReady != true else { return }
+        guard !Task.isCancelled, device?.id == id else { return }
+        if state.unlinking {
+            finishUnlinkRequest(confirmed: false)
+            return
+        }
+        guard device?.isReady != true else { return }
         fail("The glasses didn’t finish connecting. Check that they’re powered on and nearby.", retry: true)
     }
 
@@ -604,7 +695,7 @@ public actor GlassesRuntime {
     }
 
     private func scheduleRetry() {
-        guard registration?.confirmed == true, !state.bluetoothUnavailable, state.systemSetup.allowsAutomaticConnection
+        guard registration?.confirmed == true, !state.bluetoothUnavailable, state.allowsAutomaticConnection
         else { return }
         cancelRetry()
         let delay = retryDelay
@@ -622,6 +713,7 @@ public actor GlassesRuntime {
     }
 
     private func endConnection() {
+        finishUnlinkRequest(confirmed: false)
         endSearch()
         wakeCheck?.cancel()
         wakes.removeAll()
@@ -660,7 +752,7 @@ public actor GlassesRuntime {
         state.notifications = NotificationChannel()
         state.accessory = .disconnected
         state.mfiVerified = false
-        state.connection = registration.map { .disconnected($0.name) } ?? .unpaired
+        if !state.unlinking { state.connection = offlineConnection }
         notifyMac()
     }
 
@@ -674,7 +766,7 @@ public actor GlassesRuntime {
         _ bus: UInt8, _ payload: Data, on link: Link = .ble, needsAck: Bool = true,
         trackAccessoryWrite: Bool = false
     ) -> UInt16? {
-        guard let device, device.isReady else { return nil }
+        guard let device, device.isReady, !state.unlinking else { return nil }
         do {
             let packet = try device.packet(bus: bus, payload: payload, on: link, needsAck: needsAck)
             try apply(packet, to: device, receipt: trackAccessoryWrite && link == .mfi ? device.lastNumber : nil)
@@ -686,6 +778,7 @@ public actor GlassesRuntime {
     }
 
     private func dispatch(_ frame: Frame, on link: Link) {
+        if state.unlinking && frame.bus != 16 { return }
         do {
             let payload = try Payload(bus: frame.bus, bytes: frame.payload)
             if case .message(_, let message) = payload, try holdWake(frame, message, on: link) {
@@ -693,6 +786,10 @@ public actor GlassesRuntime {
                 return
             }
             switch payload {
+            case .pairing(let fields) where link == .ble:
+                if fields.contains(where: { $0.tag == 0x15 || $0 == TLV(0x17, [0]) }) {
+                    finishUnlinkRequest(confirmed: true)
+                }
             case .capabilities(let packet):
                 try handleCapabilities(packet, on: link)
             case .developer(let record):

@@ -72,6 +72,13 @@ final class GlassesSetup {
         activate()
     }
 
+    func removeAccessory(_ id: UUID) async throws {
+        guard let session, activated, let item = Self.authorizedAccessory(id, in: session) else {
+            throw SetupError.accessChanged
+        }
+        try await session.removeAccessory(item)
+    }
+
     func resume(_ peer: Peer) {
         guard !showing, setup == nil else { return }
         guard let session, activated, let item = Self.authorizedAccessory(peer.id, in: session) else {

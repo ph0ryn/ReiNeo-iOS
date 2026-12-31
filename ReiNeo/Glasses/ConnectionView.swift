@@ -167,10 +167,57 @@ struct ConnectionView: View {
             Section {
                 NavigationLink("Connection Activity") { ActivityView() }
             }
+            UnlinkGlassesSection()
         }
         .navigationTitle("Connection")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { RefreshButton() }
+        .disabled(model.state.unlinking)
+    }
+}
+
+private struct UnlinkGlassesSection: View {
+    @Environment(GlassesModel.self) private var model
+    @State private var proposed: UnlinkTarget?
+    @State private var removed: String?
+
+    private let bluetoothHelp =
+        "If your glasses still appear in Settings → Bluetooth, tap ⓘ next to their name, then tap Forget This Device."
+
+    var body: some View {
+        if model.state.unlinking {
+            Section { ProgressView("Unlinking glasses…") }
+        } else if let target = model.state.unlinkTarget {
+            Section {
+                Button("Unlink Glasses", role: .destructive) { proposed = target }
+                    .disabled(model.setup.showing)
+                    .accessibilityIdentifier("unlink-glasses")
+            }
+            .alert(
+                "Unlink \(proposed?.peer.name ?? target.peer.name)?",
+                isPresented: Binding(get: { proposed != nil }, set: { if !$0 { proposed = nil } }),
+                presenting: proposed
+            ) { pair in
+                Button("Cancel", role: .cancel) {}
+                Button("Unlink", role: .destructive) {
+                    Task {
+                        await model.runtime.unlink(pair, removeAccessory: model.setup.removeAccessory)
+                        if await model.runtime.state.connection == .unpaired { removed = pair.peer.name }
+                    }
+                }
+            } message: { pair in
+                let effect = pair.connected
+                    ? "This ends current activities and stops automatic reconnection. You’ll need to pair again."
+                    : "Your glasses aren’t connected. Reconnect first to unlink them too. If you continue now, only this iPhone will forget them."
+                Text("\(effect)\n\n\(bluetoothHelp)")
+            }
+        } else if let removed, model.state.connection == .unpaired {
+            Section {
+                Label("Removed \(removed) from ReiNeo", systemImage: "checkmark.circle")
+            } footer: {
+                Text(bluetoothHelp)
+            }
+        }
     }
 }
 

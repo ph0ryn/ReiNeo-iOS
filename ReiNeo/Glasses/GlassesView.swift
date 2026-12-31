@@ -65,7 +65,7 @@ struct GlassesView: View {
                 .accessibilityIdentifier("storage")
             }
         }
-        .disabled(model.state.systemSetup.waitingForPicker)
+        .disabled(model.state.systemSetup.waitingForPicker || model.state.unlinking)
         .navigationTitle("Glasses")
         .toolbar {
             if model.connected {
@@ -85,7 +85,7 @@ struct GlassesView: View {
                 Spacer()
                 if !model.connected {
                     switch model.state.connection {
-                    case .connecting, .authenticating: ProgressView()
+                    case .connecting, .authenticating, .unlinking: ProgressView()
                     default: EmptyView()
                     }
                 }
@@ -127,6 +127,7 @@ struct GlassesView: View {
             case .connecting: Text("Connecting automatically…")
             case .waiting: Text("Waiting for glasses")
             case .authenticating: Text("Verifying registration…")
+            case .unlinking: Text("Unlinking glasses…")
             default:
                 if case .verificationRequired = model.state.systemSetup {
                     Text("Ready to verify registration")

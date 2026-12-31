@@ -271,6 +271,7 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Reconnect"].exists)
         XCTAssertFalse(app.buttons["Reconnect"].isEnabled)
         app.reveal(app.buttons["Connection Activity"])
+        XCTAssertFalse(app.buttons["unlink-glasses"].exists)
         app.tabBars.buttons["Settings"].tap()
         XCTAssertTrue(app.buttons["account"].waitForExistence(timeout: 3))
         XCTAssertFalse(app.staticTexts["Connections"].exists)

@@ -54,6 +54,12 @@ final class AccessoryLink: NSObject {
         watched = peer
     }
 
+    func stopWatching(_ peer: UUID) {
+        guard watched?.id == peer else { return }
+        watched = nil
+        stop()
+    }
+
     func monitor(_ id: UUID, peer: Peer, serial: String?) {
         if target?.id != id { stop() }
         target = (id, peer, serial)

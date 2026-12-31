@@ -239,6 +239,10 @@ iOS の管理対象になった機器は、起動時に許可済みの一覧と�
 
 未登録のグラスでは、新しく発行したクライアント識別子をボンディング前に Keychain に仮保存する。グラスが提示した機器情報、認証応答、登録先の再読み出しを確認してから登録を確定する。システムが追加の認可を求める場合は [finishAuthorization](https://developer.apple.com/documentation/accessorysetupkit/asaccessorysession/finishauthorization(for:settings:completionhandler:)) の成功も待つ。待機中の接続は機能、MFi、Mac に渡さない。拒否や途中終了後は、保存済みの登録を残して再選択を求める。
 
+「Unlink Glasses」の確定時には、確認画面を開いたときの機器と接続を照合する。認証済みの BLE 接続では、通常通知の転送をオフにする要求に続けて、バス 16 で受領確認付きの `0x14`（値なし）を送る。同じ接続の `0x15` または `0x17`（値が 1 バイトの `0`）を最長 2 秒待つ。通信 ACK だけでは解除を確認できない。
+
+未接続、応答前の切断、時間切れでも、BLE と MFi の接続待ちや復旧処理を止め、Keychain のグラス登録と該当機器の移行・認可状態を消す。iOS が管理するグラスは、登録を削除した後に `GlassesSetup` が Bluetooth 識別子の一致する認可済み機器だけを [removeAccessory](https://developer.apple.com/documentation/accessorysetupkit/asaccessorysession/removeaccessory(_:completionhandler:)) に渡す。これにより iOS から届く削除通知で再認可待ちに戻ることはない。
+
 接続の復元直後は、認証が済むまで通常の機能メッセージを最大 128 件保留する。受信から 5 秒以上経ったメッセージは配信せず、満杯のときは先に取り除く。それでも収まらない場合は、開始と停止の片方だけを実行しないように接続ごと破棄する。登録済みのグラスを自動復元中なら、時間を置いて接続し直す。認証の拒否では再試行しない。
 
 Live Rewind は設定通知の受信を妨げないよう別に数え、最大 1,024 件、メッセージ全体の合計で 2 MiB までとする。上限を超えた区間は丸ごと破棄し、認証後にエラーを 1 回だけ返す。認証時に受信から 5 秒以上経ったものは配信しない。認証に失敗した場合は保留分をすべて破棄する。

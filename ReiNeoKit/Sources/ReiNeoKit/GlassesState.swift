@@ -6,13 +6,14 @@ public enum Connection: Sendable, Equatable {
     case waiting(String)
     case authenticating(String)
     case connected(String)
+    case unlinking(String)
     case disconnected(String)
 
     public var name: String? {
         switch self {
         case .unpaired: nil
         case .connecting(let name), .waiting(let name), .authenticating(let name), .connected(let name),
-            .disconnected(let name):
+            .unlinking(let name), .disconnected(let name):
             name
         }
     }
@@ -30,12 +31,20 @@ public struct Diagnostic: Identifiable, Equatable, Sendable, Codable {
     public let message: String
 }
 
+/// The pair and the connection the user saw when confirming removal.
+public struct UnlinkTarget: Equatable, Sendable {
+    public let peer: Peer
+    let connection: UUID?
+    public var connected: Bool { connection != nil }
+}
+
 public struct GlassesState: Sendable, Equatable {
     public enum Discovery: Sendable, Equatable {
         case idle, scanning, finished
     }
 
     public internal(set) var connection: Connection = .unpaired
+    public internal(set) var unlinkTarget: UnlinkTarget?
     public internal(set) var discovery: Discovery = .idle
     public internal(set) var systemSetup: SystemSetup = .unavailable
     public internal(set) var hasClassicIdentifier: Bool?
@@ -69,12 +78,21 @@ public struct GlassesState: Sendable, Equatable {
     var microphoneInterrupted = false
     var bluetoothUnavailable = false
 
+    public var unlinking: Bool {
+        if case .unlinking = connection { return true }
+        return false
+    }
+
+    var allowsAutomaticConnection: Bool {
+        !unlinking && !systemSetup.waitingForPicker && !systemSetup.requiresSelection
+    }
+
     public var canFindAccessory: Bool {
         guard !bluetoothUnavailable, discovery == .idle, accessory.canPair, systemSetup != .unavailable,
-            systemSetup.allowsAutomaticConnection
+            allowsAutomaticConnection
         else { return false }
         switch connection {
-        case .unpaired, .connecting, .authenticating: return false
+        case .unpaired, .connecting, .authenticating, .unlinking: return false
         case .waiting, .disconnected, .connected: return true
         }
     }

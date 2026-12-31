@@ -18,7 +18,12 @@ public enum SystemSetup: Sendable, Equatable {
         }
     }
 
-    var allowsAutomaticConnection: Bool { !waitingForPicker && !requiresSelection }
+    var hasAuthorizedAccessory: Bool {
+        switch self {
+        case .managed, .verificationRequired: true
+        default: false
+        }
+    }
 }
 
 extension GlassesRuntime {
@@ -27,6 +32,15 @@ extension GlassesRuntime {
     private static let revokedAccessory = "accessory.revoked"
     private static let accessRemovedMessage =
         "iOS removed access to these glasses. Use Find Nearby Glasses to authorize them again."
+
+    func clearSystemSetup(for id: UUID) {
+        for key in [Self.pendingMigration, Self.systemAccessory, Self.revokedAccessory]
+        where defaults.string(forKey: key) == id.uuidString {
+            defaults.removeObject(forKey: key)
+        }
+        state.systemSetup = .unavailable
+        state.hasClassicIdentifier = nil
+    }
 
     /// Migration has to be presented before this process creates a CBCentralManager.
     /// A Bluetooth restoration launch must never wait for a scene or an onscreen picker.
@@ -61,9 +75,9 @@ extension GlassesRuntime {
     }
 
     public func scheduleAccessoryMigration(_ wanted: Bool) {
-        guard active, let registeredPeer, state.systemSetup == .available || state.systemSetup == .scheduled else {
-            return
-        }
+        guard active, !state.unlinking, let registeredPeer,
+            state.systemSetup == .available || state.systemSetup == .scheduled
+        else { return }
         if wanted {
             defaults.set(registeredPeer.uuidString, forKey: Self.pendingMigration)
         } else {
