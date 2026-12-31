@@ -170,7 +170,12 @@ extension GlassesRuntime {
         dashboardRequest = nil
         state.dashboard.phase = .idle
         state.dashboard.issue = issue
-        if issue == nil { sendClocksIfRequested() } else { pendingClock = nil }
+        if issue == nil {
+            sendClocksIfRequested()
+            pushCurrentWeather()
+        } else {
+            pendingClock = nil
+        }
     }
 
     func disconnectDashboard() {

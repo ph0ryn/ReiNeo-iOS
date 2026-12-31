@@ -47,6 +47,7 @@ extension GlassesRuntime {
         state.account.languages = []
         state.account.languageIssue = nil
         state.account.email = await cloud.email
+        startWeatherSync()
         announceCapabilities()
         publish()
         Task { await refreshVoiceLanguages() }

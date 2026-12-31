@@ -17,13 +17,14 @@ enum WeatherLocationEvent: Sendable {
 }
 
 struct WeatherCache {
+    static let lifetime: TimeInterval = 3600
     var location: WeatherLocation?
     var forecast: (point: GeoPoint, data: WeatherForecast, fetched: Date)?
 
     func forecast(for point: GeoPoint?, language: String, at date: Date) -> WeatherForecast? {
         guard let forecast, forecast.data.language == language,
             point == nil || point == forecast.point,
-            (0..<3600).contains(date.timeIntervalSince(forecast.fetched))
+            (0..<Self.lifetime).contains(date.timeIntervalSince(forecast.fetched))
         else { return nil }
         return forecast.data
     }
@@ -46,6 +47,44 @@ final class WeatherRequest {
 }
 
 extension GlassesRuntime {
+    func startWeatherSync() {
+        guard state.connection.ready, state.account.email != nil else { return }
+        if state.dashboard.layout == nil {
+            refreshDashboard()
+        } else {
+            pushCurrentWeather()
+        }
+    }
+
+    func pushCurrentWeather() {
+        guard state.account.email != nil, !state.unlinking, weatherOnline, weatherRequest == nil else { return }
+        requestCurrentWeather(on: .ble)
+    }
+
+    func refreshWeatherIfNeeded(at date: Date = .now) {
+        guard !Task.isCancelled, state.dashboard.layout != nil || dashboardRequest == nil else { return }
+        if state.dashboard.weatherIssue == nil, weatherCache.forecast(for: nil, language: weatherLanguage, at: date) != nil {
+            return
+        }
+        pushCurrentWeather()
+    }
+
+    private func scheduleWeatherRefresh() {
+        weatherRefresh.arm(after: .seconds(WeatherCache.lifetime)) { [weak self] in
+            await self?.refreshWeatherIfNeeded()
+        }
+    }
+
+    func weatherNetworkChanged(_ online: Bool) {
+        guard online != weatherOnline else { return }
+        weatherOnline = online
+        if online {
+            pushCurrentWeather()
+        } else if weatherRequest?.fetch != nil {
+            stopWeatherRequest("Connect to the internet to get local weather.")
+        }
+    }
+
     func requestCurrentWeather(on link: Link) {
         guard let device, device.isReady else { return }
         if let weatherRequest {
@@ -65,7 +104,10 @@ extension GlassesRuntime {
     }
 
     func resumeWeatherAfterRestore() {
-        guard let weatherRequest, weatherRequest.waitingForAccount else { return }
+        guard let weatherRequest, weatherRequest.waitingForAccount else {
+            startWeatherSync()
+            return
+        }
         weatherRequest.waitingForAccount = false
         locateForWeather(weatherRequest)
     }
@@ -115,6 +157,10 @@ extension GlassesRuntime {
             return
         }
         weatherCache.forecast = nil
+        guard weatherOnline else {
+            stopWeatherRequest("Connect to the internet to get local weather.")
+            return
+        }
         operation.fetch = Task { [weak self, cloud] in
             do {
                 try Task.checkCancellation()
@@ -131,6 +177,7 @@ extension GlassesRuntime {
     private func receivedWeather(_ data: WeatherForecast, point: GeoPoint, id: UUID) {
         guard weatherRequest?.id == id, weatherRequest?.connection == device?.id else { return }
         weatherCache.forecast = (point, data, .now)
+        scheduleWeatherRefresh()
         sendWeather(data)
         publish()
     }
@@ -173,10 +220,15 @@ extension GlassesRuntime {
         if let weatherRequest { request(.stopWeatherLocation(weatherRequest.id)) }
         weatherRequest = nil
         state.dashboard.weatherIssue = issue
+        if let issue {
+            log(issue)
+            if weatherOnline, state.account.email != nil { scheduleWeatherRefresh() }
+        }
     }
 
     func resetWeather() {
         stopWeatherRequest()
+        weatherRefresh.cancel()
         weatherCache = WeatherCache()
     }
 }

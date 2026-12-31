@@ -135,6 +135,7 @@ enum DashboardWire {
         let data = try Message.json([
             "location": forecast.language == "ja" ? "私の位置情報" : "My Location",
             "temp": hour.temperature, "icon": hour.icon, "des": hour.text,
+            "temp_high": forecast.high, "temp_low": forecast.low,
         ])
         return try command("current_weather_update", data: data, date: date)
     }

@@ -49,6 +49,7 @@ enum LinkEvent: Sendable {
     case written(UUID, Link, Data, receipt: UInt16? = nil)
     case location(UUID, WalkLocationEvent)
     case weatherLocation(UUID, WeatherLocationEvent)
+    case weatherNetwork(Bool)
     case completionExpired(SpeechCompletion)
     case clockChanged
     case diagnostic(String)

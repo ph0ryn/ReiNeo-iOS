@@ -47,6 +47,8 @@ public actor GlassesRuntime {
     var dashboardRequest: DashboardRequest?
     var weatherRequest: WeatherRequest?
     var weatherCache = WeatherCache()
+    let weatherRefresh = SessionDeadline()
+    var weatherOnline = true
     var pendingClock: Link?
     var lastClockUpdate: Message?
     var wakes: [WakeRequest] = []
@@ -478,7 +480,10 @@ public actor GlassesRuntime {
         updateLifeLogPage()
         log(foreground ? "App active" : "App in background")
         if device?.isReady == true {
-            if foreground { checkAccessory() }
+            if foreground {
+                checkAccessory()
+                refreshWeatherIfNeeded()
+            }
             sendForeground()
         }
         publish()
@@ -517,6 +522,8 @@ public actor GlassesRuntime {
             receiveLocation(update, id: id)
         case .weatherLocation(let id, let update):
             receiveWeatherLocation(update, id: id)
+        case .weatherNetwork(let online):
+            weatherNetworkChanged(online)
         case .waiting(let id):
             guard device == nil, selected == nil, let registration, registration.id == id,
                 case .connecting = state.connection
@@ -699,6 +706,7 @@ public actor GlassesRuntime {
             log("Glasses authenticated")
             sendForeground()
             refresh()
+            startWeatherSync()
             reconnectWalk(to: session.peer.id)
             retryMissingReports(id)
             scheduleCapabilityAnnouncement(id)

@@ -165,7 +165,7 @@ struct DashboardView: View {
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(
-                        "Use Edit to reorder or remove widgets. ReiNeo updates world clocks and uses your approximate location to get local weather from RayNeo when your glasses request it."
+                        "Use Edit to reorder or remove widgets. ReiNeo updates world clocks automatically. When you’re signed in, ReiNeo sends your approximate location to RayNeo to update the temperature beside the clock, even without the Weather widget."
                     )
                     if !layout.wrappedValue.canEditClocks {
                         Text("These glasses use a different city list. Existing clocks will be kept.")

@@ -76,12 +76,23 @@ struct WeatherTests {
         #expect(weather.integer("temp") == -3)
         #expect(weather.integer("icon") == 400)
         #expect(weather["des"] as? String == "雪")
-        #expect(Set(weather.keys) == ["location", "temp", "icon", "des"])
+        #expect(weather.integer("temp_high") == 0)
+        #expect(weather.integer("temp_low") == -5)
+        #expect(Set(weather.keys) == ["location", "temp", "icon", "des", "temp_high", "temp_low"])
 
         for (seconds, expected): (TimeInterval, Int) in [(-7200, -5), (-1, -5), (3599, -3), (3600, 0)] {
             let next = try DashboardWire.currentWeather(forecast, date: now.addingTimeInterval(seconds))
             #expect(try next.object().nested("payload")?.nested("data")?.integer("temp") == expected)
         }
+    }
+
+    @Test func currentWeatherPrefersReportedHighAndLowToTheHourlyRange() throws {
+        let forecast = try WeatherForecast(["hourly": [hour], "tempMax": "9", "tempMin": -2], language: "en")
+        let message = try DashboardWire.currentWeather(forecast)
+        let weather = try #require(try message.object().nested("payload")?.nested("data"))
+        #expect(weather.integer("temp") == 0)
+        #expect(weather.integer("temp_high") == 9)
+        #expect(weather.integer("temp_low") == -2)
     }
 
     @Test func aWeatherServiceRejectionInTheJSONEnvelopeUsesTheExistingTokenRefresh() async throws {
