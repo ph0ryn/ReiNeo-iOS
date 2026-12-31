@@ -44,6 +44,7 @@ public enum MacPermission: Sendable { case control, logs }
 public struct MacState: Equatable, Sendable {
     public enum Status: String, Sendable { case off, relaying, unavailable }
     public internal(set) var paired = false
+    public internal(set) var resetting = false
     public internal(set) var address: String?
     public internal(set) var port: UInt16 = RelayProtocol.defaultPort
     public internal(set) var control = false
@@ -95,6 +96,7 @@ enum RelayInput: Sendable {
     case bytes(UUID, Link, TraceRecord.Kind, Data, Date)
     case gap(Int)
     case refresh, clearLogs
+    case resetLogs(CheckedContinuation<Void, any Error>)
 }
 
 /// Synchronous side of Mac Link, confined to GlassesRuntime. RelayService drains its stream independently.
@@ -145,6 +147,13 @@ final class MacRelay {
         recorder.yield(item)
     }
 
+    func resetLogs(_ reply: CheckedContinuation<Void, any Error>) {
+        guard let recorder, case .enqueued = recorder.yield(.resetLogs(reply)) else {
+            reply.resume(throwing: RelayError.disconnected)
+            return
+        }
+    }
+
     private func flushGap() {
         guard dropped > 0 else { return }
         recorder?.yield(.gap(dropped))
@@ -185,7 +194,7 @@ extension GlassesRuntime {
     func consumedRecords(_ count: Int) { macRelay.consumed(count) }
 
     public func createMacPairing() throws {
-        guard state.mac.keyError == nil else { throw RelayError.notConfigured }
+        guard !state.mac.paired, !state.mac.resetting, state.mac.keyError == nil else { throw RelayError.notConfigured }
         let next = try RelaySettings(key: Handshake.random(count: 32))
         try saveMac(next)
     }
@@ -200,7 +209,7 @@ extension GlassesRuntime {
     }
 
     public func allowMac(_ permission: MacPermission, _ enabled: Bool) throws {
-        guard var settings = macRelay.settings else { throw RelayError.notConfigured }
+        guard !state.mac.resetting, var settings = macRelay.settings else { throw RelayError.notConfigured }
         switch permission {
         case .control: settings.control = enabled
         case .logs: settings.logs = enabled
@@ -208,10 +217,24 @@ extension GlassesRuntime {
         try saveMac(settings)
     }
 
-    public func resetMacLink() throws {
-        try macStore.delete()
+    public func resetMacLink() async throws {
+        guard !state.mac.resetting else { throw RelayError.disconnected }
+        state.mac.resetting = true
+        var disabled = macRelay.settings
+        disabled?.control = false
+        disabled?.logs = false
+        applyMac(disabled, keyError: state.mac.keyError)
+        do {
+            // Queue behind prior writes and the revocation on the same recorder stream.
+            try await withCheckedThrowingContinuation { macRelay.resetLogs($0) }
+            try macStore.delete()
+        } catch {
+            state.mac.resetting = false
+            publish()
+            throw error
+        }
+        state.mac.resetting = false
         applyMac(nil)
-        record(.clearLogs)
     }
 
     public func clearAllLogs() {
@@ -221,6 +244,7 @@ extension GlassesRuntime {
     }
 
     public func refreshMacLink() {
+        guard !state.mac.resetting else { return }
         if state.mac.keyError != nil { loadMac() } else { record(.refresh) }
     }
 

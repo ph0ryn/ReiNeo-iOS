@@ -116,9 +116,9 @@ actor RelayService {
             case .refresh:
                 await refresh()
             case .clearLogs:
-                captures.removeAll()
-                wipeJournal()
-                await reportStatus()
+                await wipeJournal()
+            case .resetLogs(let reply):
+                await wipeJournal(reply)
             }
         }
         shutdown()
@@ -385,16 +385,21 @@ actor RelayService {
         }
     }
 
-    private func wipeJournal() {
+    private func wipeJournal(_ reply: CheckedContinuation<Void, any Error>? = nil) async {
+        captures.removeAll()
         do {
-            if let journal {
-                try journal.reset()
-            } else {
+            if reply == nil && journal == nil {
                 try TraceJournal.destroy(file: file)
+            } else {
+                try openJournal().reset()
             }
             logError = nil
+            await reportStatus()
+            reply?.resume()
         } catch {
             logError = error.localizedDescription
+            await reportStatus()
+            reply?.resume(throwing: error)
         }
     }
 

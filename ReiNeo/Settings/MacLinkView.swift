@@ -33,7 +33,9 @@ struct MacLinkView: View {
 
     var body: some View {
         Form {
-            if let keyError = mac.keyError {
+            if mac.resetting {
+                ProgressView("Resetting Mac Link…")
+            } else if let keyError = mac.keyError {
                 Section {
                     Text(keyError).foregroundStyle(.red)
                     Button("Retry") { Task { await model.runtime.refreshMacLink() } }

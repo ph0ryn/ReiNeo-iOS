@@ -25,7 +25,8 @@ struct MacRuntimeTests {
         #expect(throws: RelayError.invalidPort) { try RelaySettings(key: Data(0..<32), port: 33968) }
     }
 
-    @Test func readFailurePreservesPairingAndLogsUntilExplicitReset() async throws {
+    @Test(.timeLimit(.minutes(1)))
+    func readFailurePreservesPairingAndLogsUntilExplicitReset() async throws {
         let saved = try RelaySettings(key: Data(0..<32), control: true, logs: true)
         let unavailable = Mutex(true)
         let store = MacStore(read: {
@@ -45,17 +46,18 @@ struct MacRuntimeTests {
         await runtime.refreshMacLink()
         #expect(await runtime.state.mac.keyError == nil)
         #expect(await runtime.state.mac.enabled)
-        try await runtime.resetMacLink()
-        writer.finish()
-        var changes: [String] = []
+        async let reset: Void = runtime.resetMacLink()
         for await event in stream {
-            switch event {
-            case .configure(_, let settings): changes.append(settings == nil ? "off" : "on")
-            case .clearLogs: changes.append("clear")
-            default: break
-            }
+            guard case .resetLogs(let reply) = event else { continue }
+            #expect(await !runtime.state.mac.enabled)
+            await #expect(throws: (any Error).self) { try await runtime.createMacPairing() }
+            await #expect(throws: (any Error).self) { try await runtime.allowMac(.logs, true) }
+            reply.resume()
+            break
         }
-        #expect(changes == ["off", "on", "off", "clear"])
+        try await reset
+        writer.finish()
+        #expect(await !runtime.state.mac.paired)
     }
 
     @Test func permissionsAreUpdatedIndependently() async throws {

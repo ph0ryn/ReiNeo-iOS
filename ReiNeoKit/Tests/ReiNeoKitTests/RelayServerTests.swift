@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import SQLite3
+import Synchronization
 import Testing
 
 @testable import ReiNeoKit
@@ -120,6 +121,66 @@ struct RelayServerTests {
         #expect(mac.logError != nil)
         #expect(mac.stats.count == 1)
         #expect(try TraceJournal(file: file).statistics().count == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func resetWipesLogsBeforeDeletingTheKeyAndAllowsRetry(blockDelete: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let settings = try RelaySettings(key: key, control: true, logs: true)
+        let saved = Mutex<RelaySettings?>(settings)
+        let store = MacStore(read: { saved.withLock { $0 } },
+            save: { next in saved.withLock { $0 = next } },
+            delete: {
+                let count = try TraceJournal(file: file).statistics().count
+                #expect(count == 0)
+                saved.withLock { $0 = nil }
+            })
+        let runtime = GlassesRuntime(voice: SpeechService().client, macStore: store)
+        let (stream, writer) = AsyncStream<RelayInput>.makeStream()
+        await runtime.captureRelayInputs(writer)
+        let service = RelayService(runtime: runtime, file: file, environment: .loopback())
+        let task = Task { await service.process(stream) }
+        defer { writer.finish() }
+        await runtime.loadMac()
+        _ = try await waitForRelaying(runtime)
+        await runtime.recordDiagnostic("Private log")
+        for await state in await runtime.updates() where state.mac.stats.count == 1 { break }
+        guard case .page(let before) = try TraceJournal(file: file).read(after: .oldest) else {
+            Issue.record("Expected saved logs")
+            return
+        }
+        if blockDelete {
+            var db: OpaquePointer?
+            try #require(sqlite3_open_v2(file.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK)
+            defer { sqlite3_close(db) }
+            let trigger = "CREATE TRIGGER reject_delete BEFORE DELETE ON trace BEGIN SELECT RAISE(ABORT, 'blocked'); END"
+            try #require(sqlite3_exec(db, trigger, nil, nil, nil) == SQLITE_OK)
+            await #expect(throws: TraceJournal.Failure.self) { try await runtime.resetMacLink() }
+            #expect(saved.withLock { $0 } == settings)
+            #expect(await !runtime.state.mac.enabled)
+            #expect(await runtime.state.mac.logError != nil)
+            await #expect(throws: (any Error).self) { try await runtime.createMacPairing() }
+            #expect(try TraceJournal(file: file).read(after: .oldest) == .page(before))
+            try #require(sqlite3_exec(db, "DROP TRIGGER reject_delete", nil, nil, nil) == SQLITE_OK)
+        }
+        try await runtime.resetMacLink()
+        #expect(saved.withLock { $0 } == nil)
+        #expect(try TraceJournal(file: file).statistics().count == 0)
+        try await runtime.createMacPairing()
+        try await runtime.allowMac(.logs, true)
+        let newKey = try #require(saved.withLock { $0?.key })
+        #expect(newKey != key)
+        let port = try await waitForRelaying(runtime)
+        let reply = try await clientSend(port: port, key: newKey,
+            request: RelayRequest(op: .logs(after: .oldest, limit: nil)))
+        guard case .logs(let page) = reply.result else {
+            Issue.record("Expected a fresh log page")
+            return
+        }
+        #expect(page.records.isEmpty)
+        #expect(page.generation != before.generation)
+        writer.finish()
+        await task.value
     }
 
     @Test func gapBreaksPartialFramesAndPreservesSubsequentFrames() async throws {
