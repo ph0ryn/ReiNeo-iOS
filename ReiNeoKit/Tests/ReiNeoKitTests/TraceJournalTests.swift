@@ -118,17 +118,18 @@ struct TraceJournalTests {
                 TraceRecord(id: UUID(), time: .now, connection: nil, kind: .diagnostic,
                     text: String(repeating: "x", count: 450 + index * 100)),
             ]
-            try journal.append(records)
-            try journal.recordDropped(index)
+            try journal.append(records, dropped: index)
             let stats = try journal.statistics()
             #expect(try stats == TraceJournal(file: path).statistics())
             #expect(stats.bytes <= 2048)
             #expect(stats.dropped == index * (index + 1) / 2)
         }
+        try journal.append([], dropped: 2)
         let before = try journal.statistics()
+        #expect(before.dropped == 17)
         #expect(before.evictedThrough > 0)
         let duplicate = TraceRecord(id: UUID(), time: .now, connection: nil, kind: .diagnostic)
-        #expect(throws: TraceJournal.Failure.self) { try journal.append([duplicate, duplicate]) }
+        #expect(throws: TraceJournal.Failure.self) { try journal.append([duplicate, duplicate], dropped: 3) }
         #expect(try journal.statistics() == before)
         try journal.append([duplicate])
         #expect(try journal.statistics() == TraceJournal(file: path).statistics())

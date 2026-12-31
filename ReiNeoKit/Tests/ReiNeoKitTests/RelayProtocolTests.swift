@@ -95,6 +95,12 @@ struct RelayProtocolTests {
         #expect(!TailscaleNetwork.isAllowedRemote(loopback))
     }
 
+    @Test func logsRequireAnExplicitWaitOnTheWire() throws {
+        let message = Data(
+            #"{"version":\#(RelayProtocol.version),"id":"\#(UUID())","op":"logs","after":"now"}"#.utf8)
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(RelayRequest.self, from: message) }
+    }
+
     @Test func cursorParsingAndRequestResponseRoundTrip() throws {
         let gen = UUID()
         let cursor = LogCursor(generation: gen, sequence: 42)
@@ -110,7 +116,7 @@ struct RelayProtocolTests {
         let sendReq = RelayRequest(op: .send(link: .mfi, bytes: Data([0xde, 0xad, 0xbe, 0xef])))
         #expect(try decoder.decode(RelayRequest.self, from: encoder.encode(sendReq)) == sendReq)
 
-        let logsReq = RelayRequest(op: .logs(after: .cursor(cursor), limit: 50))
+        let logsReq = RelayRequest(op: .logs(after: .cursor(cursor), limit: 50, waitMs: 20_000))
         #expect(try decoder.decode(RelayRequest.self, from: encoder.encode(logsReq)) == logsReq)
 
         let nowReq = RelayRequest(op: .logs(after: .now, limit: nil))

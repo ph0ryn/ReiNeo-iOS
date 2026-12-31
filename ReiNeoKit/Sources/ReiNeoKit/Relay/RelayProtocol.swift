@@ -1,14 +1,15 @@
 import Foundation
 
 package enum RelayProtocol {
-    package static let version = 2
+    package static let version = 3
     package static let defaultPort: UInt16 = 33967
-    package static let pskIdentity = "dev.ph0ryn.ReiNeo.mac/2"
+    package static let pskIdentity = "dev.ph0ryn.ReiNeo.mac/\(version)"
     package static let maxSendBytes = 131_072
     package static let maxFrameBytes = 256 * 1024
     package static let maxPageBytes = 192 * 1024
     package static let defaultLogLimit = 100
     package static let maxLogLimit = 500
+    package static let maxLogWaitMs = 20_000
     package static let defaultRetentionBytes: Int64 = 64 * 1024 * 1024
 
     package static func encoder() -> JSONEncoder {
@@ -56,15 +57,16 @@ package enum TailscaleAddress {
 }
 
 package struct RelayPairing: Sendable, Codable, Equatable {
+    package static let formatVersion = 2
     package let version: Int
     package let address: String
     package let port: UInt16
     package let key: Data
 
-    package init(version: Int = RelayProtocol.version, address: String, port: UInt16 = RelayProtocol.defaultPort, key: Data)
+    package init(version: Int = RelayPairing.formatVersion, address: String, port: UInt16 = RelayProtocol.defaultPort, key: Data)
         throws
     {
-        guard version == RelayProtocol.version else { throw RelayError.incompatible }
+        guard version == Self.formatVersion else { throw RelayError.incompatible }
         guard TailscaleAddress.isValid(address) else { throw RelayError.invalidAddress }
         guard port == RelayProtocol.defaultPort else { throw RelayError.invalidPort }
         guard key.count == 32 else { throw RelayError.invalidKey }
@@ -185,7 +187,7 @@ package enum RelayErrorCode: String, Sendable, Codable, Equatable {
 package struct RelayRequest: Sendable, Equatable {
     package enum Operation: Sendable, Equatable {
         case send(link: Link, bytes: Data)
-        case logs(after: LogsAfter, limit: Int?)
+        case logs(after: LogsAfter, limit: Int?, waitMs: Int = 0)
     }
 
     package let version: Int
@@ -201,7 +203,7 @@ package struct RelayRequest: Sendable, Equatable {
 
 extension RelayRequest: Codable {
     private enum CodingKeys: String, CodingKey {
-        case version, id, op, link, bytes, after, limit
+        case version, id, op, link, bytes, after, limit, waitMs
     }
 
     package init(from decoder: any Decoder) throws {
@@ -217,7 +219,8 @@ extension RelayRequest: Codable {
         case "logs":
             let after = try fields.decodeIfPresent(LogsAfter.self, forKey: .after) ?? .oldest
             let limit = try fields.decodeIfPresent(Int.self, forKey: .limit)
-            op = .logs(after: after, limit: limit)
+            let waitMs = try fields.decode(Int.self, forKey: .waitMs)
+            op = .logs(after: after, limit: limit, waitMs: waitMs)
         default:
             throw DecodingError.dataCorruptedError(forKey: .op, in: fields, debugDescription: "Unknown operation.")
         }
@@ -232,10 +235,11 @@ extension RelayRequest: Codable {
             try fields.encode("send", forKey: .op)
             try fields.encode(link, forKey: .link)
             try fields.encode(bytes, forKey: .bytes)
-        case .logs(let after, let limit):
+        case .logs(let after, let limit, let waitMs):
             try fields.encode("logs", forKey: .op)
             try fields.encode(after, forKey: .after)
             try fields.encodeIfPresent(limit, forKey: .limit)
+            try fields.encode(waitMs, forKey: .waitMs)
         }
     }
 }

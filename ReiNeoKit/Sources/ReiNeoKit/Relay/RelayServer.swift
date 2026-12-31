@@ -45,9 +45,15 @@ actor RelayService {
     private let file: URL
     private let environment: RelayNetworkEnvironment
     private let maxConnections = 8
-    private let isLogsAuthorized: (@Sendable (UUID) async -> Bool)?
+    private let batchSize = 64
+    private let flushInterval: Duration
+    private let isLogsAuthorized: @Sendable (UUID) async -> Bool
 
     private var journal: TraceJournal?
+    private var journalEpoch = UUID()
+    private var pending: [TraceRecord] = []
+    private let flushDeadline = SessionDeadline()
+    private let statisticsDeadline = SessionDeadline()
     private var captures: [CaptureKey: TraceCapture] = [:]
     private var settings: RelaySettings?
     private var generation = UUID()
@@ -55,38 +61,45 @@ actor RelayService {
     private var listener: Listener?
     private var detectedAddress: String?
 
+    private var viewVisible = false
     private var pathMonitor: NWPathMonitor?
     private var availableInterfaces: [NWInterface] = []
 
     private var activeSockets: [UUID: RelaySocket] = [:]
+    private var logWaiters: [UUID: Task<Void, Never>] = [:]
     private var serverError: String?
     private var logError: String?
+
+    var waitingLogReaders: Int { logWaiters.count }
 
     init(
         runtime: GlassesRuntime,
         file: URL = LocalStorage.Category.logs.directory.appending(path: "mac-link-v2.sqlite"),
         environment: RelayNetworkEnvironment = .live,
+        flushInterval: Duration = .milliseconds(100),
         isLogsAuthorized: (@Sendable (UUID) async -> Bool)? = nil
     ) {
         self.runtime = runtime
         self.file = file
         self.environment = environment
-        self.isLogsAuthorized = isLogsAuthorized
+        self.flushInterval = flushInterval
+        self.isLogsAuthorized = isLogsAuthorized ?? { [weak runtime] generation in
+            await runtime?.canShareLogs(generation: generation) == true
+        }
     }
 
     func process(_ stream: AsyncStream<RelayInput>) async {
-        startPathMonitor()
-        await refresh()
-
         for await item in stream {
             switch item {
             case .configure(let nextGeneration, let nextSettings):
+                flush()
+                wakeLogReaders()
                 if nextSettings?.continuesLogging(from: settings) != true { captures.removeAll() }
                 generation = nextGeneration
                 settings = nextSettings
                 await refresh()
             case .glasses(let active, let mfi):
-                handleGlasses(active: active, mfi: mfi)
+                finishCaptures(except: active, mfi: mfi)
             case .diagnostic(let entry):
                 guard settings?.logs == true else { continue }
                 append([
@@ -94,49 +107,53 @@ actor RelayService {
                         id: entry.id, time: entry.date, connection: entry.connection,
                         kind: .diagnostic, text: entry.message)
                 ])
-                await reportStatus()
             case .deviceLogs(let records):
                 guard settings?.logs == true else { continue }
-                append(records)
-                await reportStatus()
+                // A completed diagnostic archive is already a batch.
+                pending.append(contentsOf: records)
+                flush()
             case .bytes(let connection, let link, let direction, let data, let time):
                 await runtime?.consumedRecords(1)
                 guard settings?.logs == true else { continue }
                 let key = CaptureKey(connection: connection, link: link, direction: direction)
-                var capture = captures[key] ?? TraceCapture(connection: connection, link: link, direction: direction)
-                let records = capture.append(data, time: time)
-                captures[key] = capture
+                let records = captures[key, default: TraceCapture(connection: connection, link: link, direction: direction)]
+                    .append(data, time: time)
                 append(records)
-                if !records.isEmpty { await reportStatus() }
             case .gap(let count):
                 guard settings?.logs == true else { continue }
                 // A gap has no link or direction, so every partial frame is suspect.
                 finishCaptures(dropped: count)
                 await reportStatus()
+            case .visibility(let visible):
+                guard visible != viewVisible else { continue }
+                viewVisible = visible
+                if let settings, !settings.enabled || (visible && listener == nil) { await refresh() }
             case .refresh:
-                await refresh()
+                if needsNetwork { await refresh() }
             case .clearLogs:
                 await wipeJournal()
             case .resetLogs(let reply):
                 await wipeJournal(reply)
             }
         }
-        shutdown()
-    }
-
-    private func shutdown() {
+        finishCaptures()
         stopPathMonitor()
         stopListener()
-        finishCaptures()
+        statisticsDeadline.cancel()
         journal = nil
     }
 
+    private var needsNetwork: Bool {
+        guard let settings else { return false }
+        return settings.enabled || viewVisible
+    }
+
     private func startPathMonitor() {
-        guard environment.usePathMonitor, pathMonitor == nil else { return }
         let monitor = NWPathMonitor()
-        monitor.pathUpdateHandler = { [weak self] path in
+        monitor.pathUpdateHandler = { [weak self, weak monitor] path in
+            guard let monitor else { return }
             let interfaces = path.availableInterfaces
-            Task { await self?.pathChanged(interfaces) }
+            Task { await self?.pathChanged(interfaces, from: monitor) }
         }
         monitor.start(queue: .global(qos: .utility))
         pathMonitor = monitor
@@ -145,37 +162,40 @@ actor RelayService {
     private func stopPathMonitor() {
         pathMonitor?.cancel()
         pathMonitor = nil
+        availableInterfaces = []
     }
 
-    private func pathChanged(_ interfaces: [NWInterface]) async {
+    private func pathChanged(_ interfaces: [NWInterface], from monitor: NWPathMonitor) async {
+        guard monitor === pathMonitor else { return }
         availableInterfaces = interfaces
         await refresh()
     }
 
-    private func handleGlasses(active: UUID?, mfi: Bool) {
+    private func finishCaptures(except active: UUID? = nil, mfi: Bool = false, dropped: Int = 0) {
         let expired = captures.keys.filter { key in
             key.connection != active || (key.link == .mfi && !mfi)
         }
         for key in expired {
             guard var capture = captures.removeValue(forKey: key) else { continue }
-            let remaining = capture.finish()
-            if settings?.logs == true { append(remaining) }
+            pending.append(contentsOf: capture.finish())
         }
-    }
-
-    private func finishCaptures(dropped: Int = 0) {
-        let active = captures
-        captures.removeAll()
-        guard settings?.logs == true else { return }
-        let remaining = active.values.flatMap { capture in
-            var capture = capture
-            return capture.finish()
-        }
-        append(remaining, dropped: dropped)
+        flush(dropped: dropped)
     }
 
     private func refresh() async {
         detectedAddress = nil
+        guard needsNetwork else {
+            stopPathMonitor()
+            stopListener()
+            serverError = nil
+            await reportStatus()
+            return
+        }
+        if environment.usePathMonitor && pathMonitor == nil {
+            startPathMonitor()
+            await reportStatus()
+            return
+        }
         do {
             let interface = try environment.resolve()
             detectedAddress = interface.address
@@ -215,8 +235,10 @@ actor RelayService {
         listener?.socket.newConnectionHandler = nil
         listener?.socket.cancel()
         listener = nil
+        if !logWaiters.isEmpty { flush() }
         for socket in activeSockets.values { socket.cancel() }
         activeSockets.removeAll()
+        wakeLogReaders()
     }
 
     private func listenerStateChanged(_ state: NWListener.State, id: UUID) async {
@@ -261,22 +283,18 @@ actor RelayService {
         }
     }
 
-    private nonisolated func serve(connectionID: UUID, socket: RelaySocket, expectedGeneration: UUID) async {
-        defer {
-            socket.cancel()
-            Task { await self.releaseConnection(connectionID) }
-        }
+    private func serve(connectionID: UUID, socket: RelaySocket, expectedGeneration: UUID) async {
+        defer { releaseConnection(connectionID) }
         do {
             let timeout = Duration.seconds(10)
             let request = try await socket.withTimeout(timeout) {
                 try await socket.receive(RelayRequest.self)
             }
-            if let local = socket.currentPath?.localEndpoint,
-                !(await self.isValidLocalEndpoint(local))
-            {
-                return
-            }
-            let response = await self.handle(request: request, expectedGeneration: expectedGeneration)
+            guard activeSockets[connectionID] != nil else { return }
+            if let local = socket.currentPath?.localEndpoint, !isValidLocalEndpoint(local) { return }
+            let response = await handle(
+                request: request, connectionID: connectionID, expectedGeneration: expectedGeneration)
+            guard activeSockets[connectionID] != nil else { return }
             try await socket.withTimeout(timeout) {
                 try await socket.send(response)
             }
@@ -293,10 +311,19 @@ actor RelayService {
     }
 
     private func releaseConnection(_ id: UUID) {
-        activeSockets.removeValue(forKey: id)
+        activeSockets.removeValue(forKey: id)?.cancel()
+        if let timer = logWaiters.removeValue(forKey: id) {
+            flush()
+            timer.cancel()
+        }
     }
 
-    private func handle(request: RelayRequest, expectedGeneration: UUID) async -> RelayResponse {
+    private func wakeLogReaders() {
+        for task in logWaiters.values { task.cancel() }
+        logWaiters.removeAll()
+    }
+
+    private func handle(request: RelayRequest, connectionID: UUID, expectedGeneration: UUID) async -> RelayResponse {
         guard request.version == RelayProtocol.version else {
             return RelayResponse(
                 id: request.id,
@@ -314,7 +341,7 @@ actor RelayService {
             }
             return await runtime.performRemoteSend(
                 id: request.id, link: link, bytes: bytes, expectedGeneration: expectedGeneration)
-        case .logs(let after, let limit):
+        case .logs(let after, let limit, let waitMs):
             let stale = RelayResponse(
                 id: request.id,
                 result: .error(code: .stale, message: "Mac Link settings changed.", resume: nil))
@@ -324,15 +351,36 @@ actor RelayService {
                     id: request.id,
                     result: .error(code: .disabled, message: "Log sharing is turned off on this iPhone.", resume: nil))
             }
-            let response = readLogs(id: request.id, after: after, limit: limit)
-            if let isLogsAuthorized {
-                guard await isLogsAuthorized(expectedGeneration), expectedGeneration == generation else { return stale }
+            guard (0...RelayProtocol.maxLogWaitMs).contains(waitMs) else {
+                return RelayResponse(
+                    id: request.id, result: .error(code: .invalid, message: "Invalid log wait duration.", resume: nil))
+            }
+            var response = readLogs(id: request.id, after: after, limit: limit)
+            if waitMs > 0, case .logs(let page) = response.result, page.records.isEmpty,
+                let socket = activeSockets[connectionID]
+            {
+                let timer = Task<Void, Never> { try? await Task.sleep(for: .milliseconds(waitMs)) }
+                logWaiters[connectionID] = timer
+                socket.watchForDisconnect { [weak self] in
+                    Task { await self?.releaseConnection(connectionID) }
+                }
+                await timer.value
+                logWaiters.removeValue(forKey: connectionID)
+                guard activeSockets[connectionID] != nil, expectedGeneration == generation else { return stale }
+                response = readLogs(id: request.id, after: .cursor(page.next), limit: limit)
+            }
+            let epoch = journalEpoch
+            guard await isLogsAuthorized(expectedGeneration), expectedGeneration == generation else { return stale }
+            // A clear can rotate the journal while the runtime checks permission.
+            if epoch != journalEpoch, case .logs(let page) = response.result {
+                return readLogs(id: request.id, after: .cursor(page.next), limit: limit)
             }
             return response
         }
     }
 
     private func readLogs(id: UUID, after: LogsAfter, limit: Int?) -> RelayResponse {
+        flush()
         do {
             let store = try openJournal()
             let read = try store.read(after: after, limit: limit ?? RelayProtocol.defaultLogLimit)
@@ -360,6 +408,7 @@ actor RelayService {
             }
         } catch {
             logError = error.localizedDescription
+            Task { await reportStatus() }
             return RelayResponse(
                 id: id,
                 result: .error(code: .storageError, message: error.localizedDescription, resume: nil))
@@ -373,20 +422,54 @@ actor RelayService {
         return opened
     }
 
-    private func append(_ records: [TraceRecord], dropped: Int = 0) {
-        guard !records.isEmpty || dropped > 0 else { return }
+    private func append(_ records: [TraceRecord]) {
+        guard !records.isEmpty else { return }
+        pending.append(contentsOf: records)
+        if pending.count >= batchSize {
+            flush()
+        } else if flushDeadline.end == nil {
+            flushDeadline.arm(after: flushInterval) { [weak self] in
+                await self?.flushIfDue()
+            }
+        }
+    }
+
+    private func flushIfDue() {
+        guard !Task.isCancelled else { return }
+        flush()
+    }
+
+    private func flush(dropped: Int = 0) {
+        guard !pending.isEmpty || dropped > 0 else { return }
+        flushDeadline.cancel()
+        let previousError = logError
         do {
-            let store = try openJournal()
-            try store.recordDropped(dropped)
-            try store.append(records)
+            try openJournal().append(pending, dropped: dropped)
             logError = nil
         } catch {
             logError = error.localizedDescription
         }
+        pending.removeAll(keepingCapacity: pending.count <= batchSize)
+        wakeLogReaders()
+        if logError != previousError {
+            Task { await reportStatus() }
+        } else if statisticsDeadline.end == nil {
+            statisticsDeadline.arm(after: .seconds(1)) { [weak self] in
+                await self?.reportStatisticsIfDue()
+            }
+        }
+    }
+
+    private func reportStatisticsIfDue() async {
+        guard !Task.isCancelled else { return }
+        await reportStatus()
     }
 
     private func wipeJournal(_ reply: CheckedContinuation<Void, any Error>? = nil) async {
+        flush()
         captures.removeAll()
+        journalEpoch = UUID()
+        wakeLogReaders()
         do {
             if reply == nil && journal == nil {
                 try TraceJournal.destroy(file: file)
@@ -404,9 +487,10 @@ actor RelayService {
     }
 
     private func reportStatus() async {
+        statisticsDeadline.cancel()
         let stats: LogStatistics?
         var statsError: String?
-        if FileManager.default.fileExists(atPath: file.path) || journal != nil {
+        if journal != nil || FileManager.default.fileExists(atPath: file.path) {
             do {
                 stats = try openJournal().statistics()
             } catch {

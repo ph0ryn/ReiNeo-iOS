@@ -49,6 +49,11 @@ package final class RelaySocket: Sendable {
 
     package func cancel() { connection.cancel() }
 
+    /// A single-request peer has nothing left to send. A read observes EOF even while we wait for logs.
+    func watchForDisconnect(_ closed: @escaping @Sendable () -> Void) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, _, _ in closed() }
+    }
+
     package func send<Message: Encodable>(_ message: Message) async throws {
         let body = try RelayProtocol.encoder().encode(message)
         guard (1...Self.maximum).contains(body.count) else { throw RelayError.invalidPacket }

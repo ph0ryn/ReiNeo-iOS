@@ -95,6 +95,7 @@ enum RelayInput: Sendable {
     case deviceLogs([TraceRecord])
     case bytes(UUID, Link, TraceRecord.Kind, Data, Date)
     case gap(Int)
+    case visibility(Bool)
     case refresh, clearLogs
     case resetLogs(CheckedContinuation<Void, any Error>)
 }
@@ -171,9 +172,7 @@ extension GlassesRuntime {
     func startRecorder() {
         let (stream, writer) = AsyncStream<RelayInput>.makeStream()
         macRelay.attach(writer)
-        let service = RelayService(runtime: self, isLogsAuthorized: { [weak self] generation in
-            await self?.canShareLogs(generation: generation) == true
-        })
+        let service = RelayService(runtime: self)
         Task { await service.process(stream) }
         loadMac()
     }
@@ -241,6 +240,11 @@ extension GlassesRuntime {
         logJob?.revokeForwarding()
         record(.clearLogs)
         publish()
+    }
+
+    public func showMacLink(_ visible: Bool) {
+        record(.visibility(visible))
+        if visible && state.mac.keyError != nil { refreshMacLink() }
     }
 
     public func refreshMacLink() {

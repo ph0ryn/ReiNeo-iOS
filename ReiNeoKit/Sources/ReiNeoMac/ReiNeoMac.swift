@@ -218,41 +218,27 @@ struct ReiNeoMac {
         let pairing = try loadPairing(from: pairingFile)
         var after: LogsAfter = now ? .now : afterCursor.map(LogsAfter.cursor) ?? .oldest
 
-        if !follow {
-            let response = try await fetchLogs(pairing: pairing, after: after, limit: limit)
-            try emitJSON(response)
-            return exitCode(for: response)
-        }
-
-        var printedInitial = false
+        var initial = true
+        var waitMs = 0
         while true {
-            let response = try await fetchLogs(pairing: pairing, after: after, limit: limit)
-            switch response.result {
-            case .logs(let page):
-                if !page.records.isEmpty || !printedInitial {
-                    try emitJSON(response)
-                    printedInitial = true
-                }
-                after = .cursor(page.next)
-                if !page.hasMore {
-                    try await Task.sleep(for: .milliseconds(500))
-                }
-            case .error, .queued:
+            let request = RelayRequest(op: .logs(after: after, limit: limit, waitMs: waitMs))
+            let socket = try RelaySocket(pairing: pairing)
+            let response: RelayResponse
+            do {
+                response = try await socket.sendAndReceive(request, timeout: .seconds(15) + .milliseconds(waitMs))
+            } catch {
+                throw CLIProblem(
+                    exitCode: .transport, code: "connection_failed",
+                    message: "Couldn’t reach iPhone: \(error.localizedDescription)")
+            }
+            guard follow, case .logs(let page) = response.result else {
                 try emitJSON(response)
                 return exitCode(for: response)
             }
-        }
-    }
-
-    private static func fetchLogs(pairing: RelayPairing, after: LogsAfter, limit: Int?) async throws -> RelayResponse {
-        let request = RelayRequest(op: .logs(after: after, limit: limit))
-        let socket = try RelaySocket(pairing: pairing)
-        do {
-            return try await socket.sendAndReceive(request, timeout: .seconds(15))
-        } catch {
-            throw CLIProblem(
-                exitCode: .transport, code: "connection_failed",
-                message: "Couldn’t reach iPhone: \(error.localizedDescription)")
+            if initial || !page.records.isEmpty { try emitJSON(response) }
+            initial = false
+            after = .cursor(page.next)
+            waitMs = page.hasMore ? 0 : RelayProtocol.maxLogWaitMs
         }
     }
 

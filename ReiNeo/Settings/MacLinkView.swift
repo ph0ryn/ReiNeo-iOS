@@ -25,6 +25,7 @@ private struct PairingFileTransfer: Transferable {
 
 struct MacLinkView: View {
     @Environment(GlassesModel.self) private var model
+    @Environment(\.scenePhase) private var scene
     private var mac: MacState { model.state.mac }
     @State private var confirmation: Action?
     @State private var errorText: String?
@@ -143,7 +144,10 @@ struct MacLinkView: View {
         }
         .navigationTitle("Mac Link")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await model.runtime.refreshMacLink() }
+        .onChange(of: scene == .background, initial: true) { _, background in
+            Task { await model.runtime.showMacLink(!background) }
+        }
+        .onDisappear { Task { await model.runtime.showMacLink(false) } }
         .alert(
             dialogTitle,
             isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }),

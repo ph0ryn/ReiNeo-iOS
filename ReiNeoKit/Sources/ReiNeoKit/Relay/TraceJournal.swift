@@ -145,8 +145,8 @@ final class TraceJournal {
         }
     }
 
-    func append(_ records: [TraceRecord]) throws {
-        guard !records.isEmpty else { return }
+    func append(_ records: [TraceRecord], dropped: Int = 0) throws {
+        guard !records.isEmpty || dropped > 0 else { return }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .millisecondsSince1970
         var preparedRows: [(id: String, bytes: Data, omitted: Bool)] = []
@@ -169,6 +169,14 @@ final class TraceJournal {
 
         var stats = try statistics()
         try transaction {
+            if dropped > 0 {
+                try statement("UPDATE meta SET dropped = dropped + ? WHERE singleton = 1") { stmt in
+                    try check(sqlite3_bind_int64(stmt, 1, Int64(dropped)))
+                    try finishRow(stmt)
+                }
+                stats.dropped += dropped
+            }
+            guard !preparedRows.isEmpty else { return }
             try statement("INSERT INTO trace(id,record,omitted) VALUES(?,?,?)") { stmt in
                 for row in preparedRows {
                     try check(sqlite3_bind_text(stmt, 1, row.id, -1, copy))
@@ -207,17 +215,6 @@ final class TraceJournal {
             try check(sqlite3_bind_int64(stmt, 1, stats.evictedThrough))
             try finishRow(stmt)
         }
-    }
-
-    func recordDropped(_ count: Int) throws {
-        guard count > 0 else { return }
-        try transaction {
-            try statement("UPDATE meta SET dropped = dropped + ? WHERE singleton = 1") { stmt in
-                try check(sqlite3_bind_int64(stmt, 1, Int64(count)))
-                try finishRow(stmt)
-            }
-        }
-        cached?.dropped += count
     }
 
     func read(
