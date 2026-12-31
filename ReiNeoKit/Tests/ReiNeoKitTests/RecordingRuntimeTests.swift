@@ -413,8 +413,8 @@ struct RecordingRuntimeTests {
         try await g.receive(
             14, Message(type: 3, text: #"{"uuid":"g","dataType":3}"#, data: opusSilence + opusSilence).encoded)
         var listener = ai.feed.makeAsyncIterator()
-        #expect(try await listener.next() == opusSilence)
-        #expect(try await listener.next() == opusSilence)
+        #expect(try await listener.next()?.bytes == opusSilence)
+        #expect(try await listener.next()?.bytes == opusSilence)
         try await g.receive(14, RecordingWire.Control.pause.message("g").encoded)
         #expect(!ai.feed.isOpen)
         #expect(await g.runtime.state.speech.assistant == nil)

@@ -94,9 +94,6 @@ extension GlassesRuntime {
         guard state.info.model != nil, state.info.supportsAnswers else {
             return (4, "Wait for your glasses to confirm Conversation Assist support.")
         }
-        guard audio?.interrupted == false else {
-            return (4, "Finish the call before starting Conversation Assist.")
-        }
         if let owner = audio?.owner, owner.feature != .captions && owner.feature != .answers {
             return (4, "Another feature is using the glasses microphone.")
         }

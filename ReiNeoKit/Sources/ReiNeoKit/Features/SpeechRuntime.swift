@@ -48,7 +48,26 @@ extension GlassesRuntime {
         } catch { speechIssue("Review speech settings before using the glasses microphone.") }
     }
 
-    public func updateSpeech(_ preferences: SpeechPreferences) {
+    public func chooseTranslationLanguage(_ code: String, source: Bool) {
+        let settings = state.speech.preferences.translation
+        if code == (source ? settings.target : settings.source) {
+            swapTranslationLanguages()
+        } else if source {
+            updateSpeech(\.translation.source, to: code)
+        } else {
+            updateSpeech(\.translation.target, to: code)
+        }
+    }
+
+    public func swapTranslationLanguages() {
+        var settings = state.speech.preferences.translation
+        (settings.source, settings.target) = (settings.target, settings.source)
+        updateSpeech(\.translation, to: settings)
+    }
+
+    public func updateSpeech<T: Sendable>(_ key: WritableKeyPath<SpeechPreferences, T> & Sendable, to value: T) {
+        var preferences = state.speech.preferences
+        preferences[keyPath: key] = value
         guard preferences.translation.valid, !preferences.translation.captionsOnly else {
             speechIssue("Choose two different languages.")
             return
@@ -162,12 +181,8 @@ extension GlassesRuntime {
         failVoice(session, message)
     }
 
-    func forwardAudio(
-        _ bytes: Data, from source: AudioSession, shareWithAssistant: Bool = true,
-        activity: VoiceActivity? = nil
-    ) {
-        let failed =
-            audio?.forward(bytes, from: source, shareWithAssistant: shareWithAssistant, activity: activity) ?? []
+    func forwardAudio(_ bytes: Data, from source: AudioSession, activity: VoiceActivity? = nil) {
+        let failed = audio?.forward(bytes, from: source, activity: activity) ?? []
         for session in failed where audio?.current(session.feature) == session {
             failVoice(session, "Audio was interrupted because the voice service couldn’t keep up.")
         }

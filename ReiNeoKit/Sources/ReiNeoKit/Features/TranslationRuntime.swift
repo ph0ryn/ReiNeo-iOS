@@ -124,7 +124,6 @@ extension GlassesRuntime {
             return nil
         } catch {
             switch error {
-            case .interrupted: return 16
             case .inUse(.recording): return 9
             case .inUse(.teleprompter): return 10
             case .inUse(.answers): return 33

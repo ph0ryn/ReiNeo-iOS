@@ -11,11 +11,11 @@ struct LifeLogWireTests {
         let flags = VoiceActivity(vpu: false, vad: true)
         router.forward(opusSilence, from: owner, activity: flags)
         var reader = feed.makeAsyncIterator()
-        let item = try await reader.nextSample()
+        let item = try await reader.next()
         #expect(item?.activity == flags && item?.bytes == opusSilence)
         router.forward(opusSilence, from: owner, activity: flags)
         router.end(owner)
-        #expect(try await reader.nextSample() == nil)
+        #expect(try await reader.next() == nil)
     }
 
     private func reply(_ body: Data, task: String = "session") -> Data {

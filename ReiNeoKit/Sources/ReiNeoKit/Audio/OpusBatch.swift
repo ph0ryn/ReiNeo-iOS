@@ -7,7 +7,6 @@ struct OpusBatch: Sendable {
     static let rate = 16_000
     let bytes: Data
     let samples: Int
-    var packets: Int { bytes.count / Self.size }
 
     static func format(header: UInt8) -> AudioStreamBasicDescription {
         AudioStreamBasicDescription(

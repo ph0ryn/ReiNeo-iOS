@@ -10,7 +10,7 @@ let opusSilence = Data([0xfb, 0x41, 235, 0xff, 0xfe]) + Data(repeating: 0, count
 private extension RecordingLibrary {
     // Stay on the library actor until the last packet and the stop have both arrived.
     func fillQueueAndFinish(complete: Bool) throws -> RecordingSink {
-        let sink = try begin(kind: .recording)
+        let sink = try begin()
         let batch = try OpusBatch(opusSilence)
         for _ in 0..<128 { try sink.append(batch) }
         sink.finish(complete: complete)
@@ -37,7 +37,7 @@ struct RecordingLibraryTests {
         let id = UUID()
         let directory = root.appending(path: id.uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let draft = SavedRecording(id: id, kind: .recording, started: .now)
+        let draft = SavedRecording(id: id, started: .now)
         try JSONEncoder().encode(draft).write(to: directory.appending(path: "recording.json"))
         let bytes = opusSilence + opusSilence + opusSilence.prefix(10)
         try bytes.write(to: directory.appending(path: "capture.part"))
@@ -55,7 +55,7 @@ struct RecordingLibraryTests {
         let library = RecordingLibrary(directory: root)
         let result: Task<SavedRecording?, Error>
         do {
-            let capture = try await library.begin(kind: .recording)
+            let capture = try await library.begin()
             try capture.append(OpusBatch(opusSilence))
             result = capture.result
         }
@@ -67,7 +67,7 @@ struct RecordingLibraryTests {
 
     @Test func validatesOpusBeforeAcceptingABatch() throws {
         let batch = try OpusBatch(opusSilence + opusSilence)
-        #expect(batch.packets == 2)
+        #expect(batch.individualPackets == [opusSilence, opusSilence])
         #expect(batch.samples == 640)
         #expect(throws: WireError.self) { try OpusBatch(opusSilence + Data([1])) }
         #expect(throws: WireError.self) { try OpusBatch(Data()) }
@@ -82,7 +82,7 @@ struct RecordingLibraryTests {
         let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let library = RecordingLibrary(directory: root)
-        let capture = try await library.begin(kind: .recording)
+        let capture = try await library.begin()
         #expect(try await library.list().isEmpty)
         let chunk = try OpusBatch(opusSilence + opusSilence)
         for _ in 0..<10 { try capture.append(chunk) }
@@ -114,10 +114,10 @@ struct RecordingLibraryTests {
         let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let library = RecordingLibrary(directory: root)
-        let first = try await library.begin(kind: .recording)
+        let first = try await library.begin()
         first.finish(complete: false)
         #expect(try await first.result.value == nil)
-        let second = try await library.begin(kind: .recording)
+        let second = try await library.begin()
         try second.append(OpusBatch(opusSilence))
         second.finish(complete: false)
         _ = try await second.result.value

@@ -27,7 +27,7 @@ struct CaptionControlTests {
         #expect(await g.runtime.state.speech.translation?.settings.direction == .around)
         try await g.receive(19, fixture.sample(8))
         var source = ai.feed.makeAsyncIterator()
-        #expect(try await source.next() == Data([8]))
+        #expect(try await source.next()?.bytes == Data([8]))
         await g.runtime.stopTranslation()
     }
 

@@ -61,7 +61,7 @@ extension GlassesRuntime {
 
     private var promptVoiceBlocker: String? {
         if let reason = state.scriptVoiceRequirement { return reason }
-        guard let audio, audio.owner == nil, !audio.interrupted else {
+        guard let audio, audio.owner == nil else {
             return "Another feature is using the microphone."
         }
         return nil

@@ -1,7 +1,7 @@
 import Foundation
 
 enum AudioFeature: String, Sendable, CaseIterable {
-    case captions, assistant, recording, teleprompter, answers, lifeLog, muse, office, rewind
+    case captions, assistant, recording, teleprompter, answers, lifeLog, muse
 }
 
 struct AudioSession: Hashable, Sendable {
@@ -11,7 +11,7 @@ struct AudioSession: Hashable, Sendable {
 }
 
 enum AudioConflict: Error, Equatable, Sendable {
-    case interrupted, noSource
+    case noSource
     case inUse(AudioFeature)
     case confirm(AudioSession)
 }
@@ -21,9 +21,8 @@ enum AudioPolicy {
 
     static func decide(
         _ feature: AudioFeature, owner: AudioSession?, sharing source: AudioFeature?,
-        available: Bool, interrupted: Bool, approved: AudioSession?
+        available: Bool, approved: AudioSession?
     ) throws(AudioConflict) -> Allocation {
-        guard !interrupted else { throw AudioConflict.interrupted }
         if let source {
             guard feature == .assistant, [.captions, .recording, .teleprompter].contains(source),
                 owner?.feature == source, available

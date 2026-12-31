@@ -119,7 +119,7 @@ struct RecordingsView: View {
         do {
             let items = try await model.runtime.recordings.list()
             if Task.isCancelled { return }
-            entries = items.filter { $0.kind == .recording }
+            entries = items
             error = nil
         } catch {
             if !Task.isCancelled { self.error = "Couldn’t load recordings. \(error.localizedDescription)" }

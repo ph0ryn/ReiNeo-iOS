@@ -352,8 +352,8 @@ struct TeleprompterTests {
         var shared = ai.feed.makeAsyncIterator()
         var reading = follow.feed.makeAsyncIterator()
         for sample in [first, second] {
-            #expect(try await shared.next() == sample)
-            #expect(try await reading.next() == sample)
+            #expect(try await shared.next()?.bytes == sample)
+            #expect(try await reading.next()?.bytes == sample)
         }
         await follow.emit(.transcript("Good morning", final: true))
         #expect(await g.runtime.state.prompt.position.highlight == 12)

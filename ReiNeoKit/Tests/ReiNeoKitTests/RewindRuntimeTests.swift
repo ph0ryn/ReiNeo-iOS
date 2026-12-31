@@ -78,8 +78,8 @@ struct RewindRuntimeTests {
         #expect(recognition.plan == .rewind(language: "ja-JP", task: "r"))
         await recognition.emit(.ready)
         var samples = recognition.feed.makeAsyncIterator()
-        #expect(try await samples.next() == Data([1]))
-        #expect(try await samples.next() == Data([2]))
+        #expect(try await samples.next()?.bytes == Data([1]))
+        #expect(try await samples.next()?.bytes == Data([2]))
         #expect(try await samples.next() == nil)
         await recognition.emit(.dictation(round: "1", text: "Morning", final: true))
         #expect(await g.runtime.state.rewind.text == "Morning")
@@ -90,7 +90,7 @@ struct RewindRuntimeTests {
         #expect(await speech.service.calls.count == 2)
         try await g.receive(13, Message(type: 3, data: Data([55])).encoded)
         var live = ai.feed.makeAsyncIterator()
-        #expect(try await live.next() == Data([55]))
+        #expect(try await live.next()?.bytes == Data([55]))
         await g.runtime.stopAssistant()
     }
 

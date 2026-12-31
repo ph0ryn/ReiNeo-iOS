@@ -14,14 +14,11 @@ extension GlassesState {
     private func microphoneControls(for feature: AudioFeature) -> SessionControls {
         do {
             _ = try AudioPolicy.decide(
-                feature, owner: microphoneOwner, sharing: nil, available: false,
-                interrupted: microphoneInterrupted, approved: nil)
+                feature, owner: microphoneOwner, sharing: nil, available: false, approved: nil)
             return .start
         } catch .confirm {
             // Starting Conversation Assist presents the existing switch confirmation.
             return .start
-        } catch .interrupted {
-            return .busy("Wait until the call ends.")
         } catch {
             return .busy("The glasses microphone is in use.")
         }

@@ -19,17 +19,18 @@ struct AudioRouterTests {
         #expect(duplicate.duplicate && duplicate.session == ai)
         #expect(assistant === router.feed(ai))
         _ = router.forward(Data([2]), from: source)
-        _ = router.forward(Data([3]), from: source, shareWithAssistant: false)
+        _ = router.forward(Data([3]), from: source)
         _ = router.forward(Data([4]), from: source)
         var base = primary.makeAsyncIterator()
         var question = assistant.makeAsyncIterator()
-        for value: UInt8 in [1, 2, 3, 4] { #expect(try await base.next() == Data([value])) }
-        #expect(try await question.next() == Data([2]))
-        #expect(try await question.next() == Data([4]))
+        for value: UInt8 in [1, 2, 3, 4] { #expect(try await base.next()?.bytes == Data([value])) }
+        #expect(try await question.next()?.bytes == Data([2]))
+        #expect(try await question.next()?.bytes == Data([3]))
+        #expect(try await question.next()?.bytes == Data([4]))
         router.stopListening(ai)
         _ = router.forward(Data([5]), from: source)
         #expect(try await question.next() == nil)
-        #expect(try await base.next() == Data([5]))
+        #expect(try await base.next()?.bytes == Data([5]))
         #expect(router.current(.assistant) == ai)
         #expect(router.sharedInput(of: .assistant) == source)
         #expect(Set(router.end(source)) == [source, ai])
@@ -46,10 +47,6 @@ struct AudioRouterTests {
         #expect(throws: AudioConflict.noSource) { try router.start(.assistant, sharing: .recording) }
         router.pause(captions)
         #expect(throws: AudioConflict.noSource) { try router.start(.assistant, sharing: .captions) }
-        router.setInterrupted(true)
-        #expect(throws: AudioConflict.interrupted) { try router.start(.captions) }
-        #expect(throws: AudioConflict.interrupted) { try router.start(.assistant, sharing: .captions) }
-        router.setInterrupted(false)
         #expect(router.feed(captions) == nil)
         router.resume(captions)
         let ai = try router.start(.assistant, sharing: .captions).session
@@ -87,7 +84,7 @@ struct AudioRouterTests {
         for value: UInt8 in [0, 1, 2] {
             let failed = router.forward(Data([value]), from: source)
             #expect(failed == (value == 2 ? [ai] : []))
-            #expect(try await input.next() == Data([value]))
+            #expect(try await input.next()?.bytes == Data([value]))
         }
         var slow = stalled.makeAsyncIterator()
         await #expect(throws: AudioFeed.FeedError.overrun) { try await slow.next() }
@@ -99,7 +96,7 @@ struct AudioRouterTests {
         #expect(fresh !== primary)
         var after = fresh.makeAsyncIterator()
         _ = router.forward(Data([10]), from: source)
-        #expect(try await after.next() == Data([10]))
+        #expect(try await after.next()?.bytes == Data([10]))
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -116,7 +113,7 @@ struct AudioRouterTests {
         _ = router.forward(Data([1]), from: old)
         _ = router.forward(Data([2]), from: foreign)
         _ = router.forward(Data([3]), from: current)
-        #expect(try await input.next() == Data([3]))
+        #expect(try await input.next()?.bytes == Data([3]))
         _ = router.forward(Data([4]), from: current, now: .now.advanced(by: .seconds(-15)))
         await #expect(throws: AudioFeed.FeedError.expired) { try await input.next() }
         router.close()

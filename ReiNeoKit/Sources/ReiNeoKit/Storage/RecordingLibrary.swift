@@ -1,9 +1,7 @@
 import Foundation
 
 public struct SavedRecording: Sendable, Identifiable, Equatable, Codable {
-    public enum Kind: String, Codable, Sendable { case recording, lifeLog }
     public let id: UUID
-    public let kind: Kind
     public let started: Date
     public internal(set) var duration: TimeInterval = 0
     public internal(set) var markers: [TimeInterval] = []
@@ -86,8 +84,8 @@ public actor RecordingLibrary {
         guard bytes.int64Value >= required + 32 * 1024 * 1024 else { throw RecordingError.lowStorage }
     }
 
-    func begin(kind: SavedRecording.Kind) throws -> RecordingSink {
-        let entry = SavedRecording(id: UUID(), kind: kind, started: .now)
+    func begin() throws -> RecordingSink {
+        let entry = SavedRecording(id: UUID(), started: .now)
         let manager = FileManager.default
         var attributes: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
         #if os(iOS)

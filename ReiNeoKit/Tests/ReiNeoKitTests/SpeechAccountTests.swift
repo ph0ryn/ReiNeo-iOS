@@ -30,6 +30,24 @@ struct SpeechAccountTests {
         #expect(await runtime.state.speech.preferences == SpeechPreferences())
     }
 
+    @Test func rapidPreferenceEditsAndLanguageSwapsPreserveSiblingFields() async throws {
+        defer { removePreferences() }
+        let runtime = try makeRuntime()
+        async let captions: Void = runtime.updateSpeech(\.captionInterimText, to: false)
+        async let translation: Void = runtime.updateSpeech(\.translation.direction, to: .ahead)
+        _ = await (captions, translation)
+        await runtime.chooseTranslationLanguage("de-DE", source: true)
+        await runtime.swapTranslationLanguages()
+        await runtime.chooseTranslationLanguage("de-DE", source: true)
+        let restored = try makeRuntime()
+        await restored.restoreSpeech()
+        let settings = await restored.state.speech.preferences
+        #expect(!settings.captionInterimText)
+        #expect(settings.translation.direction == .ahead)
+        #expect(settings.translation.source == "de-DE")
+        #expect(settings.translation.target == "ja-JP")
+    }
+
     @Test func languageSettingsCanChangeOfflineWithoutStartingAudio() async throws {
         defer { removePreferences() }
         let runtime = try makeRuntime()
@@ -37,7 +55,7 @@ struct SpeechAccountTests {
         #expect(await runtime.state.recordingControls.blocker != nil)
         var choices = SpeechPreferences()
         choices.translation = CaptionSettings(source: "de-DE", target: "it-IT")
-        await runtime.updateSpeech(choices)
+        await runtime.updateSpeech(\.translation, to: choices.translation)
         let restored = try makeRuntime()
         await restored.restoreSpeech()
         #expect(await restored.state.speech.preferences == choices)
@@ -56,7 +74,7 @@ struct SpeechAccountTests {
         try await RecordingRuntimeTests().reportRecorder(to: g)
         var choices = SpeechPreferences()
         choices.translation = CaptionSettings(source: "de-DE", target: "fr-FR")
-        await runtime.updateSpeech(choices)
+        await runtime.updateSpeech(\.translation, to: choices.translation)
         try await g.receive(13, Message(type: 161).encoded)
         let lifeLog = try await service.call(0)
         await lifeLog.emit(.ready)
@@ -150,7 +168,7 @@ struct SpeechAccountTests {
         await runtime.configureSpeechFixture(history: .temporaryDirectory)
         var choices = SpeechPreferences()
         choices.translation = CaptionSettings(source: "de-DE", target: "fr-FR")
-        await runtime.updateSpeech(choices)
+        await runtime.updateSpeech(\.translation, to: choices.translation)
         let next = try makeRuntime()
         let replacement = ConnectedGlasses(runtime: next)
         try await replacement.connect()

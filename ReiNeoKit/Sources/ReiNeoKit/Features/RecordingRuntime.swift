@@ -142,7 +142,7 @@ extension GlassesRuntime {
         let link = session.link
         let fromGlasses = session.fromGlasses
         do {
-            let sink = try await recordings.begin(kind: .recording)
+            let sink = try await recordings.begin()
             guard let current = recording, current.audio == key else {
                 sink.finish(complete: false)
                 _ = try await sink.result.value

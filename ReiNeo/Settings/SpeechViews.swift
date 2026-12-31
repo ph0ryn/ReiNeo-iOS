@@ -25,13 +25,11 @@ extension LiveTranslation {
 }
 
 extension GlassesModel {
-    fileprivate func speechPreference<Value>(_ key: WritableKeyPath<SpeechPreferences, Value>) -> Binding<Value> {
+    fileprivate func speechPreference<Value: Sendable>(_ key: WritableKeyPath<SpeechPreferences, Value> & Sendable) -> Binding<Value> {
         Binding(
             get: { self.state.speech.preferences[keyPath: key] },
             set: { choice in
-                var updated = self.state.speech.preferences
-                updated[keyPath: key] = choice
-                Task { await self.runtime.updateSpeech(updated) }
+                Task { await self.runtime.updateSpeech(key, to: choice) }
             })
     }
 }
@@ -168,13 +166,7 @@ struct TranslationView: View {
         return NavigationLink {
             List(choices, id: \.self) { code in
                 LanguageChoice(languageName(code), selected: selection == code) {
-                    if (source ? options.target : options.source) == code {
-                        swap()
-                    } else if source {
-                        model.speechPreference(\.translation.source).wrappedValue = code
-                    } else {
-                        model.speechPreference(\.translation.target).wrappedValue = code
-                    }
+                    Task { await model.runtime.chooseTranslationLanguage(code, source: source) }
                 }
             }
             .navigationTitle(source ? "Translate From" : "Translate To")
@@ -186,10 +178,7 @@ struct TranslationView: View {
     }
 
     private func swap() {
-        var settings = options
-        settings.target = options.source
-        settings.source = options.target
-        model.speechPreference(\.translation).wrappedValue = settings
+        Task { await model.runtime.swapTranslationLanguages() }
     }
 }
 

@@ -48,7 +48,7 @@ struct AnswerRuntimeTests {
         #expect(await g.runtime.state.answers.question == "How?")
         #expect(await g.runtime.state.answers.answer == "Here.")
         var iterator = first.feed.makeAsyncIterator()
-        #expect(try await iterator.next() == Data([42]))
+        #expect(try await iterator.next()?.bytes == Data([42]))
         await g.runtime.stopAnswers()
         #expect(try await iterator.next() == nil)
         #expect(await g.runtime.state.answers.phase == .idle)

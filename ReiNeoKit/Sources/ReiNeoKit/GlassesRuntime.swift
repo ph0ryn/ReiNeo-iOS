@@ -182,7 +182,6 @@ public actor GlassesRuntime {
     func publish() {
         state.unlinkTarget = unlinkTarget
         state.microphoneOwner = audio?.owner
-        state.microphoneInterrupted = audio?.interrupted == true
         for subscriber in observers.values { subscriber.yield(state) }
     }
 

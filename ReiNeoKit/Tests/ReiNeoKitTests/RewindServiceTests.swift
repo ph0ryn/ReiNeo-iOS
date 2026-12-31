@@ -62,13 +62,13 @@ struct RewindServiceTests {
         #expect(feed.send(Data([2]), at: .now, last: true))
         #expect(!feed.send(Data([3]), at: .now))
         var reader = feed.makeAsyncIterator()
-        #expect(try await reader.nextSample()?.last == false)
-        #expect(try await reader.nextSample()?.last == true)
-        #expect(try await reader.nextSample() == nil)
+        #expect(try await reader.next()?.last == false)
+        #expect(try await reader.next()?.last == true)
+        #expect(try await reader.next() == nil)
         let cut = AudioFeed(capacity: 3)
         #expect(cut.send(Data([1]), at: .now, last: true))
         cut.close()
         var revoked = cut.makeAsyncIterator()
-        #expect(try await revoked.nextSample() == nil)
+        #expect(try await revoked.next() == nil)
     }
 }

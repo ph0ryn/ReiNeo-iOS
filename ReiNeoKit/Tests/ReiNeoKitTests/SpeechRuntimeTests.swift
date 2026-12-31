@@ -200,7 +200,7 @@ struct SpeechRuntimeTests {
         #expect(!first.feed.isOpen && ai.feed.isOpen)
         try await g.receive(19, sample(7))
         var listener = ai.feed.makeAsyncIterator()
-        #expect(try await listener.next() == Data([7]))
+        #expect(try await listener.next()?.bytes == Data([7]))
         await g.runtime.stopAssistant()
         #expect(await g.runtime.state.speech.translation == nil)
     }
@@ -338,7 +338,7 @@ struct SpeechRuntimeTests {
         #expect(await g.runtime.state.speech.translation?.phase == .live)
         try await g.receive(19, sample(8))
         var feed = translation.feed.makeAsyncIterator()
-        #expect(try await feed.next() == Data([8]))
+        #expect(try await feed.next()?.bytes == Data([8]))
         await g.runtime.stopTranslation()
         #expect(try await g.runtime.conversations().first?.entries.first?.output == "1")
     }
@@ -385,7 +385,7 @@ struct SpeechRuntimeTests {
         try await g.receive(19, sample(2))
         try await g.receive(13, Message(type: 3, data: Data([55])).encoded)
         var ask = ai.feed.makeAsyncIterator()
-        #expect(try await ask.next() == Data([2]))
+        #expect(try await ask.next()?.bytes == Data([2]))
         await ai.emit(.transcript("Miles?", final: true))
         #expect(!ai.feed.isOpen)
         #expect(await runtime.state.speech.assistant?.phase == .thinking)
@@ -393,7 +393,7 @@ struct SpeechRuntimeTests {
         await ai.emit(.answer("Kilometers.", final: true))
         await ai.emit(.finished)
         var transcript = captions.feed.makeAsyncIterator()
-        for n: UInt8 in 1...3 { #expect(try await transcript.next() == Data([n])) }
+        for n: UInt8 in 1...3 { #expect(try await transcript.next()?.bytes == Data([n])) }
         for n in 1...2 {
             let line = CaptionLine(round: String(n), original: "Hi", translation: "はい", final: true)
             await captions.emit(.caption(line))
@@ -437,7 +437,7 @@ struct SpeechRuntimeTests {
         #expect(speech.translation?.phase == .live)
         try await g.receive(19, sample(1))
         var audio = captions.feed.makeAsyncIterator()
-        #expect(try await audio.next() == Data([1]))
+        #expect(try await audio.next()?.bytes == Data([1]))
         await captions.emit(.caption(.init(round: "1", original: "Hi", translation: "はい", final: false)))
         #expect(await g.runtime.state.speech.translation?.line?.original == "Hi")
         await g.runtime.stopTranslation()
@@ -593,7 +593,7 @@ struct SpeechRuntimeTests {
         #expect(await g.runtime.state.speech.translation?.phase == .live)
         try await g.receive(19, sample(4))
         var ask = ai.feed.makeAsyncIterator()
-        #expect(try await ask.next() == Data([4]))
+        #expect(try await ask.next()?.bytes == Data([4]))
         await g.runtime.stopTranslation()
         #expect(!ai.feed.isOpen && !renewed.feed.isOpen)
     }

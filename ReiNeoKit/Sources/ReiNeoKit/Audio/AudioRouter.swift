@@ -19,7 +19,6 @@ final class AudioRouter {
     private let capacity: Int
     private var consumers: [AudioFeature: Consumer] = [:]
     private(set) var owner: AudioSession?
-    private(set) var interrupted = false
 
     init(connection: UUID, capacity: Int = 100) {
         self.connection = connection
@@ -46,8 +45,7 @@ final class AudioRouter {
     ) throws(AudioConflict) -> AudioPolicy.Allocation {
         let available = owner.map { consumers[$0.feature]?.paused == false } ?? false
         return try AudioPolicy.decide(
-            feature, owner: owner, sharing: sharing, available: available,
-            interrupted: interrupted, approved: approved)
+            feature, owner: owner, sharing: sharing, available: available, approved: approved)
     }
 
     func start(
@@ -56,7 +54,6 @@ final class AudioRouter {
         if let existing = current(feature), let owner,
             existing == owner && sharing == nil || existing != owner && sharing == owner.feature
         {
-            guard !interrupted else { throw AudioConflict.interrupted }
             return Start(session: existing, ended: [], duplicate: true)
         }
         let allocation = try allocation(for: feature, sharing: sharing, approved: approved)
@@ -111,11 +108,6 @@ final class AudioRouter {
         refresh()
     }
 
-    func setInterrupted(_ value: Bool) {
-        interrupted = value
-        refresh()
-    }
-
     func stopListening(_ key: AudioSession) {
         guard current(key.feature) == key else { return }
         consumers[key.feature]?.listening = false
@@ -130,7 +122,7 @@ final class AudioRouter {
 
     private func refresh() {
         guard let owner else { return }
-        let active = !interrupted && consumers[owner.feature]?.paused == false
+        let active = consumers[owner.feature]?.paused == false
         for (feature, consumer) in consumers {
             if active && !consumer.paused && consumer.listening {
                 if consumer.feed == nil { consumers[feature]?.feed = AudioFeed(capacity: capacity) }
@@ -143,13 +135,12 @@ final class AudioRouter {
 
     @discardableResult
     func forward(
-        _ data: Data, from source: AudioSession, shareWithAssistant: Bool = true,
+        _ data: Data, from source: AudioSession,
         now: ContinuousClock.Instant = .now, activity: VoiceActivity? = nil
     ) -> [AudioSession] {
-        guard source == owner, !data.isEmpty, !interrupted else { return [] }
+        guard source == owner, !data.isEmpty else { return [] }
         var failed: [AudioSession] = []
         for (feature, consumer) in consumers {
-            if !shareWithAssistant && feature == .assistant && source != consumer.session { continue }
             guard let feed = consumer.feed else { continue }
             if !feed.send(data, at: now, activity: activity) {
                 failed.append(consumer.session)

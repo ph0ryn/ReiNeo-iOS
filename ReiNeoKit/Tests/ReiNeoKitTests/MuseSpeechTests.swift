@@ -54,7 +54,7 @@ struct MuseSpeechTests {
         #expect(await g.runtime.activeInput == nil)
         var incoming = voice.feed.makeAsyncIterator()
         for index: UInt8 in 0...2 {
-            #expect(try await incoming.next() == Data(repeating: index, count: 240))
+            #expect(try await incoming.next()?.bytes == Data(repeating: index, count: 240))
         }
         #expect(voice.feed.isOpen)
         #expect(await g.runtime.state.muse.voice == .transcribing)
@@ -148,7 +148,7 @@ struct MuseSpeechTests {
         await session.emit(.ready)
         var input = session.feed.makeAsyncIterator()
         for index: UInt8 in 0...2 {
-            #expect(try await input.next() == Data(repeating: index, count: 240))
+            #expect(try await input.next()?.bytes == Data(repeating: index, count: 240))
         }
         await session.emit(.transcript("…", final: true))
         await session.emit(.finished)

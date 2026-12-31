@@ -9,7 +9,7 @@ struct VoiceActivity: Sendable, Equatable {
 /// A single consumer has a bounded queue. Revocation invalidates its buffered samples
 /// immediately, even though an AsyncStream normally drains before finishing.
 final class AudioFeed: AsyncSequence, Sendable {
-    typealias Element = Data
+    typealias Element = Sample
     enum FeedError: Error, Equatable { case overrun, expired }
     private enum Status {
         case open, draining, closed
@@ -102,8 +102,8 @@ final class AudioFeed: AsyncSequence, Sendable {
     struct AsyncIterator: AsyncIteratorProtocol {
         fileprivate let feed: AudioFeed
         fileprivate var samples: AsyncStream<Sample>.Iterator
-        mutating func next() async throws -> Data? {
-            try await nextSample()?.bytes
+        mutating func next() async throws -> Sample? {
+            try await nextSample()
         }
         mutating func nextSample() async throws -> Sample? {
             let value = await samples.next()

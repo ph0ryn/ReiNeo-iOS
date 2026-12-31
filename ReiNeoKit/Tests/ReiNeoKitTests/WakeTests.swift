@@ -40,8 +40,8 @@ struct WakeTests {
         let call = try await speech.service.call(0)
         #expect(call.plan == .rewind(language: "ja-JP", task: "r"))
         var samples = call.feed.makeAsyncIterator()
-        #expect(try await samples.next() == Data([1]))
-        #expect(try await samples.next() == Data([2]))
+        #expect(try await samples.next()?.bytes == Data([1]))
+        #expect(try await samples.next()?.bytes == Data([2]))
         #expect(try await samples.next() == nil)
         await call.emit(.ready)
         await call.emit(.finished)
@@ -61,7 +61,7 @@ struct WakeTests {
         let call = try await speech.service.call(0)
         var samples = call.feed.makeAsyncIterator()
         for number in 0..<160 {
-            try #require(try await samples.next() == Data([UInt8(number)]))
+            try #require(try await samples.next()?.bytes == Data([UInt8(number)]))
         }
         #expect(try await samples.next() == nil)
         await call.emit(.ready)
@@ -143,7 +143,7 @@ struct WakeTests {
             try await g.receive(29, wire.packet(0, [8], end: true).encoded)
             let replacement = try await speech.service.call(0)
             var samples = replacement.feed.makeAsyncIterator()
-            #expect(try await samples.next() == Data([8]))
+            #expect(try await samples.next()?.bytes == Data([8]))
             #expect(try await samples.next() == nil)
             await g.runtime.stopRewind()
         } else {
@@ -450,7 +450,7 @@ struct WakeTests {
         await run.emit(.ready)
         try await g.receive(19, speech.sample(2))
         var reader = run.feed.makeAsyncIterator()
-        #expect(try await reader.next() == Data([2]))
+        #expect(try await reader.next()?.bytes == Data([2]))
         await g.runtime.stopTranslation()
     }
 }
