@@ -24,6 +24,8 @@ struct PairingClientTests {
         let pairing = fixture.address + [flags] + Data(repeating: flags == 0 ? 0 : 9, count: 6)
         await select(initial, status: pairing)
         let client = try #require(await runtime.pendingClient)
+        await initial.input(.subscribed)
+        #expect(try await initial.frames(on: 16).count == 1)
         await runtime.handle(.closed(initial.id, "Interrupted"))
         #expect(await runtime.registeredPeer == nil)
         await runtime.reconnect()

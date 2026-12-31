@@ -26,10 +26,11 @@ struct ConnectedGlasses {
     }
 
     func completionChanges() async -> CompletionChanges {
-        await runtime.request(.stopScan)
+        let marker = UUID()
+        await runtime.request(.stopLocation(marker))
         var changes = CompletionChanges()
         for await command in runtime.output {
-            if case .stopScan = command { break }
+            if case .stopLocation(marker) = command { break }
             if case .beginCompletion(let job) = command { changes.began.append(job) }
             if case .endCompletion(let job) = command { changes.ended.append(job) }
         }
@@ -82,11 +83,13 @@ struct ConnectedGlasses {
     func frames(
         on bus: UInt8, link: Link = .ble, until received: ((Frame) throws -> Bool)? = nil
     ) async throws -> [Frame] {
-        if received == nil { await runtime.request(.stopScan) }
+        // A real stopScan can precede the first pairing frame.
+        let marker = UUID()
+        if received == nil { await runtime.request(.stopLocation(marker)) }
         var decoder = FrameDecoder()
         var messages: [Frame] = []
         for await command in runtime.output {
-            if case .stopScan = command, received == nil { break }
+            if case .stopLocation(marker) = command { break }
             guard case .write(id, link, let bytes, _) = command else { continue }
             for result in decoder.append(bytes) {
                 let frame = try result.get()
