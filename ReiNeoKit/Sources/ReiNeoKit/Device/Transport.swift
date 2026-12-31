@@ -44,7 +44,7 @@ enum LinkEvent: Sendable {
     case opened(UUID, Peer)
     case failed(Peer, String)
     case closed(UUID, String)
-    case input(UUID, DeviceSession.Input)
+    case input(UUID, DeviceSession.Input, receivedAt: ContinuousClock.Instant = .now)
     case problem(UUID, String)
     case accessory(UUID, AccessoryState)
     case accessoryPickerFailed(UUID, String)

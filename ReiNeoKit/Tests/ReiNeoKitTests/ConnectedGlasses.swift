@@ -16,7 +16,7 @@ struct ConnectedGlasses {
     var inputTime: ContinuousClock.Instant?
 
     func input(_ value: DeviceSession.Input) async {
-        await runtime.handle(.input(id, value), receivedAt: inputTime ?? .now)
+        await runtime.handle(.input(id, value, receivedAt: inputTime ?? .now))
     }
 
     struct CompletionChanges: Equatable {

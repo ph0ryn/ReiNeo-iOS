@@ -5,7 +5,7 @@ public struct Peer: Identifiable, Equatable, Sendable {
     public let name: String
 }
 
-public enum Link: String, Codable, Sendable, CaseIterable {
+public enum Link: String, Codable, Sendable {
     case ble = "BLE"
     case mfi = "MFi"
 }
@@ -34,11 +34,11 @@ final class DeviceSession {
         case save(Registration)
         case subscribe, bond, readStatus, retryReadStatus, needsAuthorization, ready
         case write(Link, Data)
-        case deliver(Link, Frame)
+        case deliver(Link, Frame, ContinuousClock.Instant)
         case rewindOverflow(Link, Frame)
         case alsoReceivedOnBLE(Frame)
         case invalid(Link, WireError)
-        case acknowledged(Link, UInt16, UInt8)
+        case acknowledged(UInt16, UInt8)
     }
 
     private enum Step {
@@ -121,7 +121,7 @@ final class DeviceSession {
         step = .ready
         var actions: [Action] = [.ready]
         for item in waiting where now - item.received < Self.pendingLifetime {
-            actions.append(.deliver(item.link, item.frame))
+            actions.append(.deliver(item.link, item.frame, item.received))
         }
         if let rejectedRewind, now - rejectedRewind.received < Self.pendingLifetime {
             actions.append(.rewindOverflow(rejectedRewind.link, rejectedRewind.frame))
@@ -254,7 +254,7 @@ final class DeviceSession {
             delivery.confirmed += 1
             let duration = (now - request.sent).components
             delivery.lastMilliseconds = Int(duration.seconds * 1000 + duration.attoseconds / 1_000_000_000_000_000)
-            return [.acknowledged(link, frame.number, frame.bus)]
+            return [.acknowledged(frame.number, frame.bus)]
         }
         var actions: [Action] = []
         if let ack = frame.acknowledgment {
@@ -291,7 +291,7 @@ final class DeviceSession {
                 }
             }
         } else if isReady {
-            actions.append(.deliver(link, frame))
+            actions.append(.deliver(link, frame, now))
         } else if frame.bus != 16 {
             try bufferUntilVerified((link, frame, now))
         }

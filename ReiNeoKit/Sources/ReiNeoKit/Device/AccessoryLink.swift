@@ -182,7 +182,7 @@ final class AccessoryLink: NSObject {
                 retry?.cancel()
                 events.yield(.accessory(id, .connected(proto)))
             case .received(let bytes):
-                events.yield(.input(id, .bytes(.mfi, bytes)))
+                events.yield(.input(id, .bytes(.mfi, bytes), receivedAt: .now))
             case .written(let bytes, let receipt):
                 events.yield(.written(id, .mfi, bytes, receipt: receipt))
             case .failed(let reason):

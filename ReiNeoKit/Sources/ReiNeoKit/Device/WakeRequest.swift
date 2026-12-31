@@ -11,7 +11,7 @@ struct WakeRequest {
     let message: Message
     let deadline: ContinuousClock.Instant
 
-    init?(_ frame: Frame, _ message: Message, link: Link) throws {
+    init?(_ frame: Frame, _ message: Message, link: Link, receivedAt: ContinuousClock.Instant) throws {
         switch (frame.bus, message.type) {
         case (19, 1):
             guard case .start(let sid, let only) = try CaptionEvent(message) else { return nil }
@@ -40,7 +40,7 @@ struct WakeRequest {
         self.frame = frame
         self.message = message
         self.link = link
-        self.deadline = .now.advanced(by: .seconds(5))
+        self.deadline = receivedAt.advanced(by: .seconds(5))
     }
 }
 
@@ -58,7 +58,7 @@ extension GlassesRuntime {
         return true
     }
 
-    func holdWake(_ frame: Frame, _ message: Message, on link: Link) throws -> Bool {
+    func holdWake(_ frame: Frame, _ message: Message, on link: Link, receivedAt: ContinuousClock.Instant) throws -> Bool {
         if !wakes.isEmpty {
             switch (frame.bus, message.type) {
             case (13, 8): cancelWake(.assistant)
@@ -79,9 +79,12 @@ extension GlassesRuntime {
             }
         }
         guard message.type == 1 || message.type == 161, audio != nil,
-            !wakes.isEmpty || !state.info.hasSettings || !state.info.hasCapabilities || restoringAccount,
-            let request = try WakeRequest(frame, message, link: link)
+            let request = try WakeRequest(frame, message, link: link, receivedAt: receivedAt)
         else { return false }
+        guard .now < request.deadline else {
+            try declineWake(request)
+            return true
+        }
         if link == .ble, retryWakeOnBLE(frame) { return true }
         wakes.removeAll { $0.link == nil && $0.feature == request.feature }
         guard needsReports(request) else { return false }
@@ -119,15 +122,14 @@ extension GlassesRuntime {
     }
 
     private func scheduleWakeCheck() {
-        wakeCheck.cancel()
-        guard let deadline = wakes.first?.deadline else { return }
+        guard let deadline = wakes.first?.deadline else { wakeCheck.cancel(); return }
         wakeCheck.arm(at: deadline) { [weak self] in
             await self?.drainWakes()
         }
     }
 
     func drainWakes(now: ContinuousClock.Instant = .now) {
-        guard state.connection.ready, !wakes.isEmpty || rewind?.waitingUntil != nil else { return }
+        guard !Task.isCancelled, state.connection.ready, !wakes.isEmpty || rewind?.waitingUntil != nil else { return }
         resumePendingRewind(now: now)
         let pending = wakes
         wakes.removeAll()

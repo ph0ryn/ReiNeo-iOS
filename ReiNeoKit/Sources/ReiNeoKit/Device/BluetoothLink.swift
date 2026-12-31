@@ -394,7 +394,7 @@ extension BluetoothLink: @preconcurrency CBPeripheralDelegate {
             }
             events.yield(.diagnostic(summary))
             events.yield(.input(id, .status(data)))
-        case Self.receive: events.yield(.input(id, .bytes(.ble, data)))
+        case Self.receive: events.yield(.input(id, .bytes(.ble, data), receivedAt: .now))
         default: break
         }
     }

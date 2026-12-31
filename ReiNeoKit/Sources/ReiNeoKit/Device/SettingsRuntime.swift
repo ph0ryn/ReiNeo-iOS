@@ -128,7 +128,7 @@ extension GlassesRuntime {
     public func refresh() {
         guard state.connection.ready else { return }
         checkAccessory()
-        send(6, Data(#"{"type":1}"#.utf8))
+        send(6, CapabilityPacket.queryBytes)
         query(1)
         query(4)
         query(99)
@@ -162,7 +162,7 @@ extension GlassesRuntime {
         let info = state.info
         if !info.hasStatus { query(1) }
         if !info.hasSettings { query(4) }
-        if !info.hasCapabilities { send(6, Data(#"{"type":1}"#.utf8)) }
+        if !info.hasCapabilities { send(6, CapabilityPacket.queryBytes) }
         if info.apps.isEmpty { query(99) }
         return !info.hasStatus || !info.hasSettings || !info.hasCapabilities || info.apps.isEmpty
     }

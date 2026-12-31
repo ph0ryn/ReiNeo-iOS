@@ -15,7 +15,7 @@ struct DeviceSessionTests {
         #expect(try session.accept(.bytes(.mfi, other.encode())).isEmpty)
         let ack = Frame(number: 1, bus: 15, payload: Data(), isAck: true)
         let first = try session.accept(.bytes(.mfi, ack.encode()), now: now.advanced(by: .milliseconds(25)))
-        #expect(first == [.acknowledged(.mfi, 1, 15)])
+        #expect(first == [.acknowledged(1, 15)])
         #expect(session.delivery.confirmed == 1)
         #expect(session.delivery.pending == 0)
         #expect(session.delivery.lastMilliseconds == 25)
@@ -102,10 +102,11 @@ struct DeviceSessionTests {
         #expect(session.registration == saved)
         #expect(!session.isReady)
         let incoming = Frame(number: 21, bus: 19, payload: Message(type: 1).encoded)
-        #expect(try session.accept(.bytes(.ble, incoming.encode())).isEmpty)
+        let arrival = ContinuousClock.now
+        #expect(try session.accept(.bytes(.ble, incoming.encode()), now: arrival).isEmpty)
         saved.confirmed = true
         let actions = try session.accept(.status(address + [2] + saved.client))
-        let expected: [DeviceSession.Action] = [.save(saved), .ready, .deliver(.ble, incoming)]
+        let expected: [DeviceSession.Action] = [.save(saved), .ready, .deliver(.ble, incoming, arrival)]
         if requiresAuthorization {
             #expect(actions == [.needsAuthorization])
             #expect(session.registration?.confirmed == false)
@@ -189,7 +190,8 @@ struct DeviceSessionTests {
         _ = try session.accept(.bytes(.mfi, expired.encode()), now: .now.advanced(by: .seconds(-20)))
         let request = Frame(number: 3, bus: 19, payload: Message(type: 1).encoded, needsAck: true)
         let ack = try #require(request.acknowledgment)
-        #expect(try session.accept(.bytes(.ble, request.encode())) == [.write(.ble, try ack.encode())])
+        let arrival = ContinuousClock.now
+        #expect(try session.accept(.bytes(.ble, request.encode()), now: arrival) == [.write(.ble, try ack.encode())])
         let identity = TLV(0x11, TLV(17, address).encoded)
         _ = try session.accept(.bytes(.ble, Frame(number: 4, bus: 16, payload: identity.encoded).encode()))
         let confirmation = try confirmation(client)
@@ -197,7 +199,7 @@ struct DeviceSessionTests {
         #expect(!session.isReady)
         let result = try session.accept(.status(status))
         #expect(session.isReady)
-        #expect(result == [.ready, .deliver(.ble, request)])
+        #expect(result == [.ready, .deliver(.ble, request, arrival)])
         #expect(try session.accept(.bytes(.ble, request.encode())) == [.write(.ble, try ack.encode())])
         #expect(try session.accept(.bytes(.mfi, request.encode())) == [.write(.mfi, try ack.encode())])
     }
@@ -221,7 +223,7 @@ struct DeviceSessionTests {
         _ = try session.accept(.bytes(.ble, Frame(number: 5, bus: 16, payload: identity.encoded).encode()))
         _ = try session.accept(.bytes(.ble, confirmation(client)))
         let delivered = try session.accept(.status(status), now: now)
-        #expect(delivered == [.ready, .deliver(.ble, first), .deliver(.ble, clip), .deliver(.ble, last)])
+        #expect(delivered == [.ready, .deliver(.ble, first, now), .deliver(.ble, clip, now), .deliver(.ble, last, now)])
     }
 
     @Test func linksDoNotSharePartialFramesOrReceiveAcknowledgmentsForEachOther() throws {

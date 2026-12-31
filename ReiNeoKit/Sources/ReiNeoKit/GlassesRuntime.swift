@@ -490,11 +490,11 @@ public actor GlassesRuntime {
         guard let device, device.isReady else { return }
         request(.monitorAccessory(device.id, device.peer, device.serial))
         if case .connected = state.accessory, !state.mfiVerified {
-            send(6, Data(#"{"type":1}"#.utf8), on: .mfi)
+            send(6, CapabilityPacket.queryBytes, on: .mfi)
         }
     }
 
-    func handle(_ event: LinkEvent, receivedAt: ContinuousClock.Instant = .now) {
+    func handle(_ event: LinkEvent) {
         let previous = state
         defer {
             if let device { updateDelivery(device) }
@@ -589,7 +589,7 @@ public actor GlassesRuntime {
         case .problem(let id, let issue):
             guard device?.id == id else { return }
             fail(issue, retry: true)
-        case .input(let id, let input):
+        case .input(let id, let input, let receivedAt):
             guard let device, device.id == id else { return }
             if case .status = input {
                 registrationRetry.cancel()
@@ -601,7 +601,10 @@ public actor GlassesRuntime {
                 record(.bytes(id, link, .received, bytes, .now))
             }
             do {
-                for action in try device.accept(input, now: receivedAt) { try apply(action, to: device) }
+                // Verification releases the backlog now, even if the status event itself was queued.
+                let timestamp: ContinuousClock.Instant
+                if case .bytes = input { timestamp = receivedAt } else { timestamp = .now }
+                for action in try device.accept(input, now: timestamp) { try apply(action, to: device) }
                 checkTestDelivery(device)
             } catch is DeviceSession.PendingInputOverflow {
                 fail("Too much data arrived before the glasses finished connecting.", retry: selected == nil)
@@ -631,7 +634,7 @@ public actor GlassesRuntime {
             state.accessory = status
             notifyMac()
             log("MFi: \(status)")
-            if case .connected = status { send(6, Data(#"{"type":1}"#.utf8), on: .mfi) }
+            if case .connected = status { send(6, CapabilityPacket.queryBytes, on: .mfi) }
         case .ancs(let id, let allowed):
             guard device?.id == id else { return }
             let previous = state.ancs
@@ -700,8 +703,8 @@ public actor GlassesRuntime {
         case .write(let link, let data):
             request(.write(id, link, data, receipt: receipt))
             updateDelivery(session)
-        case .deliver(let link, let frame):
-            dispatch(frame, on: link)
+        case .deliver(let link, let frame, let receivedAt):
+            dispatch(frame, on: link, receivedAt: receivedAt)
         case .rewindOverflow(let link, let frame):
             rejectEarlyRewind(frame, on: link)
         case .alsoReceivedOnBLE(let frame):
@@ -709,13 +712,13 @@ public actor GlassesRuntime {
             retryWakeOnBLE(frame)
         case .invalid(let link, let error):
             log("Dropped invalid \(link.rawValue) frame (\(error))")
-        case .acknowledged(_, let number, 15):
+        case .acknowledged(let number, 15):
             acknowledgeGuide(number)
-        case .acknowledged(_, let number, 21):
+        case .acknowledged(let number, 21):
             state.notifications.finishTestDelivery(number, confirmed: true)
-        case .acknowledged(_, let number, 22):
+        case .acknowledged(let number, 22):
             acknowledgeSchedule(number)
-        case .acknowledged(_, let number, 28):
+        case .acknowledged(let number, 28):
             completeMuseWrite(number, on: .ble)
             updateDelivery(session)
         case .acknowledged:
@@ -868,11 +871,11 @@ public actor GlassesRuntime {
         }
     }
 
-    private func dispatch(_ frame: Frame, on link: Link) {
+    private func dispatch(_ frame: Frame, on link: Link, receivedAt: ContinuousClock.Instant) {
         if state.unlinking && frame.bus != 16 { return }
         do {
             let payload = try Payload(bus: frame.bus, bytes: frame.payload)
-            if case .message(_, let message) = payload, try holdWake(frame, message, on: link) {
+            if case .message(_, let message) = payload, try holdWake(frame, message, on: link, receivedAt: receivedAt) {
                 if link == .mfi { state.mfiVerified = true }
                 return
             }

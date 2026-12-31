@@ -100,6 +100,16 @@ struct WakeTests {
         await g.runtime.stopRewind()
     }
 
+    @Test(arguments: [Link.ble, .mfi])
+    func queuedVerificationCannotReviveAnExpiredReport(_ link: Link) async throws {
+        var g = try await begin()
+        await g.runtime.handle(.accessory(g.id, .connected("fixture")))
+        g.inputTime = .now - .seconds(6)
+        try await g.receive(6, recall.encoded(), on: link)
+        try await g.authenticate()
+        #expect(await !g.runtime.state.info.supportsRewind)
+    }
+
     @Test func expiredCapabilitiesAreNotRestoredWithFreshSettings() async throws {
         var g = try await begin()
         let now = ContinuousClock.now
@@ -217,6 +227,35 @@ struct WakeTests {
         await call.emit(.ready)
         #expect(await g.runtime.state.speech.translation?.phase == .live)
         await g.runtime.stopTranslation()
+    }
+
+    @Test(arguments: [true, false])
+    func pendingWakeDeadlineIncludesTimeInTransportAndAuthentication(beforeAuthentication: Bool) async throws {
+        var g = try await begin()
+        if !beforeAuthentication { try await g.authenticate() }
+        let arrival = ContinuousClock.now - .seconds(3)
+        g.inputTime = arrival
+        try await g.receive(13, speech.solo.encoded)
+        g.inputTime = nil
+        if beforeAuthentication { try await g.authenticate() }
+        #expect(await g.runtime.wakes.first?.deadline == arrival + .seconds(5))
+        await g.runtime.drainWakes(now: arrival + .seconds(5))
+        try await g.receive(15, speech.settings.encoded)
+        #expect(await g.runtime.state.speech.assistant == nil)
+    }
+
+    @Test(arguments: [Link.ble, .mfi])
+    func expiredTransportEventsCannotStartAudioEvenWithReportsReady(_ link: Link) async throws {
+        var g = try await begin()
+        try await g.authenticate()
+        await g.runtime.handle(.accessory(g.id, .connected("fixture")))
+        try await g.receive(6, support.encoded())
+        try await g.receive(15, speech.settings.encoded)
+        g.inputTime = .now - .seconds(5)
+        try await g.receive(13, speech.solo.encoded, on: link)
+        #expect(await g.runtime.state.speech.assistant == nil)
+        #expect(await speech.service.calls.isEmpty)
+        #expect(await g.runtime.wakes.isEmpty)
     }
 
     @Test func earlyStandaloneAssistantDoesNotDependOnTheCapabilityList() async throws {
