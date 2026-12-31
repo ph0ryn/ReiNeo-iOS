@@ -108,8 +108,8 @@ final class TraceJournal {
     }
 
     private func transaction(_ body: () throws -> Void) throws {
-        try execute("BEGIN IMMEDIATE")
         do {
+            try execute("BEGIN IMMEDIATE")
             try body()
             try execute("COMMIT")
         } catch {
@@ -145,8 +145,6 @@ final class TraceJournal {
         }
     }
 
-    func generation() throws -> UUID { try readMeta().generation }
-
     func append(_ records: [TraceRecord]) throws {
         guard !records.isEmpty else { return }
         let encoder = JSONEncoder()
@@ -169,6 +167,7 @@ final class TraceJournal {
             preparedRows.append((record.id.uuidString, data, omitted))
         }
 
+        var stats = try statistics()
         try transaction {
             try statement("INSERT INTO trace(id,record,omitted) VALUES(?,?,?)") { stmt in
                 for row in preparedRows {
@@ -178,44 +177,34 @@ final class TraceJournal {
                     }
                     try check(sqlite3_bind_int(stmt, 3, row.omitted ? 1 : 0))
                     try finishRow(stmt)
+                    stats.count += 1
+                    stats.bytes += Int64(row.bytes.count)
+                    if row.omitted { stats.omitted += 1 }
                 }
             }
-            try trimToRetention()
+            try trimToRetention(&stats)
         }
-        cached = nil
+        cached = stats
     }
 
-    private func trimToRetention() throws {
-        var total = try statement("SELECT COALESCE(sum(length(record)), 0) FROM trace") { stmt -> Int64 in
-            let code = sqlite3_step(stmt)
-            guard code == SQLITE_ROW else { throw Failure(code: code) }
-            return sqlite3_column_int64(stmt, 0)
-        }
-        guard total > retentionBytes else { return }
-
-        var maxEvicted: Int64 = 0
-        var toDelete: [Int64] = []
-        try statement("SELECT sequence, length(record) FROM trace ORDER BY sequence ASC") { stmt in
-            while total > retentionBytes {
+    private func trimToRetention(_ stats: inout LogStatistics) throws {
+        guard stats.bytes > retentionBytes, stats.count > 1 else { return }
+        try statement("SELECT sequence, length(record), omitted FROM trace ORDER BY sequence ASC") { stmt in
+            while stats.bytes > retentionBytes && stats.count > 1 {
                 let code = sqlite3_step(stmt)
-                if code == SQLITE_DONE { break }
                 guard code == SQLITE_ROW else { throw Failure(code: code) }
-                let seq = sqlite3_column_int64(stmt, 0)
-                let size = sqlite3_column_int64(stmt, 1)
-                // Always retain at least the newest row if it is the last remaining row.
-                if total - size == 0 { break }
-                toDelete.append(seq)
-                maxEvicted = seq
-                total -= size
+                stats.evictedThrough = sqlite3_column_int64(stmt, 0)
+                stats.bytes -= sqlite3_column_int64(stmt, 1)
+                stats.omitted -= Int(sqlite3_column_int(stmt, 2))
+                stats.count -= 1
             }
         }
-        guard let last = toDelete.last else { return }
         try statement("DELETE FROM trace WHERE sequence <= ?") { stmt in
-            try check(sqlite3_bind_int64(stmt, 1, last))
+            try check(sqlite3_bind_int64(stmt, 1, stats.evictedThrough))
             try finishRow(stmt)
         }
         try statement("UPDATE meta SET evicted_through = max(evicted_through, ?) WHERE singleton = 1") { stmt in
-            try check(sqlite3_bind_int64(stmt, 1, maxEvicted))
+            try check(sqlite3_bind_int64(stmt, 1, stats.evictedThrough))
             try finishRow(stmt)
         }
     }
@@ -228,7 +217,7 @@ final class TraceJournal {
                 try finishRow(stmt)
             }
         }
-        cached = nil
+        cached?.dropped += count
     }
 
     func read(
@@ -349,6 +338,7 @@ final class TraceJournal {
         }
         cached = nil
         try check(sqlite3_wal_checkpoint_v2(db, nil, SQLITE_CHECKPOINT_TRUNCATE, nil, nil))
+        cached = LogStatistics()
         return next
     }
 }

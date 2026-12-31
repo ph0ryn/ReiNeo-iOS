@@ -18,14 +18,17 @@ struct TraceJournalTests {
         let generation: UUID
         do {
             let journal = try TraceJournal(file: path)
-            generation = try journal.generation()
+            guard case .page(let initial) = try journal.read(after: .now) else {
+                Issue.record("Expected initial cursor")
+                return
+            }
+            generation = initial.generation
             try journal.append([a, b, c])
             let stats = try journal.statistics()
             #expect(stats.count == 3 && stats.omitted == 1 && stats.bytes > 0)
         }
 
         let reopened = try TraceJournal(file: path)
-        #expect(try reopened.generation() == generation)
 
         // First page of 2 records
         guard case .page(let p1) = try reopened.read(after: .oldest, limit: 2) else {
@@ -63,6 +66,7 @@ struct TraceJournalTests {
             Issue.record("Expected now page")
             return
         }
+        #expect(now.generation == generation)
         #expect(now.records.isEmpty && now.next == p2.next)
     }
 
@@ -103,6 +107,31 @@ struct TraceJournalTests {
         }
         #expect(resumed.records.count == stats.count)
         #expect(resumed.records.last?.record.id == ids.last)
+    }
+
+    @Test func statisticsMatchReopenedStoreAfterPruningAndRollback() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let journal = try TraceJournal(file: path, retentionBytes: 2048, maxRecordBytes: 1024)
+        for index in 0..<6 {
+            let records = [
+                TraceRecord(id: UUID(), time: .now, connection: nil, kind: .omitted, text: "Excluded"),
+                TraceRecord(id: UUID(), time: .now, connection: nil, kind: .diagnostic,
+                    text: String(repeating: "x", count: 450 + index * 100)),
+            ]
+            try journal.append(records)
+            try journal.recordDropped(index)
+            let stats = try journal.statistics()
+            #expect(try stats == TraceJournal(file: path).statistics())
+            #expect(stats.bytes <= 2048)
+            #expect(stats.dropped == index * (index + 1) / 2)
+        }
+        let before = try journal.statistics()
+        #expect(before.evictedThrough > 0)
+        let duplicate = TraceRecord(id: UUID(), time: .now, connection: nil, kind: .diagnostic)
+        #expect(throws: TraceJournal.Failure.self) { try journal.append([duplicate, duplicate]) }
+        #expect(try journal.statistics() == before)
+        try journal.append([duplicate])
+        #expect(try journal.statistics() == TraceJournal(file: path).statistics())
     }
 
     @Test func resetRotatesGenerationAndRejectsOldCursors() throws {
