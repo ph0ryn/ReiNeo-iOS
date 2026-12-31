@@ -3,7 +3,80 @@ import Testing
 
 @testable import ReiNeoKit
 
+private final class GameService: URLProtocol {
+    static let headers = ["Authorization": "Bearer test", "Content-Type": "application/json"]
+    static let ranking = Data(#"{"records":[{"rank":3,"score":120}]}"#.utf8)
+
+    static func session() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [GameService.self]
+        return URLSession(configuration: config)
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url, url.host == "games.rayneo.cn",
+            request.httpMethod == (url.path == "/test-ranking" ? "GET" : "POST"),
+            Self.headers.allSatisfy({ request.value(forHTTPHeaderField: $0.key) == $0.value }),
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
+        else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if url.path == "/test-ranking" { client?.urlProtocol(self, didLoad: Self.ranking) }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
 struct ProxyTests {
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func gameRequestsReturnOverMFiWithoutChangingSiteAccess(existingPermission: Bool) async throws {
+        let session = GameService.session()
+        defer { session.invalidateAndCancel() }
+        let runtime = GlassesRuntime(voice: SpeechService().client, proxySession: session)
+        let glasses = ConnectedGlasses(runtime: runtime)
+        try await glasses.connect()
+        await runtime.handle(.accessory(glasses.id, .connected("test")))
+
+        if existingPermission {
+            let message = try Message(
+                type: 1, object: ["method": "GET", "url": "https://api.rayneo.com", "requestId": "other"])
+            try await glasses.receive(25, message.encoded)
+            await runtime.allowSite("api.rayneo.com")
+            try #require(await runtime.state.network.allowed == "api.rayneo.com")
+        }
+        let access = await runtime.state.network
+        for (method, path) in [
+            ("POST", "/api/v2/account/authenticate/device"), ("POST", "/analytics/api/v1/events"),
+            ("GET", "/test-ranking"),
+        ] {
+            let message = try Message(
+                type: 1,
+                object: [
+                    "method": method, "url": "https://games.rayneo.cn" + path, "requestId": path,
+                    "headers": GameService.headers, "bodyBase64": method == "POST" ? "e30=" : "",
+                    "timeoutMs": 10_000, "maxResponseBytes": 16_384,
+                ])
+            try await glasses.receive(25, message.encoded, on: .mfi)
+            let frames = try await glasses.frames(on: 25, link: .mfi) { _ in true }
+            let reply = try Message(decoding: #require(frames.first).payload)
+            let json = try reply.object()
+            #expect(reply.type == 2)
+            #expect(json["requestId"] as? String == path)
+            try #require(json["proxySuccess"] as? Bool == true)
+            #expect(json["httpStatusCode"] as? Int == 200)
+            if method == "GET" {
+                #expect(json["bodyBase64"] as? String == GameService.ranking.base64EncodedString())
+            }
+            #expect(await runtime.state.network == access)
+        }
+    }
+
     @Test func networkingDefaultsToDenyAndPermissionExpiresOnDisconnect() async throws {
         let glasses = ConnectedGlasses()
         try await glasses.connect()
@@ -26,12 +99,20 @@ struct ProxyTests {
     }
 
     @Test func untrustedSitesNeverOfferAnApprovalAction() async throws {
-        let glasses = ConnectedGlasses()
+        let session = GameService.session()
+        defer { session.invalidateAndCancel() }
+        let glasses = ConnectedGlasses(runtime: GlassesRuntime(voice: SpeechService().client, proxySession: session))
         try await glasses.connect()
-        for domain in ["127.0.0.1", "rayneo.com.example.org", "other-rayneo.com", "device.local"] {
-            let url = "https://\(domain)/demo"
+        for url in [
+            "https://127.0.0.1", "https://rayneo.com.example.org", "https://other-rayneo.com", "https://device.local",
+            "https://rayneo.cn", "https://test-games.rayneo.cn", "https://other.games.rayneo.cn",
+            "https://games.rayneo.cn.example.org", "http://games.rayneo.cn", "https://games.rayneo.cn:8443",
+            "https://user@games.rayneo.cn",
+        ] {
             let message = try Message(type: 1, object: ["method": "GET", "url": url, "requestId": "test"])
             try await glasses.receive(25, message.encoded)
+            let denied = try #require(try await glasses.messages(on: 25).first)
+            #expect(try denied.object()["proxyErrorCode"] as? String == "REQUEST_NOT_ALLOWED")
             #expect(await glasses.runtime.state.network.requested == nil)
             #expect(await glasses.runtime.state.network.active == 0)
         }

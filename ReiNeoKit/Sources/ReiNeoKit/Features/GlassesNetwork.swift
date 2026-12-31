@@ -45,13 +45,16 @@ extension GlassesRuntime {
             state.network.active = networkRequests.count
             return try packet.failure(.cancelled)
         }
-        guard let host = packet.host, host == "rayneo.com" || host.hasSuffix(".rayneo.com")
-        else { return try packet.failure(.denied) }
+        guard let host = packet.host else { return try packet.failure(.denied) }
+        let isGameService = host == "games.rayneo.cn"
+        guard isGameService || host == "rayneo.com" || host.hasSuffix(".rayneo.com") else {
+            return try packet.failure(.denied)
+        }
         let request: URLRequest
         do { request = try packet.request(allowing: [host]) } catch let error as ProxyFailure {
             return try packet.failure(error)
         }
-        guard state.network.allowed == host else {
+        guard isGameService || state.network.allowed == host else {
             state.network.requested = host
             return try packet.failure(.denied)
         }
@@ -59,9 +62,9 @@ extension GlassesRuntime {
         guard networkRequests.count < 4 else { return try packet.failure(.busy) }
         let token = UUID()
         let connection = device.id
-        let task = Task { [weak self] in
+        let task = Task { [weak self, proxySession] in
             let message: Message?
-            do { message = try await packet.perform(request) } catch { message = nil }
+            do { message = try await packet.perform(request, using: proxySession) } catch { message = nil }
             guard !Task.isCancelled else { return }
             await self?.finishNetwork(message, id: packet.id, token: token, connection: connection)
         }
@@ -84,9 +87,9 @@ extension GlassesRuntime {
 }
 
 extension ProxyEnvelope {
-    @concurrent func perform(_ request: URLRequest) async throws -> Message {
+    @concurrent func perform(_ request: URLRequest, using session: URLSession) async throws -> Message {
         do {
-            let (stream, response) = try await RejectRedirects.session.bytes(for: request)
+            let (stream, response) = try await session.bytes(for: request)
             defer { stream.task.cancel() }
             guard let response = response as? HTTPURLResponse else { return try failure(.connection) }
             var content = Data()

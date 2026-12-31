@@ -93,6 +93,7 @@ public actor GlassesRuntime {
     var hardwareTimer: Task<Void, Never>?
     var shortcutRead: ShortcutRead?
     var shortcutSequence: UInt32 = 0
+    let proxySession: URLSession
     var networkRequests: [String: ForwardedRequest] = [:]
     var notificationCheck: Task<Void, Never>?
     struct PendingRemoteWrite {
@@ -114,7 +115,7 @@ public actor GlassesRuntime {
     init(
         voice: VoiceClient, recordings: RecordingLibrary = RecordingLibrary(),
         cloud: RayNeoCloud = RayNeoCloud(vault: Keychain()), defaults: sending UserDefaults = .standard,
-        muse: MuseConnector = .live,
+        muse: MuseConnector = .live, proxySession: URLSession = RejectRedirects.session,
         savePairingClient: @escaping @Sendable (Data) throws -> Void = { try Keychain().save($0, for: .pairingClient) },
         saveRegistration: @escaping @Sendable (Registration) throws -> Void = { try Keychain().save($0, for: .registration) },
         deleteRegistration: @escaping @Sendable () throws -> Void = { try Keychain().delete(.registration) }
@@ -124,6 +125,7 @@ public actor GlassesRuntime {
         self.deleteRegistration = deleteRegistration
         self.recordings = recordings
         museConnector = muse
+        self.proxySession = proxySession
         self.cloud = cloud
         state.notificationDisplayEnabled = defaults.bool(forKey: Self.notificationDisplayKey)
         state.lifeLog.lastReportedEnabled = defaults.bool(forKey: Self.lifeLogSwitchKey)
