@@ -38,7 +38,7 @@ struct AppItem: Identifiable {
         case .lifeLog: return state.lifeLog.phase == .idle ? nil : state.lifeLog.phase.title
         case .teleprompter: return state.prompt.script?.title
         case .navigation: return state.navigation.route.map { "\($0.name) · \(state.navigation.summary)" }
-        case .muse: return state.muse.openStreams > 0 || state.muse.voice != .idle ? state.muse.summary : nil
+        case .muse: return state.muse.voice == .idle ? nil : state.muse.summary
         default: return nil
         }
     }
