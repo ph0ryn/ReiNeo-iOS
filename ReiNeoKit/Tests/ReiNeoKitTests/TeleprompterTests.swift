@@ -146,6 +146,16 @@ struct TeleprompterTests {
             ])
     }
 
+    @Test func anUnsendableOfferEndsTheTransferImmediately() async throws {
+        let g = ConnectedGlasses()
+        try await g.connect()
+        try await open(g)
+        await g.runtime.setScriptSendBlocked(true)
+        try await g.runtime.receivePrompt(startResponse(code: 1, for: script), on: .ble)
+        #expect(await g.runtime.state.prompt.phase == .idle)
+        #expect(await g.runtime.state.prompt.issue == "Couldn’t send the script offer.")
+    }
+
     @Test func documentIdentityIsAcceptedBeforeAnyFileBytesAreSent() async throws {
         let g = ConnectedGlasses()
         try await g.connect()

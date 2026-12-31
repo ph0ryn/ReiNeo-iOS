@@ -4,6 +4,8 @@ import Testing
 @testable import ReiNeoKit
 
 extension GlassesRuntime {
+    fileprivate func blockLogSend() { state.connection = .unlinking("RayNeo") }
+
     fileprivate var logWindow: (id: UUID, expires: ContinuousClock.Instant)? {
         guard let logJob else { return nil }
         return (logJob.id, logJob.expires)
@@ -15,6 +17,17 @@ struct GlassesLogTests {
         let frames = try await glasses.frames(on: 17, link: link)
         #expect(frames.allSatisfy { !$0.needsAck })
         return try frames.map { try Transfer(decoding: $0.payload) }
+    }
+
+    @Test func anUnsendableRangeRequestFailsBeforeTheRetryDeadline() async throws {
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        await runtime.collectGlassesLogs()
+        try await prepared(id: id)
+        await runtime.blockLogSend()
+        await runtime.acceptLogTransfer(.offer(file), on: .ble)
+        #expect(await runtime.state.glassesLogs == .failed("Couldn’t start the diagnostic download."))
+        #expect(await runtime.logWindow == nil)
     }
 
     @Test func duplicateChunksDoNotChangeTheRouteOrRequestTheNextRangeTwice() async throws {

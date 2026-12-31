@@ -84,7 +84,7 @@ extension GlassesRuntime {
         if let code = values.integer("code") { log("Teleprompter event \(message.type), result \(code)") }
         guard values["did"] as? String == session.script.id.compact else { return }
         if message.type == 2 {
-            try receivePromptStart(values, session: session)
+            receivePromptStart(values, session: session)
         } else if message.type == 8, let page = values.integer("pageOffset"),
             let highlight = values.integer("highLightOffset"),
             state.prompt.phase == .playing || state.prompt.phase == .paused,
@@ -119,7 +119,7 @@ extension GlassesRuntime {
                 : "The glasses declined the script (code \(code)).")
     }
 
-    private func receivePromptStart(_ values: [String: Any], session: PromptSession) throws {
+    private func receivePromptStart(_ values: [String: Any], session: PromptSession) {
         guard values.integer("action") == 2, let code = values.integer("code") else { return }
         switch (state.prompt.phase, code) {
         case (.opening, 1):
@@ -130,7 +130,10 @@ extension GlassesRuntime {
             }
             state.prompt.transferID = offer.id
             state.prompt.phase = .transferring
-            try sendTransfer(.offer(offer), on: session.link)
+            guard sendTransfer(.offer(offer), on: session.link) else {
+                finishPrompt("Couldn’t send the script offer.")
+                return
+            }
             watchPrompt(session, seconds: 120)
         case (.transferring, 7):
             guard let total = values.integer("total"), total == session.upload.sender.info.size else {
@@ -216,13 +219,16 @@ extension GlassesRuntime {
         }
     }
 
-    func receiveScriptTransfer(_ packet: Transfer, on link: Link) throws {
+    func receiveScriptTransfer(_ packet: Transfer, on link: Link) {
         guard let session = prompter,
             state.prompt.phase == .transferring, packet.id == session.upload.sender.info.id
         else { return }
         do {
             if let response = try session.upload.accept(packet) {
-                try sendTransfer(response, on: link)
+                guard sendTransfer(response, on: link) else {
+                    finishPrompt("Couldn’t send the script data.")
+                    return
+                }
                 state.prompt.progress = Double(session.upload.sent) / Double(session.upload.sender.info.size)
                 watchPrompt(session, seconds: 120)
             }
@@ -291,9 +297,7 @@ extension GlassesRuntime {
         switch state.prompt.phase {
         case .checking: finishPrompt()
         case .transferring:
-            do {
-                try sendTransfer(.cancel(session.upload.sender.info.id, "cancelled"), on: session.link)
-            } catch {
+            guard sendTransfer(.cancel(session.upload.sender.info.id, "cancelled"), on: session.link) else {
                 finishPrompt("Couldn’t cancel the script transfer.")
                 return
             }

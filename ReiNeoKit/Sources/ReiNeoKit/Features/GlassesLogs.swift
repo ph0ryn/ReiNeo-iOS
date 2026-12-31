@@ -51,7 +51,7 @@ extension GlassesRuntime {
             logJob = job
             state.glassesLogs = .preparing
             log("Requested glasses diagnostics")
-            send(11, start.encoded)
+            guard send(11, start.encoded) != nil else { throw WireError.unsupported }
             scheduleLogCheck(job)
             publish()
         } catch {
@@ -73,7 +73,7 @@ extension GlassesRuntime {
 
     private func stopLogTransfer() {
         guard let job = logJob, let id = job.receiver?.file.id else { return }
-        do { try sendTransfer(.cancel(id, "cancelled"), on: job.link) } catch {
+        if !sendTransfer(.cancel(id, "cancelled"), on: job.link) {
             log("Couldn’t cancel the glasses transfer")
         }
     }
@@ -82,17 +82,16 @@ extension GlassesRuntime {
         guard let job = logJob, job.link == .mfi else { return }
         job.link = .ble
         guard let receiver = job.receiver else { return }
-        do {
-            // Request the same unreceived range. Never start a second compression job.
-            try sendTransfer(receiver.next, on: .ble)
-            if job.retryAt != nil {
-                job.retryAt = .now.advanced(by: .seconds(5))
-                scheduleLogCheck(job)
-            }
-            log("Requested the remaining diagnostic data over BLE")
-        } catch {
+        // Request the same unreceived range. Never start a second compression job.
+        guard sendTransfer(receiver.next, on: .ble) else {
             finishGlassesLogs(.failed("Couldn’t continue the download over Bluetooth LE."))
+            return
         }
+        if job.retryAt != nil {
+            job.retryAt = .now.advanced(by: .seconds(5))
+            scheduleLogCheck(job)
+        }
+        log("Requested the remaining diagnostic data over BLE")
     }
 
     private func waitForLogRange(_ job: GlassesLogJob) {
@@ -120,15 +119,14 @@ extension GlassesRuntime {
             return
         }
         // Retry only the outstanding read. A wake after a long suspension must not replay missed timers.
-        do {
-            try sendTransfer(receiver.next, on: job.link)
-            job.retries += 1
-            job.retryAt = job.retries < 3 ? now.advanced(by: .seconds(30)) : nil
-            scheduleLogCheck(job)
-            log("Requested missing diagnostic range (retry \(job.retries) of 3)")
-        } catch {
+        guard sendTransfer(receiver.next, on: job.link) else {
             finishGlassesLogs(.failed("Couldn’t request the missing diagnostic data."))
+            return
         }
+        job.retries += 1
+        job.retryAt = job.retries < 3 ? now.advanced(by: .seconds(30)) : nil
+        scheduleLogCheck(job)
+        log("Requested missing diagnostic range (retry \(job.retries) of 3)")
     }
 
     func acceptLogStatus(_ message: Message) {
@@ -161,8 +159,10 @@ extension GlassesRuntime {
         let receiver = try FileReceiver(offer)
         job.receiver = receiver
         state.glassesLogs = .receiving(0, Int(offer.size))
-        try sendTransfer(.ack(offer.id), on: job.link)
-        try sendTransfer(receiver.next, on: job.link)
+        guard sendTransfer(.ack(offer.id), on: job.link), sendTransfer(receiver.next, on: job.link) else {
+            finishGlassesLogs(.failed("Couldn’t start the diagnostic download."))
+            return
+        }
         waitForLogRange(job)
         log("Started downloading \(offer.size) bytes of glasses diagnostics")
     }
@@ -186,7 +186,10 @@ extension GlassesRuntime {
                     receiver.count != previous
                 else { return }
                 job.link = link
-                try sendTransfer(reply, on: link)
+                guard sendTransfer(reply, on: link) else {
+                    finishGlassesLogs(.failed("Couldn’t send the diagnostic transfer reply."))
+                    return
+                }
                 if receiver.completion != nil {
                     guard let data = receiver.verified else {
                         finishGlassesLogs(.failed("Diagnostic file checksum mismatch."))

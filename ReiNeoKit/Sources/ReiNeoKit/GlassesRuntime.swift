@@ -851,8 +851,13 @@ public actor GlassesRuntime {
     }
 
     // File offers, ranges and completion have their own receipts. The glasses do not send frame ACKs.
-    func sendTransfer(_ packet: Transfer, on link: Link) throws {
-        send(17, try packet.encoded(), on: link, needsAck: false)
+    func sendTransfer(_ packet: Transfer, on link: Link) -> Bool {
+        do {
+            return send(17, try packet.encoded(), on: link, needsAck: false) != nil
+        } catch {
+            log("Couldn’t encode the file transfer packet.")
+            return false
+        }
     }
 
     @discardableResult
@@ -894,7 +899,7 @@ public actor GlassesRuntime {
                 try handleMaintenance(message)
             case .transfer(17, let packet):
                 if packet.id == state.prompt.transferID {
-                    try receiveScriptTransfer(packet, on: link)
+                    receiveScriptTransfer(packet, on: link)
                 } else {
                     acceptLogTransfer(packet, on: link)
                 }
