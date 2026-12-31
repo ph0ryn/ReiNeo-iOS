@@ -10,6 +10,8 @@ final class GlassesSetup {
     private var session: ASAccessorySession?
     private var setup: Task<Void, Never>?
     private var pendingID: UUID?
+    private var pendingIssue: String?
+    private var awaitingAuthorization = false
     private var migration: Peer?
     private var activationDeadline: Task<Void, Never>?
     private var activated = false
@@ -37,7 +39,7 @@ final class GlassesSetup {
         Task { await runtime.reconcileSystemAccessories(authorized, withClassicIdentifier: classic) }
     }
 
-    func activateIfNeeded(_ state: SystemSetup) {
+    func activateIfNeeded(_ state: SystemSetup, incompletePairing: Bool = false) {
         switch state {
         case .managed, .authorizationRequired, .verificationRequired:
             observeAccess()
@@ -61,13 +63,15 @@ final class GlassesSetup {
                 }
                 self.activate()
             }
-        default: break
+        default:
+            if incompletePairing { observeAccess() }
         }
     }
 
     func find() {
         guard !showing, setup == nil else { return }
         issue = nil
+        pendingIssue = nil
         showing = true
         activate()
     }
@@ -81,21 +85,24 @@ final class GlassesSetup {
 
     func resume(_ peer: Peer) {
         guard !showing, setup == nil else { return }
+        issue = nil
+        pendingIssue = nil
         guard let session, activated, let item = Self.authorizedAccessory(peer.id, in: session) else {
             observeAccess()
             issue = SetupError.accessChanged.localizedDescription
             return
         }
-        issue = nil
         verify(item, in: session)
     }
 
     private func verify(_ item: ASAccessory, in session: ASAccessorySession) {
         guard setup == nil, let id = item.bluetoothIdentifier else { return }
         pendingID = id
+        awaitingAuthorization = item.state == .awaitingAuthorization
         let name = item.displayName
         setup = Task { [weak self, runtime] in
             defer {
+                self?.awaitingAuthorization = false
                 self?.setup = nil
                 self?.pendingID = nil
                 if let self, self.session === session { self.reconcileAccess(in: session) }
@@ -106,7 +113,14 @@ final class GlassesSetup {
                     if item.state == .awaitingAuthorization {
                         let settings = ASAccessorySettings()
                         settings.bluetoothTransportBridgingIdentifier = address
-                        try await session.finishAuthorization(for: item, settings: settings)
+                        self?.log("finishAuthorization start")
+                        do {
+                            try await session.finishAuthorization(for: item, settings: settings)
+                            self?.log("finishAuthorization success")
+                        } catch {
+                            self?.log("finishAuthorization error", error: error)
+                            throw error
+                        }
                     } else if Self.authorizedAccessory(id, in: session) == nil {
                         throw SetupError.accessChanged
                     }
@@ -114,14 +128,35 @@ final class GlassesSetup {
             } catch is CancellationError {
                 return
             } catch {
-                self?.issue = await runtime.state.issue ?? error.localizedDescription
-                if item.state == .awaitingAuthorization {
-                    do { try await session.failAuthorization(for: item) } catch {
-                        self?.issue = "iOS couldn’t finish setup. " + error.localizedDescription
-                    }
+                guard item.state == .awaitingAuthorization else {
+                    self?.presentIssue(error.localizedDescription)
+                    return
                 }
+                let failure = error as? SetupFailure
+                var explanation = failure?.requiresExplanation == true ? failure?.message : nil
+                self?.log("failAuthorization start")
+                do {
+                    try await session.failAuthorization(for: item)
+                    self?.log("failAuthorization success")
+                } catch {
+                    self?.log("failAuthorization error", error: error)
+                    explanation = "iOS couldn’t finish setup. " + error.localizedDescription
+                }
+                if let explanation { self?.presentIssue(explanation) }
             }
         }
+    }
+
+    private func presentIssue(_ message: String) {
+        if showing { pendingIssue = message } else { issue = message }
+    }
+
+    private func log(_ message: String, error: Error? = nil) {
+        var text = "ASK \(message)"
+        if let error = error as NSError? {
+            text += " \(error.domain) \(error.code): \(error.localizedDescription)"
+        }
+        Task { await runtime.recordDiagnostic(text) }
     }
 
     private enum SetupError: LocalizedError {
@@ -192,12 +227,12 @@ final class GlassesSetup {
         session.accessories.first { $0.bluetoothIdentifier == id && $0.state == .authorized }
     }
 
-    private func finishMigration(authorized: Bool) {
+    private func finishMigration(authorized: Bool, pickerStillVisible: Bool = false) {
         guard let migration else { return }
         activationDeadline?.cancel()
         activationDeadline = nil
         self.migration = nil
-        showing = false
+        showing = pickerStillVisible
         Task { await runtime.completeAccessoryMigration(id: migration.id, authorized: authorized) }
     }
 
@@ -205,6 +240,7 @@ final class GlassesSetup {
         guard let session else { return }
         switch event.eventType {
         case .activated:
+            log("activated authorized=\(session.accessories.count { $0.state == .authorized })")
             activated = true
             if showing {
                 present(session)
@@ -212,10 +248,24 @@ final class GlassesSetup {
                 reconcileAccess(in: session)
             }
         case .pickerDidPresent:
+            log("pickerDidPresent")
             activationDeadline?.cancel()
+        case .pickerSetupPairing:
+            log("pickerSetupPairing")
+        case .pickerSetupBridging:
+            log("pickerSetupBridging")
         case .migrationComplete:
+            log("migrationComplete")
             if let migration, isAuthorized(migration, in: session) { finishMigration(authorized: true) }
         case .accessoryAdded, .accessoryChanged:
+            let name = event.eventType == .accessoryAdded ? "accessoryAdded" : "accessoryChanged"
+            let state: String = switch event.accessory?.state {
+            case .authorized: "authorized"
+            case .awaitingAuthorization: "awaitingAuthorization"
+            case .unauthorized: "unauthorized"
+            default: "unknown"
+            }
+            log("\(name) state=\(state) hasBluetoothID=\(event.accessory?.bluetoothIdentifier != nil)")
             if !showing, event.accessory?.state == .authorized { reconcileAccess(in: session) }
             guard migration == nil, showing, let item = event.accessory,
                 item.state == .awaitingAuthorization
@@ -223,20 +273,31 @@ final class GlassesSetup {
             else { return }
             verify(item, in: session)
         case .accessoryRemoved:
+            log("accessoryRemoved")
             if let id = event.accessory?.bluetoothIdentifier {
                 if id == pendingID { setup?.cancel() }
                 Task { await runtime.systemAccessoryRemoved(id) }
             }
         case .pickerSetupFailed:
-            setup?.cancel()
-            finishMigration(authorized: false)
-            issue =
-                event.error?.localizedDescription
-                ?? "Accessory setup didn’t finish. Keep your glasses nearby and try again."
+            log("pickerSetupFailed", error: event.error)
+            if migration != nil {
+                finishMigration(authorized: false, pickerStillVisible: showing)
+                presentIssue(event.error?.localizedDescription
+                    ?? "Accessory setup didn’t finish. Keep your glasses nearby and try again.")
+            } else {
+                setup?.cancel()
+            }
         case .pickerDidDismiss:
+            log("pickerDidDismiss")
             if let migration { finishMigration(authorized: isAuthorized(migration, in: session)) }
+            if awaitingAuthorization { setup?.cancel() }
             showing = false
+            if let message = pendingIssue {
+                pendingIssue = nil
+                issue = message
+            }
         case .invalidated:
+            log("invalidated", error: event.error)
             setup?.cancel()
             finishMigration(authorized: false)
             showing = false

@@ -23,6 +23,7 @@ final class GlassesModel {
     var connected: Bool { state.connection.ready }
     var canEdit: Bool { connected && state.pendingChange == nil }
     var needsSelection: Bool {
+        if state.connection == .unpaired { return state.incompletePairing != nil }
         guard case .disconnected = state.connection else { return false }
         return state.systemSetup.requiresSelection || state.systemSetup == .unavailable
     }
@@ -43,6 +44,16 @@ final class GlassesModel {
 }
 
 struct RootView: View {
+    private struct SetupRequest: Equatable {
+        let state: SystemSetup
+        let incompletePairing: Bool
+    }
+
+    private var activeSetup: SetupRequest? {
+        guard scene == .active else { return nil }
+        return SetupRequest(state: model.state.systemSetup, incompletePairing: model.state.incompletePairing != nil)
+    }
+
     @State private var model: GlassesModel
     @Environment(\.scenePhase) private var scene
 
@@ -64,8 +75,8 @@ struct RootView: View {
             }
         }
         .task { await model.observe() }
-        .onChange(of: scene == .active ? model.state.systemSetup : .unavailable, initial: true) { _, setup in
-            model.setup.activateIfNeeded(setup)
+        .onChange(of: activeSetup, initial: true) { _, setup in
+            if let setup { model.setup.activateIfNeeded(setup.state, incompletePairing: setup.incompletePairing) }
         }
         .sheet(isPresented: $model.showingNearby, onDismiss: { Task { await model.runtime.stopSearching() } }) {
             NearbyView()

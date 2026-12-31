@@ -4,6 +4,18 @@ import SwiftUI
 struct ConnectionView: View {
     @Environment(GlassesModel.self) private var model
 
+    private var connectionStatus: String {
+        switch model.state.connection {
+        case .connected: "Verified"
+        case .connecting: "Connecting…"
+        case .authenticating: "Verifying…"
+        case .waiting: "Waiting for glasses"
+        case .unlinking: "Unlinking…"
+        case .disconnected: "Disconnected"
+        case .unpaired: model.state.incompletePairing != nil ? "Pairing incomplete" : "Not paired"
+        }
+    }
+
     @ViewBuilder private var systemSetup: some View {
         switch model.state.systemSetup {
         case .managed:
@@ -52,19 +64,20 @@ struct ConnectionView: View {
     var body: some View {
         List {
             Section("Bluetooth Low Energy") {
-                LabeledContent("Connection", value: model.connected ? "Verified" : "Not ready")
+                LabeledContent("Connection", value: connectionStatus)
                 if let allowed = model.state.ancs {
                     LabeledContent("Share Notifications", value: allowed ? "Allowed" : "Not allowed")
                 }
-                if !model.state.systemSetup.requiresSelection && !model.needsSelection {
+                if model.state.unlinkTarget != nil && !model.state.systemSetup.requiresSelection && !model.needsSelection {
                     Button("Reconnect", systemImage: "arrow.clockwise") {
                         Task { await model.runtime.reconnect() }
                     }
-                    .disabled(model.state.connection == .unpaired || model.state.pendingChange != nil)
                 }
-                if model.needsSelection || (!model.connected && !model.state.systemSetup.requiresSelection) {
+                switch model.state.connection {
+                case .unpaired, .disconnected, .waiting:
                     SelectGlassesButton()
                         .disabled(model.setup.showing || model.state.systemSetup.waitingForPicker)
+                default: EmptyView()
                 }
             }
             systemSetup
@@ -211,12 +224,36 @@ private struct UnlinkGlassesSection: View {
                     : "Your glasses aren’t connected. Reconnect first to unlink them too. If you continue now, only this iPhone will forget them."
                 Text("\(effect)\n\n\(bluetoothHelp)")
             }
+        } else if model.state.connection == .unpaired, let incomplete = model.state.incompletePairing {
+            Section { DiscardPairingButton(peer: incomplete) }
         } else if let removed, model.state.connection == .unpaired {
             Section {
                 Label("Removed \(removed) from ReiNeo", systemImage: "checkmark.circle")
             } footer: {
                 Text(bluetoothHelp)
             }
+        }
+    }
+}
+
+struct DiscardPairingButton: View {
+    @Environment(GlassesModel.self) private var model
+    @State private var confirming = false
+    let peer: Peer
+    var startOver = false
+
+    var body: some View {
+        Button(startOver ? "Start Over" : "Discard Incomplete Pairing", role: startOver ? nil : .destructive) {
+            confirming = true
+        }
+        .disabled(model.setup.showing)
+        .alert(startOver ? "Start Over?" : "Discard Incomplete Pairing?", isPresented: $confirming) {
+            Button("Cancel", role: .cancel) {}
+            Button("Discard", role: .destructive) {
+                Task { await model.runtime.discardIncompletePairing(removeAccessory: model.setup.removeAccessory) }
+            }
+        } message: {
+            Text("This removes the unfinished setup for \(peer.name) from this iPhone. If your glasses appear in Settings → Bluetooth, tap ⓘ next to their name, then tap Forget This Device.")
         }
     }
 }

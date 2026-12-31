@@ -9,7 +9,7 @@ struct GlassesView: View {
             if let name = model.state.connection.name {
                 Section { deviceCard(name) }
             } else {
-                PairingIntro(find: model.findGlasses)
+                PairingIntro()
                     .disabled(model.setup.showing)
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
@@ -124,7 +124,7 @@ struct GlassesView: View {
                 .accessibilityHidden(true)
             switch model.state.connection {
             case .connected: Text("Connected")
-            case .connecting: Text("Connecting automatically…")
+            case .connecting: Text("Connecting…")
             case .waiting: Text("Waiting for glasses")
             case .authenticating: Text("Verifying registration…")
             case .unlinking: Text("Unlinking glasses…")
@@ -133,8 +133,6 @@ struct GlassesView: View {
                     Text("Ready to verify registration")
                 } else if model.state.systemSetup == .authorizationRequired {
                     Text("Bluetooth approval needed")
-                } else if model.needsSelection {
-                    Text("Pairing incomplete")
                 } else if model.state.retryAt != nil {
                     Text("Waiting to reconnect")
                 } else {
@@ -149,13 +147,20 @@ struct GlassesView: View {
 
 struct SelectGlassesButton: View {
     @Environment(GlassesModel.self) private var model
+    var fullWidth = false
 
     var body: some View {
         if case .verificationRequired(let peer) = model.state.systemSetup {
-            Button("Finish Setup", systemImage: "checkmark.shield") { model.setup.resume(peer) }
-                .accessibilityHint("Verify the registration of \(peer.name) with this iPhone.")
+            Button { model.setup.resume(peer) } label: {
+                Label("Finish Setup", systemImage: "checkmark.shield")
+                    .frame(maxWidth: fullWidth ? .infinity : nil)
+            }
+            .accessibilityHint("Verify the registration of \(peer.name) with this iPhone.")
         } else {
-            Button("Find Nearby Glasses", systemImage: "magnifyingglass", action: model.findGlasses)
+            Button(action: model.findGlasses) {
+                Label("Find Nearby Glasses", systemImage: "magnifyingglass")
+                    .frame(maxWidth: fullWidth ? .infinity : nil)
+            }
         }
     }
 }
@@ -211,7 +216,7 @@ private struct BatteryView: View {
 }
 
 private struct PairingIntro: View {
-    let find: () -> Void
+    @Environment(GlassesModel.self) private var model
 
     var body: some View {
         VStack(spacing: 14) {
@@ -236,15 +241,20 @@ private struct PairingIntro: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
             .multilineTextAlignment(.center)
-            Button(action: find) {
-                Label("Find Nearby Glasses", systemImage: "magnifyingglass")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5)
+            if let incomplete = model.state.incompletePairing {
+                Text("Setup for \(incomplete.name) wasn’t finished. Select your glasses again to retry, or start over.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
             }
-            .buttonStyle(.glassProminent)
-            .controlSize(.large)
-            .padding(.top, 4)
+            SelectGlassesButton(fullWidth: true)
+                .font(.headline)
+                .buttonStyle(.glassProminent)
+                .controlSize(.large)
+                .padding(.top, 4)
+            if let incomplete = model.state.incompletePairing {
+                DiscardPairingButton(peer: incomplete, startOver: true)
+                    .buttonStyle(.borderless)
+            }
             PairingHelpButton()
                 .buttonStyle(.borderless)
             Text("No sign-in required for pairing.")
