@@ -71,16 +71,60 @@ struct PairingClientTests {
     }
 
     @Test(arguments: [true, false])
-    func restoringOnlyTheClientRequiresSelectionProofAndApproval(approved: Bool) async throws {
+    func unreadablePairingBlocksDiscoveryAndAccessorySetup(clientUnavailable: Bool) async throws {
+        let runtime = GlassesRuntime(voice: SpeechService().client,
+            savePairingClient: { _ in Issue.record("Overwrote an inaccessible client") },
+            saveRegistration: { _ in Issue.record("Overwrote an inaccessible registration") },
+            deleteRegistration: { Issue.record("Deleted an inaccessible registration") })
+        await runtime.loadPairing(allowMigration: false, readClient: {
+            if clientUnavailable { throw Keychain.Failure(status: -1) }
+            return fixture.client
+        }, readRegistration: {
+            if !clientUnavailable { throw CocoaError(.fileReadUnknown) }
+            return nil
+        })
+        let issue = try #require(await runtime.state.issue)
+        await runtime.dismissIssue()
+        await runtime.findGlasses()
+        #expect(await runtime.state.discovery == .idle)
+        #expect(await runtime.state.issue == issue)
+        await #expect(throws: SetupFailure(message: issue, requiresExplanation: true)) {
+            try await runtime.setUpAccessory(id: UUID(), name: "RayNeo") { _ in
+                Issue.record("Authorized an inaccessible registration")
+            }
+        }
+    }
+
+    enum StoredRegistration: CaseIterable { case missing, malformed, legacy }
+
+    @Test(arguments: [true, false], StoredRegistration.allCases)
+    func restoringOnlyTheClientRequiresSelectionProofAndApproval(
+        approved: Bool, stored: StoredRegistration
+    ) async throws {
         let suite = "ReiNeoTests.Pairing." + UUID().uuidString
         defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
         let (records, writes) = AsyncStream<Registration>.makeStream()
         let runtime = GlassesRuntime(voice: SpeechService().client,
             defaults: try #require(UserDefaults(suiteName: suite)),
             savePairingClient: { _ in Issue.record("Replaced an existing identifier") },
-            saveRegistration: { writes.yield($0) })
+            saveRegistration: { writes.yield($0) },
+            deleteRegistration: { Issue.record("Deleted registration during recovery") })
         let g = ConnectedGlasses(runtime: runtime)
-        try await runtime.restorePairing(registration: nil, client: fixture.client)
+        await runtime.loadPairing(allowMigration: true, readClient: { fixture.client }, readRegistration: {
+            switch stored {
+            case .missing: return nil
+            case .malformed: return PairingTests().record(confirmed: false)
+            case .legacy: return try JSONDecoder().decode(Registration.self, from: Data("{}".utf8))
+            }
+        })
+        #expect(await runtime.registeredPeer == nil)
+        #expect(await runtime.state.connection == .unpaired)
+        if stored != .missing {
+            #expect(await runtime.state.issue?.contains("Find Nearby Glasses") == true)
+            await runtime.findGlasses()
+            try #require(await runtime.state.discovery == .scanning)
+            await runtime.stopSearching()
+        }
         await runtime.reconnect()
         await runtime.handle(.opened(UUID(), g.peer))
         #expect(await runtime.state.connection == .unpaired)

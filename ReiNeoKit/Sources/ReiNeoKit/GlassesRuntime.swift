@@ -5,7 +5,6 @@ public actor GlassesRuntime {
     public internal(set) var state = GlassesState()
     private var observers: [UUID: AsyncStream<GlassesState>.Continuation] = [:]
     private let commands = AsyncStream<LinkCommand>.makeStream()
-    private let keychain = Keychain()
     private let savePairingClient: @Sendable (Data) throws -> Void
     private var pairingClient: Data?
     private var pairingLoadIssue: String?
@@ -139,13 +138,22 @@ public actor GlassesRuntime {
         restoreSpeech()
     }
 
-    private func loadPairing(allowMigration: Bool) {
+    func loadPairing(
+        allowMigration: Bool,
+        readClient: @Sendable () throws -> Data? = { try Keychain().read(.pairingClient, as: Data.self) },
+        readRegistration: @Sendable () throws -> Registration? = { try Keychain().read(.registration, as: Registration.self) }
+    ) {
+        var client: Data?
         do {
-            try restorePairing(
-                registration: keychain.read(.registration, as: Registration.self),
-                client: keychain.read(.pairingClient, as: Data.self), allowMigration: allowMigration)
+            client = try readClient()
+            try restorePairing(registration: readRegistration(), client: client, allowMigration: allowMigration)
             if let pairingLoadIssue, state.issue == pairingLoadIssue { state.issue = nil }
             pairingLoadIssue = nil
+        } catch WireError.malformed, is DecodingError {
+            // Only explicit selection and a verified handshake can replace the saved registration.
+            pairingClient = client?.count == 6 ? client : nil
+            pairingLoadIssue = nil
+            report("The saved pairing is invalid or outdated. Use Find Nearby Glasses to pair again.")
         } catch {
             let message = "Unable to load the pairing information. " + error.localizedDescription
             pairingLoadIssue = message
