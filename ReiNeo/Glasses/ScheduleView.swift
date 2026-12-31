@@ -66,8 +66,10 @@ struct ScheduleView: View {
             }
         }
         .onChange(of: model.connected, initial: true) { _, ready in
-            if ready { refresh() } else { choosing = false }
+            if !ready { choosing = false }
+            Task { await model.runtime.showSchedule(ready) }
         }
+        .onDisappear { Task { await model.runtime.showSchedule(false) } }
         .sheet(isPresented: $choosing) { SelectEvents(current: schedule.items) }
     }
 

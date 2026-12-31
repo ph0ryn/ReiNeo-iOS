@@ -22,8 +22,7 @@ struct TranslationRoute: Sendable {
     let origin: APIOrigin
     let engine: TranslationEngine
 
-    init(capabilities: Data, route: Data, mode: String = "TRANSLATION") throws {
-        let options = try CloudAccount.response(capabilities, business: true, failure: .invalidResponse)
+    static func vendor(_ options: [String: Any], mode: String) throws -> String {
         let selected: String?
         switch options["default"] {
         case let vendor as String: selected = vendor
@@ -36,7 +35,10 @@ struct TranslationRoute: Sendable {
         if let engines = options["engines"] as? [String], !engines.contains(vendor) {
             throw CloudError.invalidResponse
         }
-        let resolved = try CloudAccount.response(route, business: true, failure: .invalidResponse)
+        return vendor
+    }
+
+    init(vendor: String, resolved: [String: Any]) throws {
         guard let destinations = resolved["translationEndpoint"] as? [String], let destination = destinations.first
         else {
             throw CloudError.invalidResponse
@@ -62,10 +64,10 @@ struct VoiceEndpoint: Sendable {
 typealias VoiceReceiver = @Sendable (VoiceEvent) async -> Void
 
 struct VoiceClient: Sendable {
-    var run: @Sendable (VoicePlan, String, AudioFeed, @escaping VoiceReceiver) async throws -> Void
+    var run: @Sendable (VoicePlan, String, AudioFeed, UUID?, @escaping VoiceReceiver) async throws -> Void
 
     static func live(_ cloud: RayNeoCloud) -> Self {
-        Self { plan, model, feed, receive in
+        Self { plan, model, feed, retryGroup, receive in
             var network: String?
             if case .translation = plan {
                 let monitor = NWPathMonitor()
@@ -83,7 +85,7 @@ struct VoiceClient: Sendable {
                 }
             }
             try Task.checkCancellation()
-            let endpoint = try await cloud.prepareVoice(plan, model: model, network: network)
+            let endpoint = try await cloud.prepareVoice(plan, model: model, network: network, retryGroup: retryGroup)
             try Task.checkCancellation()
             guard feed.isOpen else { throw CancellationError() }
             let task = RejectRedirects.session.webSocketTask(with: endpoint.request)

@@ -166,6 +166,9 @@ extension GlassesRuntime {
         query(99)
     }
 
+    public func refreshStorage() { query(4) }
+    public func refreshFocus() { query(1) }
+
     private func query(_ type: UInt32) {
         do {
             let message: Message =

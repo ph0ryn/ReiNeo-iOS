@@ -3,6 +3,8 @@ import Foundation
 final class LifeLogSession {
     let link: Link
     let audio: AudioSession
+    var display: Bool?
+    var displayReceipt: UInt16?
     private var finalFeed: AudioFeed?
     private let timeout = SessionDeadline()
     private(set) var phase: LifeLogState.Phase = .connecting
@@ -50,7 +52,13 @@ extension GlassesRuntime {
 
     func updateLifeLogPage() {
         guard let lifeLog, lifeLog.started else { return }
-        sendSpeech(13, on: lifeLog.link, try LifeLogWire.viewing(active && lifeLogVisible))
+        let visible = active && lifeLogVisible
+        if lifeLog.display == visible {
+            guard let receipt = lifeLog.displayReceipt, device?.awaitsAcknowledgment(receipt) != true else { return }
+        }
+        let receipt = sendSpeech(13, on: lifeLog.link, try LifeLogWire.viewing(visible))
+        lifeLog.display = receipt == nil ? nil : visible
+        lifeLog.displayReceipt = receipt
     }
 
     func receiveLifeLog(_ message: Message, on link: Link) throws {
@@ -133,16 +141,20 @@ extension GlassesRuntime {
             sendSpeech(13, on: lifeLog.link, try LifeLogWire.start(lifeLog.task))
             updateLifeLogPage()
             log("Life Log transcription started")
+            publish()
         case .dictation(let round, let text, let final):
             guard lifeLog.started, !round.isEmpty, !text.isEmpty else { return }
             guard text.utf8.count <= 32_768 else {
                 failVoice(key, "The Life Log transcript was too long.")
                 return
             }
-            state.lifeLog.text = text
+            if state.lifeLog.text != text {
+                state.lifeLog.text = text
+                publish()
+            }
             if final {
                 let now = Date()
-                archive { try await $0.saveDictation(text, session: key.id, round: round, at: now) }
+                archive(.lifeLog) { try await $0.saveDictation(text, session: key.id, round: round, at: now) }
             }
         case .finished: endLifeLog(notify: true, waitForHistory: true)
         default: return

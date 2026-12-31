@@ -119,4 +119,19 @@ struct AudioRouterTests {
         router.close()
         #expect(router.feed(current) == nil)
     }
+
+    @Test func onlyActiveSubscribersRequireRecordingPackets() throws {
+        let router = AudioRouter(connection: id)
+        let source = try router.start(.recording).session
+        #expect(!router.hasSubscriber(to: source))
+        let ai = try router.start(.assistant, sharing: .recording).session
+        #expect(router.hasSubscriber(to: source))
+        #expect(!router.hasSubscriber(to: ai))
+        router.stopListening(ai)
+        #expect(!router.hasSubscriber(to: source))
+        router.listen(ai)
+        #expect(router.hasSubscriber(to: source))
+        router.feed(ai)?.close()
+        #expect(!router.hasSubscriber(to: source))
+    }
 }

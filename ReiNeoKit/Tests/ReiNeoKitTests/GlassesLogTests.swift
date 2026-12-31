@@ -6,6 +6,8 @@ import Testing
 extension GlassesRuntime {
     fileprivate func blockLogSend() { state.connection = .unlinking("RayNeo") }
 
+    fileprivate var logAlarm: ContinuousClock.Instant? { logJob?.timeout.end }
+
     fileprivate var logWindow: (id: UUID, expires: ContinuousClock.Instant)? {
         guard let logJob else { return nil }
         return (logJob.id, logJob.expires)
@@ -40,7 +42,12 @@ struct GlassesLogTests {
         let first = Transfer.Chunk(id: id, number: 0, offset: 0, size: 4096)
         let last = Transfer.Chunk(id: id, number: 0, offset: 4096, size: 4)
         let firstPacket = try Transfer.data(first, content.prefix(4096)).encoded()
+        let alarm = try #require(await runtime.logAlarm)
         try await glasses.receive(17, firstPacket)
+        #expect(await runtime.logAlarm == alarm)
+        let window = try #require(await runtime.logWindow)
+        await runtime.checkLogProgress(window.id, at: alarm)
+        #expect(await runtime.logAlarm == window.expires.advanced(by: .seconds(-115)))
         #expect(try await transferReplies(.ble) == [.ack(id), .request(first), .request(last)])
         try await glasses.receive(17, firstPacket, on: .mfi)
         #expect(try await transferReplies(.mfi).isEmpty)

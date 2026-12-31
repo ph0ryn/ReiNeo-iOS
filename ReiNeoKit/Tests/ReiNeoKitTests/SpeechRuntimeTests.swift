@@ -6,15 +6,28 @@ import Testing
 actor SpeechService {
     struct Call: Sendable {
         let plan: VoicePlan
+        let retryGroup: UUID?
         let feed: AudioFeed
         let emit: VoiceReceiver
+
+        func publishes(_ event: VoiceEvent, in runtime: GlassesRuntime) async -> Bool {
+            let updates = await runtime.updates()
+            return await Task {
+                var iterator = updates.makeAsyncIterator()
+                _ = await iterator.next()
+                await emit(event)
+                // A buffered update is delivered immediately. Cancel so an empty stream cannot suspend.
+                withUnsafeCurrentTask { $0?.cancel() }
+                return await iterator.next() != nil
+            }.value
+        }
     }
     var calls: [Call] = []
     var failures: [Int: VoiceFailure] = [:]
 
     nonisolated var client: VoiceClient {
-        VoiceClient { plan, _, feed, event in
-            let index = await self.begin(.init(plan: plan, feed: feed, emit: event))
+        VoiceClient { plan, _, feed, retryGroup, event in
+            let index = await self.begin(.init(plan: plan, retryGroup: retryGroup, feed: feed, emit: event))
             while !Task.isCancelled {
                 if let failure = await self.failures[index] { throw failure }
                 try await Task.sleep(for: .milliseconds(5))
@@ -42,7 +55,7 @@ extension GlassesRuntime {
         state.account.voiceOverride = "ja-JP"
     }
 
-    fileprivate func advanceDeliveryTimeout() {
+    func advanceDeliveryTimeout() {
         _ = device?.expireRequests(at: .now.advanced(by: .seconds(6)))
     }
 }
@@ -287,9 +300,9 @@ struct SpeechRuntimeTests {
         await ai.emit(.transcript("Ready?", final: false))
         await ai.emit(.speechEnded)
         await ai.emit(.transcript("Ready?", final: true))
-        await ai.emit(.thinking)
-        await ai.emit(.responding)
-        await ai.emit(.responding)
+        #expect(await !ai.publishes(.thinking, in: g.runtime))
+        #expect(await ai.publishes(.responding, in: g.runtime))
+        #expect(await !ai.publishes(.responding, in: g.runtime))
         await ai.emit(.answer("Ye", final: false))
         await ai.emit(.answer("s", final: true))
         let output = try await g.messages(on: 13)
@@ -535,6 +548,7 @@ struct SpeechRuntimeTests {
             if index < 3 { await service.fail(index, with: .disconnected) }
         }
         #expect(await g.runtime.state.speech.translation?.id == sid)
+        #expect(await Set(service.calls.compactMap(\.retryGroup)).count == 4)
         await g.runtime.stopTranslation()
         let history = try await g.runtime.conversations()
         #expect(history.first?.entries.count ?? 0 == (silent ? 0 : 4))
@@ -573,6 +587,7 @@ struct SpeechRuntimeTests {
             try await Task.sleep(for: .milliseconds(5))
         }
         #expect(await g.runtime.state.speech.translation == nil)
+        #expect(await Set(service.calls.compactMap(\.retryGroup)).count == 1)
         #expect(await g.runtime.state.speech.issue == VoiceFailure.timedOut.localizedDescription)
         #expect(await g.runtime.state.connection.ready)
     }

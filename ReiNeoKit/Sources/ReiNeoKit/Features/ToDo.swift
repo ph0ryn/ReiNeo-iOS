@@ -33,16 +33,16 @@ public struct ToDo: Identifiable, Equatable, Sendable {
         id == other.id && title == other.title && important == other.important && completed == other.completed
     }
 
-    func save() throws -> Message {
+    func save() throws -> Data {
         var fields: [String: Any] = [
             "eventType": 1, "eventID": id, "title": title, "isImportant": important,
             "status": completed ? 1 : 0,
             "createTime": created, "lastModifiedTime": modified,
         ]
         fields["eventSource"] = source
-        let message = try Message(type: 2, object: fields)
-        guard message.encoded.count <= 65531 else { throw WireError.tooLarge }
-        return message
+        let bytes = try Message(type: 2, object: fields).encoded
+        guard bytes.count <= 65531 else { throw WireError.tooLarge }
+        return bytes
     }
 }
 
@@ -95,6 +95,30 @@ public enum ToDoSaveResult: Sendable {
     case unconfirmed(ToDoDraft, String)
 }
 
+struct ToDoChange {
+    let draft: ToDoDraft
+    let peer: UUID
+    let title: String
+    let important: Bool
+    let completed: Bool
+    let reply: CheckedContinuation<ToDoSaveResult, Never>
+
+    func resolve(_ list: [ToDo], schedule: [ScheduledItem]) throws -> ToDoEdit {
+        let item: ToDo
+        if let base = draft.item ?? draft.sent?.item {
+            item = try base.updating(title: title, important: important, completed: completed)
+        } else {
+            let used = Set(list.map(\.id)).union(schedule.map(\.id))
+            item = try .make(title: title, important: important, excluding: used)
+        }
+        return ToDoEdit(draft: draft, peer: peer, item: item, reply: reply)
+    }
+
+    func reject(_ reason: String) {
+        reply.resume(returning: .unconfirmed(draft, reason))
+    }
+}
+
 struct ToDoEdit {
     enum Check { case confirmed, conflict, write }
 
@@ -111,6 +135,7 @@ struct ToDoEdit {
             return .confirmed
         }
         guard current == draft.item else { return .conflict }
+        if let current, item.matchesSavedFields(current) { return .confirmed }
         if current == nil, schedule.contains(where: { $0.id == item.id }) { return .conflict }
         return .write
     }
@@ -129,7 +154,8 @@ struct ToDoEdit {
 final class ToDoSync {
     enum Operation {
         case read
-        case checkEdit(ToDoEdit)
+        case beforeSchedule([Appointment], [ScheduledItem])
+        case checkEdit(ToDoChange)
         case checkDeletion([ToDo])
         case save(ToDoEdit)
         case verifyDeletion(Set<Int64>)

@@ -65,7 +65,7 @@ public struct GlassesState: Sendable, Equatable {
     public internal(set) var notificationDisplayEnabled = false
     public internal(set) var maintenance = MaintenanceInfo()
     public internal(set) var network = GlassesNetwork()
-    public internal(set) var historyRevision = 0
+    public internal(set) var historyRevision: [Conversation.Kind: Int] = [:]
     public internal(set) var toDos = ToDoList()
     public internal(set) var schedule = GlassesSchedule()
     /// Keep the last app list visible across disconnects. Only info.apps authorizes layout changes.

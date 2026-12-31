@@ -63,7 +63,8 @@ struct AnswerRuntimeTests {
         let call = try await fixture.service.call(0)
         await call.emit(.ready)
         try await g.runtime.startProvisionalHint()
-        await call.emit(.hint(.init(id: "b", question: "Next?", answer: "Done", final: true)))
+        let waiting = AnswerHint(id: "b", question: "Next?", answer: "Done", final: true)
+        #expect(await !call.publishes(.hint(waiting), in: g.runtime))
         #expect(await g.runtime.state.answers.answer.isEmpty)
         let until = ContinuousClock.now.advanced(by: .seconds(3))
         while await g.runtime.state.answers.answer.isEmpty, ContinuousClock.now < until {

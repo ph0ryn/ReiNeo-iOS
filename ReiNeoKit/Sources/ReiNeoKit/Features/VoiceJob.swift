@@ -19,20 +19,22 @@ final class VoiceJob {
     let plan: VoicePlan
     private let task: Task<Void, Never>
     private var attempt: Attempt
+    private(set) var retryGroup: UUID?
     private(set) var ready = false
 
     init(
-        _ plan: VoicePlan, session: AudioSession, attempt: Attempt, model: String,
+        _ plan: VoicePlan, session: AudioSession, attempt: Attempt, retryGroup: UUID?, model: String,
         feed: AudioFeed, runtime: GlassesRuntime
     ) {
         self.session = session
         self.plan = plan
         self.attempt = attempt
-        task = Task { [weak runtime, id, voice = runtime.voice] in
+        self.retryGroup = session.feature == .captions ? retryGroup ?? UUID() : nil
+        task = Task { [weak runtime, id, retryGroup = self.retryGroup, voice = runtime.voice] in
             do {
                 if let delay = attempt.delay { try await Task.sleep(for: delay) }
                 try Task.checkCancellation()
-                try await voice.run(plan, model, feed) { [weak runtime] event in
+                try await voice.run(plan, model, feed, retryGroup) { [weak runtime] event in
                     await runtime?.receiveVoice(event, for: session, job: id)
                 }
                 throw VoiceFailure.disconnected
@@ -56,11 +58,10 @@ final class VoiceJob {
         guard ready else { return false }
         // A configuration reply alone is not recovery. A pong also covers a quiet room.
         switch event {
-        case .pong:
+        case .pong, .caption, .transcript, .hint:
             attempt = .initial
-            return false
-        case .caption, .transcript, .hint:
-            attempt = .initial
+            retryGroup = nil
+            return event != .pong
         default: break
         }
         return true

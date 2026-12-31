@@ -90,7 +90,7 @@ struct LifeLogView: View {
             }
         }
         .navigationTitle("Life Log")
-        .task(id: model.state.historyRevision) { await history.load() }
+        .task(id: model.state.historyRevision[.lifeLog]) { await history.load(changesOnly: true) }
         .refreshable { await history.load() }
         .onAppear {
             delay = state.delay

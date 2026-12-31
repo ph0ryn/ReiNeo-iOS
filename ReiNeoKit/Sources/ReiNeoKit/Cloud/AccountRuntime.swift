@@ -45,7 +45,7 @@ extension GlassesRuntime {
 
     public func login(email: String, password: String) async throws {
         try await cloud.login(email: email, password: password)
-        accountSession = UUID()
+        beginAccountSession()
         resetWeather()
         resetCloudAudio()
         state.account.languages = []
@@ -55,6 +55,12 @@ extension GlassesRuntime {
         announceCapabilities()
         publish()
         Task { await refreshVoiceLanguages() }
+    }
+
+    private func beginAccountSession() {
+        accountSession = UUID()
+        voiceLanguageRefresh?.cancel()
+        voiceLanguageRefresh = nil
     }
 
     private func resetCloudAudio() {
@@ -70,7 +76,7 @@ extension GlassesRuntime {
     }
 
     private func clearAccount() {
-        accountSession = UUID()
+        beginAccountSession()
         resetWeather()
         resetCloudAudio()
         state.account.email = nil
@@ -92,6 +98,19 @@ extension GlassesRuntime {
     public func refreshVoiceLanguages() async {
         guard state.account.email != nil else { return }
         let id = accountSession
+        if let pending = voiceLanguageRefresh {
+            await pending.value
+            return
+        }
+        let task = Task {
+            defer { if id == accountSession { voiceLanguageRefresh = nil } }
+            await loadVoiceLanguages(for: id)
+        }
+        voiceLanguageRefresh = task
+        await task.value
+    }
+
+    private func loadVoiceLanguages(for id: UUID) async {
         do {
             let options = try await cloud.voiceLanguages()
             guard id == accountSession else { return }

@@ -60,14 +60,14 @@ struct CaptionProtocolTests {
         var stream = CaptionStream(sid: sid)
         let partial = CaptionLine(round: "one", original: "H", translation: "", final: false)
         let firstMessage = try stream.render(partial, bilingual: true)
-        let first = try #require(firstMessage)
+        let first = try Message(decoding: #require(firstMessage))
         #expect(first.type == 12)
         let next = try CaptionEvent(
             Message(type: 14, object: ["sid": sid, "seq": 0, "stream_revision": 1], data: Data([1])))
         _ = stream.accept(next)
         let final = CaptionLine(round: "one", original: "Hello", translation: "こんにちは", final: true)
         let lastMessage = try stream.render(final, bilingual: true)
-        let last = try #require(lastMessage)
+        let last = try Message(decoding: #require(lastMessage))
         let body = try last.object()
         #expect(last.type == 16 && body["display_mode"] as? Int == 2 && body["status"] as? Int == 1)
         #expect(try body.nested("content")?["segment_id"] as? Int == 1)
@@ -75,7 +75,7 @@ struct CaptionProtocolTests {
         #expect(try stream.render(final, bilingual: true) == nil)
         let line = CaptionLine(round: "two", original: "Yes", translation: "はい", final: true)
         let classicMessage = try stream.render(line, bilingual: false)
-        let classic = try #require(classicMessage)
+        let classic = try Message(decoding: #require(classicMessage))
         #expect(classic.type == 15)
         #expect(try classic.object().nested("content")?["target_translation"] as? String == "はい")
         #expect(try body.nested("content")?["source_transcript"] as? String == final.original)
@@ -83,7 +83,8 @@ struct CaptionProtocolTests {
         #expect(try classic.object().nested("content")?["source_transcript"] as? String == line.original)
         #expect(stream.confirmed == [final.id, line.id])
         let third = CaptionLine(round: "three", original: "New", translation: "", final: false)
-        #expect(try stream.render(third, bilingual: true)?.object().nested("content")?["segment_id"] as? Int == 2)
+        let nextSegment = try Message(decoding: #require(try stream.render(third, bilingual: true)))
+        #expect(try nextSegment.object().nested("content")?["segment_id"] as? Int == 2)
     }
 
     @Test func controlsAndAssistantWakesRecognizeDedicatedAndSharedInput() throws {

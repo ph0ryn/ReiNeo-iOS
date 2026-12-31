@@ -142,7 +142,7 @@ struct StorageView: View {
     }
 
     private func refresh() async {
-        if model.canEdit { await model.runtime.refresh() }
+        if model.canEdit { await model.runtime.refreshStorage() }
         await measure()
     }
 }

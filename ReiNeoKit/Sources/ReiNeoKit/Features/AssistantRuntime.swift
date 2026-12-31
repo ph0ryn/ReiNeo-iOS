@@ -180,7 +180,13 @@ extension GlassesRuntime {
 
     func assistantEvent(_ event: VoiceEvent, _ key: AudioSession) {
         guard let session = assistant, key == session.audio else { return }
-        defer { state.speech.assistant = assistant?.live }
+        let delivery = state.delivery
+        defer {
+            if state.speech.assistant != assistant?.live || state.delivery != delivery {
+                state.speech.assistant = assistant?.live
+                publish()
+            }
+        }
         let link = session.link
         switch event {
         case .ready:
@@ -218,7 +224,7 @@ extension GlassesRuntime {
                 endCompletion(.assistant(session.round), after: end)
                 let now = Date()
                 let answer = session.live.answer
-                archive {
+                archive(.assistant) {
                     try await $0.saveAnswer(
                         question: question, answer: answer, session: key.id, round: round, at: now)
                 }

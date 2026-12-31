@@ -193,7 +193,7 @@ struct CaptionStream {
         return bytes
     }
 
-    mutating func render(_ line: CaptionLine, bilingual: Bool, captionsOnly: Bool = false) throws -> Message? {
+    mutating func render(_ line: CaptionLine, bilingual: Bool, captionsOnly: Bool = false) throws -> Data? {
         guard !line.round.isEmpty, line.round.utf8.count <= 128, (0...1).contains(line.label),
             line.original.utf8.count <= 8192, line.translation.utf8.count <= 8192
         else { throw WireError.malformed }
@@ -220,8 +220,8 @@ struct CaptionStream {
             content["keyword_info"] = ""
         }
         json["content"] = content
-        let outgoing = try Message(type: type, object: json)
-        guard outgoing.encoded.count <= 65531 else { throw WireError.tooLarge }
+        let outgoing = try Message(type: type, object: json).encoded
+        guard outgoing.count <= 65531 else { throw WireError.tooLarge }
         if finished {
             segments[line.id] = nil
             confirmed.insert(line.id)

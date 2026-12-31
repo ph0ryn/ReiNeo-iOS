@@ -18,6 +18,12 @@ final class SessionDeadline {
         }
     }
 
+    /// The owner rechecks its current deadline on wake, so extensions can reuse an earlier alarm.
+    func scheduleCheck(at instant: ContinuousClock.Instant, fire: @escaping @Sendable () async -> Void) {
+        if let end, end <= instant { return }
+        arm(at: instant, fire: fire)
+    }
+
     func cancel() {
         task?.cancel()
         task = nil

@@ -1,18 +1,40 @@
 import Foundation
 
 extension LogArchive {
-    static func inspect(_ data: Data, connection: UUID) throws -> [TraceRecord] {
+    struct Inspection: Sendable {
+        var records: [TraceRecord] = []
+        var included = 0
+        var excluded = 0
+
+        mutating func count(included: Int = 0, excluded: Int = 0) throws {
+            self.included += included
+            self.excluded += excluded
+            guard self.included + self.excluded <= 8192 else { throw WireError.tooLarge }
+        }
+
+        static func invalid(size: Int, connection: UUID?) -> Self {
+            var result = Self(excluded: 1)
+            if let connection {
+                result.records.append(TraceRecord(
+                    id: UUID(), time: .now, connection: connection, kind: .omitted,
+                    text: "Unsupported or invalid diagnostic archive", size: size))
+            }
+            return result
+        }
+    }
+
+    static func inspect(_ data: Data, connection: UUID?) throws -> Inspection {
         var reader = LogInspection(connection: connection)
         try reader.visit(data)
-        return reader.records
+        return reader.result
     }
 }
 
 /// Parse regular entries in memory. No file names from a device are ever used as paths.
 private struct LogInspection {
-    let connection: UUID
+    let connection: UUID?
     let time = Date()
-    var records: [TraceRecord] = []
+    var result = LogArchive.Inspection()
     var remaining = 32 * 1024 * 1024
     var entries = 0
 
@@ -74,11 +96,16 @@ private struct LogInspection {
     }
 
     private mutating func recordFile(_ data: Data, name: String) throws {
+        let chunkSize = 32 * 1024
+        if connection == nil {
+            try result.count(included: (data.count + chunkSize - 1) / chunkSize)
+            return
+        }
         let file = UUID()
         var offset = 0
         var rest = data
         while !rest.isEmpty {
-            let slice = Data(rest.prefix(32 * 1024))
+            let slice = Data(rest.prefix(chunkSize))
             rest = rest.dropFirst(slice.count)
             try append(slice, text: name, file: file, offset: offset, length: slice.count)
             offset += slice.count
@@ -94,8 +121,9 @@ private struct LogInspection {
 
     private mutating func append(_ bytes: Data?, text: String, file: UUID, offset: Int, length: Int) throws
     {
-        guard records.count < 8192 else { throw WireError.tooLarge }
-        records.append(
+        if bytes == nil { try result.count(excluded: 1) } else { try result.count(included: 1) }
+        guard let connection else { return }
+        result.records.append(
             TraceRecord(
                 id: UUID(), time: time, connection: connection,
                 kind: bytes == nil ? .omitted : .deviceLog, bytes: bytes, text: text, chunk: file, offset: offset,

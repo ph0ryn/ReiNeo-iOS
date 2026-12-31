@@ -10,7 +10,7 @@ struct PromptReader {
     private var last: [Character] = []
     let length: Int
 
-    init(_ text: String) {
+    init(_ text: String, mode: PromptMode) {
         var total = 0
         var lineStart = 0
         for character in text {
@@ -19,7 +19,7 @@ struct PromptReader {
                 lineStart = total
                 lines.append(total)
             }
-            if character.isLetter || character.isNumber {
+            if mode == .followSpeech, character.isLetter || character.isNumber {
                 let normalized = Self.normalize(String(character))
                 letters.append(contentsOf: normalized)
                 positions.append(
@@ -53,7 +53,13 @@ struct PromptReader {
     }
 
     mutating func seek(_ value: Int) {
-        cursor = positions.firstIndex(where: { $0.highlight > value }) ?? positions.count
+        var low = 0
+        var high = positions.count
+        while low < high {
+            let middle = (low + high) / 2
+            if positions[middle].highlight <= value { low = middle + 1 } else { high = middle }
+        }
+        cursor = low
         last = []
     }
 

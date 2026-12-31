@@ -13,7 +13,8 @@ enum GlassesList { case schedule, toDos }
 final class ScheduleSync {
     enum Step {
         case reading
-        case checking(ScheduleShare)
+        case beforeToDo(ToDoChange)
+        case checking([Appointment])
         case sending(ScheduleShare, index: Int, number: UInt16)
         case verifying(ScheduleShare)
     }
@@ -35,8 +36,9 @@ extension GlassesRuntime {
             if !share.ids.isDisjoint(with: failed) { querySchedule(.verifying(share)) }
             return
         }
-        if [3, 10].contains(message.type), state.schedule.loaded, scheduleSync == nil {
-            loadSchedule()
+        if [3, 10].contains(message.type), scheduleSync == nil {
+            scheduleStale = true
+            if scheduleVisible && !state.schedule.busy { loadSchedule() }
         }
         if message.type == 16, let sync = scheduleSync {
             handleSchedule(message, sync: sync)
@@ -59,8 +61,14 @@ extension GlassesRuntime {
         return try message.object()["eventType"] == nil
     }
 
+    public func showSchedule(_ visible: Bool) {
+        scheduleVisible = visible
+        if visible { loadSchedule() }
+    }
+
     public func loadSchedule() {
         guard state.connection.ready, scheduleSync == nil else { return }
+        if case .beforeSchedule = toDoSync?.operation { return }
         state.schedule.busy = true
         state.schedule.issue = nil
         state.schedule.confirmed = nil
@@ -80,17 +88,19 @@ extension GlassesRuntime {
             state.schedule.issue = "Review the current schedule on your glasses before replacing it."
             return
         }
-        do {
-            let ids = Set(current.map(\.id)).union(state.toDos.items.map(\.id))
-            let share = try ScheduleShare(events, excluding: ids)
-            state.schedule.busy = true
-            state.schedule.issue = nil
-            querySchedule(.checking(share))
-        } catch WireError.tooLarge {
-            state.schedule.issue = "This selection is too large. Select fewer events or omit locations."
-        } catch {
-            state.schedule.issue = "Select current events for today or tomorrow."
+        state.schedule.busy = true
+        state.schedule.issue = nil
+        if toDosStale {
+            beginToDos(.beforeSchedule(events, current))
+        } else {
+            querySchedule(.checking(events))
         }
+    }
+
+    func checkScheduleIDs(for change: ToDoChange) {
+        state.schedule.busy = true
+        querySchedule(.beforeToDo(change))
+        publish()
     }
 
     private func querySchedule(_ step: ScheduleSync.Step) {
@@ -118,15 +128,28 @@ extension GlassesRuntime {
             let previous = state.schedule.items
             state.schedule.items = items
             state.schedule.loaded = true
+            scheduleStale = false
             switch sync.step {
             case .reading:
                 finishSchedule()
-            case .checking(let share):
-                guard items == previous else {
+            case .beforeToDo(let change):
+                scheduleSync = nil
+                state.schedule.busy = false
+                beginToDos(.checkEdit(change))
+            case .checking(let events):
+                guard items == previous, !toDosStale else {
                     finishSchedule("The schedule on your glasses changed. Review the latest list before sending.")
                     return
                 }
-                sendScheduleBatch(share, index: 0, sync: sync)
+                do {
+                    let ids = Set(items.map(\.id)).union(state.toDos.items.map(\.id))
+                    let share = try ScheduleShare(events, excluding: ids)
+                    sendScheduleBatch(share, index: 0, sync: sync)
+                } catch WireError.tooLarge {
+                    finishSchedule("This selection is too large. Select fewer events or omit locations.")
+                } catch {
+                    finishSchedule("Select current events for today or tomorrow.")
+                }
             case .sending: return
             case .verifying(let share):
                 guard share.matches(items) else {
@@ -186,6 +209,10 @@ extension GlassesRuntime {
     }
 
     private func finishSchedule(_ issue: String? = nil) {
+        if case .beforeToDo(let change) = scheduleSync?.step, let issue {
+            change.reject(issue)
+            state.toDos.busy = false
+        }
         scheduleSync = nil
         state.schedule.busy = false
         state.schedule.issue = issue
@@ -193,6 +220,11 @@ extension GlassesRuntime {
     }
 
     func disconnectSchedule() {
+        if case .beforeToDo(let change) = scheduleSync?.step {
+            change.reject("Disconnected before checking the schedule.")
+        }
+        scheduleStale = false
+        toDosStale = false
         scheduleSync = nil
         deferredList = nil
         eventQueryInterrupted = false

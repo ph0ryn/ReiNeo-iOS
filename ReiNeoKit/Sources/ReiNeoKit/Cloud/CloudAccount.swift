@@ -16,10 +16,13 @@ struct CloudAccount: Codable, Sendable {
     let accessExpiry: Date
     let refreshExpiry: Date
 
-    static func response(_ bytes: Data, business: Bool, failure: CloudError) throws -> [String: Any] {
+    static func response(
+        _ bytes: Data, business: Bool, failure: CloudError, checkJSONUnauthorized: Bool = false
+    ) throws -> [String: Any] {
         guard let json = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any] else {
             throw CloudError.invalidResponse
         }
+        if checkJSONUnauthorized, json.integer("code") == 401 { throw CloudError.signInRequired }
         switch json["errorCode"] as? String {
         case "InternalError": throw CloudError.serviceUnavailable
         case "InvalidParameter": throw CloudError.rejectedRequest

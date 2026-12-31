@@ -114,12 +114,14 @@ extension GlassesRuntime {
 
     func startVoice(
         _ plan: VoicePlan, for session: AudioSession, attempt: VoiceJob.Attempt = .initial,
+        retryGroup: UUID? = nil,
         feed detached: AudioFeed? = nil
     ) {
         guard let feed = detached ?? audio?.feed(session), let model = state.info.model else { return }
         cancelVoice(session.feature)
         voices[session.feature] = VoiceJob(
-            plan, session: session, attempt: attempt, model: model, feed: feed, runtime: self)
+            plan, session: session, attempt: attempt, retryGroup: retryGroup, model: model,
+            feed: feed, runtime: self)
     }
 
     func cancelVoice(_ feature: AudioFeature) {
@@ -145,7 +147,6 @@ extension GlassesRuntime {
         case .muse: museVoiceEvent(event, session)
         default: return
         }
-        publish()
     }
 
     func voiceFailed(_ error: Error, _ session: AudioSession, _ id: UUID) {
@@ -169,7 +170,7 @@ extension GlassesRuntime {
                 assistant?.reconnect()
                 state.speech.assistant = assistant?.live
             }
-            startVoice(job.plan, for: session, attempt: attempt)
+            startVoice(job.plan, for: session, attempt: attempt, retryGroup: job.retryGroup)
             publish()
             return
         }

@@ -85,8 +85,11 @@ struct ScriptsView: View {
                     .accessibilityIdentifier("add-script")
             }
         }
-        .sheet(isPresented: $creating, onDismiss: { Task { await load() } }) {
-            ScriptEditor(script: PromptScript()) { selection = $0.id }
+        .sheet(isPresented: $creating) {
+            ScriptEditor(script: PromptScript()) {
+                selection = $0.id
+                Task { await load() }
+            }
         }
     }
 

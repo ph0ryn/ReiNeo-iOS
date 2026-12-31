@@ -51,8 +51,9 @@ struct ToDoView: View {
             deletion.removeAll()
         }
         .task(id: model.connected) {
-            if model.connected { await model.runtime.loadToDos() }
+            await model.runtime.showToDos(model.connected)
         }
+        .onDisappear { Task { await model.runtime.showToDos(false) } }
         .toolbar {
             if list.busy {
                 ToolbarItem(placement: .topBarTrailing) {

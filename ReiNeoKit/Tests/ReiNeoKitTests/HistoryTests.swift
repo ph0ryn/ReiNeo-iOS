@@ -35,4 +35,52 @@ struct HistoryTests {
         try await reopened.delete(assistant)
         #expect(try await reopened.list().map(\.id) == [translation])
     }
+
+    @Test func cancelledHistoryLoadPropagatesCancellation() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let runtime = GlassesRuntime()
+        await runtime.configureSpeechFixture(history: directory)
+        let read = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await runtime.conversations()
+        }
+        await #expect(throws: CancellationError.self) { try await read.value }
+    }
+
+    @Test func revisionsTrackOnlyPersistedChangesInEachKind() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let runtime = GlassesRuntime()
+        await runtime.configureSpeechFixture(history: directory)
+        let id = UUID()
+        let start = Date(timeIntervalSince1970: 86_399)
+        for (round, text) in [("1", "Early"), ("1", "Duplicate"), ("2", ""), ("3", "Late")] {
+            await runtime.archive(.lifeLog) {
+                try await $0.saveDictation(text, session: id, round: round, at: round == "1" ? start : start + 2)
+            }
+        }
+        await runtime.archive(.assistant) {
+            try await $0.saveAnswer(question: "Q", answer: "A", session: UUID(), round: "1", at: start)
+        }
+        let entries = try await runtime.conversations(kind: .lifeLog)
+        #expect(entries.map(\.startedAt) == [start])
+        #expect(entries.first?.entries.map(\.input) == ["Early", "Late"])
+        #expect(await runtime.state.historyRevision == [.lifeLog: 2, .assistant: 1])
+        try await runtime.deleteConversation(id)
+        try await runtime.deleteConversation(id)
+        #expect(await runtime.state.historyRevision == [.lifeLog: 3, .assistant: 1])
+        #expect(try await runtime.conversations(kind: .lifeLog).isEmpty)
+    }
+
+    @Test func aFailedWriteReportsTheIssueWithoutChangingRevisions() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let runtime = GlassesRuntime()
+        await runtime.configureSpeechFixture(history: directory)
+        await runtime.archive(.assistant) { _ in throw WireError.malformed }
+        #expect(try await runtime.conversations().isEmpty)
+        #expect(await runtime.state.issue?.contains("couldn’t be saved") == true)
+        #expect(await runtime.state.historyRevision.isEmpty)
+    }
 }

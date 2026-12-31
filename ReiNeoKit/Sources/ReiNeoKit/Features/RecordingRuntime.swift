@@ -338,7 +338,7 @@ extension GlassesRuntime {
             recording.samples += batch.samples
             recording.lastProgress = .now
             state.recording.seconds = recording.samples / OpusBatch.rate
-            if audio?.current(.assistant) != nil {
+            if audio?.hasSubscriber(to: recording.audio) == true {
                 for packet in batch.individualPackets { forwardAudio(packet, from: recording.audio) }
             }
             recording.meter?.append(batch)

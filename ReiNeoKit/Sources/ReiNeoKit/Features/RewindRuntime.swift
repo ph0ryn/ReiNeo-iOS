@@ -139,7 +139,7 @@ extension GlassesRuntime {
         session.task = Task { [weak self, voice] in
             do {
                 try Task.checkCancellation()
-                try await voice.run(plan, model, feed) { [weak self] event in
+                try await voice.run(plan, model, feed, nil) { [weak self] event in
                     await self?.rewindEvent(event, token)
                 }
                 await self?.rewindFailed(token, .network)

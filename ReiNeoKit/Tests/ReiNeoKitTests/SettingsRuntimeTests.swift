@@ -351,4 +351,14 @@ struct SettingsRuntimeTests {
         #expect(await runtime.state.issue != nil)
         #expect(await runtime.state.pendingChange == nil)
     }
+
+    @Test func individualRefreshOnlyRequestsTheRelevantReport() async throws {
+        let glasses = ConnectedGlasses()
+        try await glasses.connect()
+        _ = try await glasses.messages(on: 15)
+        await glasses.runtime.refreshStorage()
+        #expect(try await glasses.messages(on: 15).map(\.type) == [4])
+        await glasses.runtime.refreshFocus()
+        #expect(try await glasses.messages(on: 15).map(\.type) == [1])
+    }
 }

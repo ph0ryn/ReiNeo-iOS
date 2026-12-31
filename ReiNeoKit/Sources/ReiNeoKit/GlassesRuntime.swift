@@ -57,8 +57,13 @@ public actor GlassesRuntime {
     let wakeCheck = SessionDeadline()
     var restoringAccount = false
     var accountSession = UUID()
+    var voiceLanguageRefresh: Task<Void, Never>?
     var toDoSync: ToDoSync?
     var scheduleSync: ScheduleSync?
+    var scheduleVisible = false
+    var toDosVisible = false
+    var scheduleStale = false
+    var toDosStale = false
     var deferredList: GlassesList?
     var eventQueryInterrupted = false
     var logJob: GlassesLogJob?
@@ -761,6 +766,9 @@ public actor GlassesRuntime {
             log("Dropped invalid \(link.rawValue) frame (\(error))")
         case .acknowledged(let number, 6):
             startupCapabilities.acknowledge(number)
+        case .acknowledged(let number, 13):
+            if lifeLog?.displayReceipt == number { lifeLog?.displayReceipt = nil }
+            updateDelivery(session)
         case .acknowledged(let number, 15):
             acknowledgeGuide(number)
         case .acknowledged(let number, 21):

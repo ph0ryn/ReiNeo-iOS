@@ -355,4 +355,30 @@ struct LifeLogRuntimeTests {
         try await g.runtime.deleteConversation(id)
         #expect(try await g.runtime.conversations().isEmpty)
     }
+
+    @Test func hiddenLifeLogOnlyResendsAfterUnconfirmedDelivery() async throws {
+        defer { clean() }
+        let g = try await speech.setup(runtime: makeRuntime())
+        try await g.receive(15, enabled.encoded)
+        try await g.receive(13, wake.encoded)
+        let log = try await speech.service.call(0)
+        await log.emit(.ready)
+        let hidden = try LifeLogWire.viewing(false)
+        #expect(try await g.messages(on: 13).contains(hidden))
+        await g.runtime.setForeground(false)
+        await g.runtime.setForeground(true)
+        #expect(try await g.messages(on: 13).isEmpty)
+        await g.runtime.advanceDeliveryTimeout()
+        await g.runtime.showLifeLog(false)
+        let resent = try await g.frames(on: 13)
+        #expect(try resent.map { try Message(decoding: $0.payload) } == [hidden])
+        let ack = try #require(resent.first?.acknowledgment)
+        try await g.input(.bytes(.ble, ack.encode()))
+        await g.runtime.advanceDeliveryTimeout()
+        await g.runtime.showLifeLog(false)
+        #expect(try await g.messages(on: 13).isEmpty)
+        await g.runtime.showLifeLog(true)
+        #expect(try await g.messages(on: 13) == [LifeLogWire.viewing(true)])
+        await g.runtime.stopLifeLog()
+    }
 }

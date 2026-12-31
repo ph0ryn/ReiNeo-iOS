@@ -10,7 +10,7 @@ struct LogArchiveTests {
         #expect(try LogArchive.decompress(stream, limit: expected.count) == expected)
         #expect(throws: WireError.tooLarge) { try LogArchive.decompress(stream, limit: expected.count - 1) }
         #expect(throws: WireError.self) { try LogArchive.decompress(stream + Data([1, 2, 3]), limit: 4096) }
-        let records = try LogArchive.inspect(tar("system_log.lz4", stream), connection: UUID())
+        let records = try LogArchive.inspect(tar("system_log.lz4", stream), connection: UUID()).records
         #expect(records.first?.text == "system_log.lz4")
         #expect(records.compactMap(\.bytes).reduce(Data(), +) == expected)
     }
@@ -18,7 +18,7 @@ struct LogArchiveTests {
     @Test func corruptMemberDoesNotRemoveOtherVerifiedLogs() throws {
         let valid = tar("ap.log", Data("Good\n".utf8))
         let damaged = tar("system_log.lz4", LogArchive.magic + Data([1, 2, 3]))
-        let records = try LogArchive.inspect(valid + damaged, connection: UUID())
+        let records = try LogArchive.inspect(valid + damaged, connection: UUID()).records
         #expect(records.compactMap(\.bytes) == [Data("Good\n".utf8)])
         #expect(records.last?.kind == .omitted)
     }
@@ -39,7 +39,7 @@ struct LogArchiveTests {
     @Test func preservesCredentialsAndFileNamesWithoutArchivingUnrecognizedEntries() throws {
         let body = Data("First line\nrefreshToken=abcd\nAnother line\n".utf8)
         let archive = tar("access_token.log", body) + tar("firmware.bin", Data([0xfe, 0xff])) + Data(count: 1024)
-        let records = try LogArchive.inspect(archive, connection: UUID())
+        let records = try LogArchive.inspect(archive, connection: UUID()).records
         #expect(records.map(\.kind) == [.deviceLog, .omitted])
         #expect(records.compactMap(\.bytes) == [body])
         #expect(records.first?.text == "access_token.log")
@@ -55,7 +55,7 @@ struct LogArchiveTests {
             + tar("rnevents/log/0000000001.rel", events)
             + tar("firmware.bin", Data([0xfe, 0xff]))
             + Data(count: 1024)
-        let records = try LogArchive.inspect(archive, connection: UUID())
+        let records = try LogArchive.inspect(archive, connection: UUID()).records
         let kept = records.filter { $0.kind == .deviceLog }
         #expect(kept.map(\.text) == ["rnevents/dict/0.json", "rnevents/log/0000000001.rel"])
         #expect(kept.compactMap(\.bytes) == [dict, events])
@@ -68,7 +68,7 @@ struct LogArchiveTests {
         let body = start + value + Data("\npassword:\n".utf8)
         let next = Data("ok\n".utf8)
         let file = tar("first.log", body) + tar("next.txt", next)
-        let records = try LogArchive.inspect(file, connection: UUID())
+        let records = try LogArchive.inspect(file, connection: UUID()).records
         try #require(records.count == 3)
         #expect(records.allSatisfy { $0.kind == .deviceLog })
         #expect(records.map(\.text) == ["first.log", "first.log", "next.txt"])
@@ -108,5 +108,13 @@ struct LogArchiveTests {
             #expect(throws: WireError.self) { try LogArchive.decompress(copy, limit: 1024) }
         }
         #expect(throws: WireError.self) { try LogArchive.decompress(valid.dropLast(8), limit: 1024) }
+    }
+
+    @Test func inspectionWithoutSharingCountsChunksAndSkipsRecordCreation() throws {
+        let archive = tar("a.log", Data(count: 65537)) + tar("bad.lz4", LogArchive.magic + Data([1]))
+        let result = try LogArchive.inspect(archive, connection: nil)
+        #expect(result.included == 3)
+        #expect(result.excluded == 1)
+        #expect(result.records.isEmpty)
     }
 }

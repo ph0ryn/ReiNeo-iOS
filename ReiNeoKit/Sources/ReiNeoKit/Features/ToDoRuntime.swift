@@ -1,8 +1,14 @@
 import Foundation
 
 extension GlassesRuntime {
+    public func showToDos(_ visible: Bool) {
+        toDosVisible = visible
+        if visible { loadToDos() }
+    }
+
     public func loadToDos() {
         guard state.connection.ready, toDoSync == nil else { return }
+        if case .beforeToDo = scheduleSync?.step { return }
         if scheduleSync != nil {
             deferredList = .toDos
             state.toDos.busy = true
@@ -34,20 +40,18 @@ extension GlassesRuntime {
         if let original = draft.item, !state.toDos.items.contains(original) {
             return reject("This to-do changed. Review the latest version before editing.")
         }
-        do {
-            let item: ToDo
-            if let base = draft.item ?? draft.sent?.item {
-                item = try base.updating(title: title, important: important, completed: completed)
-            } else {
-                let used = Set(state.toDos.items.map(\.id)).union(state.schedule.items.map(\.id))
-                item = try .make(title: title, important: important, excluding: used)
-            }
-            return await withCheckedContinuation { reply in
-                let edit = ToDoEdit(draft: draft, peer: peer, item: item, reply: reply)
-                beginToDos(.checkEdit(edit))
-            }
-        } catch {
+        guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return reject("Enter a shorter, nonempty title.")
+        }
+        return await withCheckedContinuation { reply in
+            let change = ToDoChange(
+                draft: draft, peer: peer, title: title, important: important, completed: completed, reply: reply)
+            if draft.item == nil && scheduleStale {
+                state.toDos.busy = true
+                checkScheduleIDs(for: change)
+            } else {
+                beginToDos(.checkEdit(change))
+            }
         }
     }
 
@@ -80,7 +84,7 @@ extension GlassesRuntime {
         case .write: break
         }
         do {
-            guard send(22, try edit.item.save().encoded) != nil else {
+            guard send(22, try edit.item.save()) != nil else {
                 reject("Couldn’t send this to-do to your glasses.")
                 return
             }
@@ -101,8 +105,9 @@ extension GlassesRuntime {
                     "eventType": 1,
                     "todoTotal": ids.count, "eventIDList": ids.sorted(),
                 ])
-            guard request.encoded.count <= 65531 else { throw WireError.tooLarge }
-            guard send(22, request.encoded) != nil else { return }
+            let bytes = request.encoded
+            guard bytes.count <= 65531 else { throw WireError.tooLarge }
+            guard send(22, bytes) != nil else { return }
             beginToDos(.verifyDeletion(ids))
         } catch { report("Unable to send this deletion. Select fewer items.") }
     }
@@ -115,7 +120,7 @@ extension GlassesRuntime {
         return true
     }
 
-    private func beginToDos(_ operation: ToDoSync.Operation) {
+    func beginToDos(_ operation: ToDoSync.Operation) {
         state.toDos.busy = true
         if state.toDos.deletion?.unconfirmed.isEmpty == true { state.toDos.deletion = nil }
         toDoSync = ToDoSync(operation: operation)
@@ -142,7 +147,11 @@ extension GlassesRuntime {
         switch toDoSync?.operation {
         case .verifyDeletion(let ids):
             state.toDos.deletion = .init(deleted: 0, remaining: [], unconfirmed: ids)
-        case .checkEdit(let edit), .save(let edit): edit.reject(reason)
+        case .beforeSchedule:
+            state.schedule.issue = reason
+            state.schedule.busy = false
+        case .checkEdit(let change): change.reject(reason)
+        case .save(let edit): edit.reject(reason)
         default: break
         }
         toDoSync = nil
@@ -151,8 +160,11 @@ extension GlassesRuntime {
     }
 
     func handleToDos(_ message: Message) {
-        if [4, 10].contains(message.type), state.toDos.loaded, toDoSync == nil {
-            loadToDos()
+        if [4, 10].contains(message.type), toDoSync == nil {
+            toDosStale = true
+            if !state.toDos.busy, toDosVisible || state.toDos.deletion?.unconfirmed.isEmpty == false {
+                loadToDos()
+            }
             return
         }
         guard message.type == 16, let operation = toDoSync?.operation else { return }
@@ -166,10 +178,21 @@ extension GlassesRuntime {
             toDoSync = nil
             state.toDos.busy = false
             state.toDos.loaded = true
+            toDosStale = false
             state.toDos.items = list
             switch operation {
             case .read: break
-            case .checkEdit(let edit): writeToDo(edit)
+            case .beforeSchedule(let events, let current):
+                state.schedule.busy = false
+                replaceSchedule(events, replacing: current)
+            case .checkEdit(let change):
+                if change.draft.item == nil && scheduleStale {
+                    change.reject("The schedule changed. Check the latest list before saving.")
+                } else {
+                    do { writeToDo(try change.resolve(list, schedule: state.schedule.items)) } catch {
+                        change.reject("Enter a shorter, nonempty title.")
+                    }
+                }
             case .checkDeletion(let selected): removeToDos(selected)
             case .save(let edit):
                 if list.contains(where: edit.item.matchesSavedFields) {

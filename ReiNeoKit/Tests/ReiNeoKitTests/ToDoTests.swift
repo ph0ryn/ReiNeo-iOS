@@ -11,7 +11,7 @@ struct ToDoTests {
         let list = try reader.append(incoming)
         let item = try #require(list?.first)
         let updated = try item.updating(title: "Edited", important: true, completed: false)
-        #expect(try updated.save().object()["eventSource"] == nil)
+        #expect(try Message(decoding: updated.save()).object()["eventSource"] == nil)
     }
 
     func report(_ ids: [Int], batch: Int = 1, last: Bool = true, total: Int? = nil) throws -> Message {
@@ -41,7 +41,7 @@ struct ToDoTests {
         #expect(list[1].important)
         #expect(list[1].source == 2)
         let edit = try list[1].updating(title: "  Today ", important: false, completed: true)
-        let message = try edit.save()
+        let message = try Message(decoding: edit.save())
         #expect(message.type == 2)
         let body = try message.object()
         #expect(body["title"] as? String == "Today")
@@ -344,5 +344,22 @@ struct ToDoTests {
             if case .unconfirmed = await result.value { Issue.record("Missed a matching readback") }
             #expect(await g.runtime.state.toDos.items.first?.title == "Updated title")
         }
+    }
+
+    @Test func anUnchangedEditOnlyReadsOnce() async throws {
+        let g = ConnectedGlasses()
+        try await g.connect()
+        await g.runtime.loadToDos()
+        try await g.receive(22, report([1]).encoded)
+        _ = try await g.messages(on: 22)
+        let item = try #require(await g.runtime.state.toDos.items.first)
+        let result = Task {
+            await g.runtime.saveToDo(ToDoDraft(item: item), title: "  Task 1 ", important: false, completed: true)
+        }
+        try await waitForRead(g)
+        try await g.receive(22, report([1]).encoded)
+        #expect(try await g.messages(on: 22).isEmpty)
+        #expect(await !g.runtime.state.toDos.busy)
+        if case .unconfirmed = await result.value { Issue.record("Expected confirmation from preflight") }
     }
 }

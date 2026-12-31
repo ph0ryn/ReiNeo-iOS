@@ -49,7 +49,7 @@ final class TranslationSession {
     func loseService() { live.phase = .unavailable }
     func accept(_ event: CaptionEvent) -> Data? { stream.accept(event) }
 
-    func render(_ incoming: CaptionLine) throws -> (CaptionLine, Message)? {
+    func render(_ incoming: CaptionLine) throws -> (CaptionLine, Data)? {
         let complete = incoming.isComplete(captionsOnly: settings.captionsOnly)
         guard settings.interimText || complete else { return nil }
         // A new service connection can restart round numbering in the same glasses session.
@@ -277,16 +277,20 @@ extension GlassesRuntime {
         case .ready:
             captions.serviceReady()
             state.speech.translation = captions.live
+            publish()
         case .finished: endTranslation(reason: 2)
         case .caption(let incoming):
             let settings = captions.settings
             do {
                 guard let (line, message) = try captions.render(incoming) else { return }
-                sendSpeech(19, on: captions.link, message)
+                send(19, message, on: captions.link)
                 state.speech.translation = captions.live
+                publish()
                 if line.final {
                     let now = Date()
-                    archive { try await $0.saveCaption(line, to: session.id, settings: settings, at: now) }
+                    archive(settings.captionsOnly ? .captions : .translation) {
+                        try await $0.saveCaption(line, to: session.id, settings: settings, at: now)
+                    }
                 }
             } catch { failVoice(session, "The translation service returned an invalid caption.") }
         default: break

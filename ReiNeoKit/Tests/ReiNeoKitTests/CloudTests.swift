@@ -388,4 +388,19 @@ struct CloudTests {
         await runtime.selectVoice(nil)
         #expect(await runtime.state.account.voiceOverride == nil)
     }
+
+    @Test func simultaneousVoiceLanguageRefreshesShareOnlyThePendingRead() async throws {
+        let server = Server()
+        let cloud = RayNeoCloud(client: credentials, transport: { try await server.respond(to: $0) })
+        try await cloud.login(email: "owner@example.net", password: "fixture")
+        let runtime = GlassesRuntime(voice: .live(cloud), cloud: cloud)
+        await runtime.configureSpeechFixture(history: .temporaryDirectory)
+        async let a: Void = runtime.refreshVoiceLanguages()
+        async let b: Void = runtime.refreshVoiceLanguages()
+        _ = await (a, b)
+        #expect(await server.calls.filter { $0.url?.lastPathComponent == "list" }.count == 1)
+        await runtime.refreshVoiceLanguages()
+        #expect(await server.calls.filter { $0.url?.lastPathComponent == "list" }.count == 2)
+        #expect(await runtime.state.account.voice == "ja-JP")
+    }
 }

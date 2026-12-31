@@ -27,6 +27,10 @@ extension GlassesInfo {
 
 final class MuseLink {
     let id = UUID()
+    enum Report { case status, token, pairing }
+    var refreshing: Set<Report> = []
+    var refreshLink: Link?
+    var refreshUntil = ContinuousClock.now
     var accepting = true
     let expiry = SessionDeadline()
     var streams: [UInt32: MuseTunnel] = [:]
@@ -70,10 +74,15 @@ extension GlassesRuntime {
     }
 
     public func refreshMuse() {
-        guard museLink != nil, state.muse.pending == nil else { return }
-        sendMuse(.getStatus)
-        sendMuse(.getTokenStatus)
-        sendMuse(.getPairingMode)
+        guard let museLink, state.muse.pending == nil else { return }
+        let link = preferredMuseLink
+        if museLink.refreshLink == link, !museLink.refreshing.isEmpty, .now < museLink.refreshUntil { return }
+        museLink.refreshLink = link
+        museLink.refreshUntil = .now.advanced(by: .seconds(30))
+        museLink.refreshing = [.status, .token, .pairing]
+        for query in [Muse.getStatus, .getTokenStatus, .getPairingMode] {
+            if sendMuse(query, on: link) == nil { museLink.refreshing.removeAll() }
+        }
     }
 
     public func saveMuseToken(_ token: String) {
@@ -99,6 +108,7 @@ extension GlassesRuntime {
 
     private func beginMuseChange(_ change: MuseState.Pending, sending message: Muse, link: MuseLink) {
         guard sendMuse(message) != nil else { return }
+        link.refreshing.removeAll()
         state.muse.issue = nil
         state.muse.pending = change
         link.expiry.arm(after: .seconds(30)) { [weak self, id = link.id] in
@@ -162,6 +172,7 @@ extension GlassesRuntime {
                 if ready { sendMuse(.offline, on: link) }
             }
         case .status(let enabled, let status):
+            if museLink.refreshLink == link { museLink.refreshing.remove(.status) }
             state.muse.status = status
             if let enabled { museLink.accepting = enabled }
             if enabled == false {
@@ -170,6 +181,7 @@ extension GlassesRuntime {
                 closeMuseStreams()
             }
         case .tokenStatus(let token, let pairing):
+            if museLink.refreshLink == link { museLink.refreshing.remove(.token) }
             if state.muse.pending != .token { state.muse.tokenSaved = token == 0 }
             state.muse.paired = pairing == 0
         case .tokenResult(let code):
@@ -183,6 +195,7 @@ extension GlassesRuntime {
                     code == 1 ? "The glasses rejected the SDK token." : "Token storage wasn’t confirmed.")
             }
         case .pairingStatus(let code):
+            if museLink.refreshLink == link { museLink.refreshing.remove(.pairing) }
             guard code == 0 || code == 1 else { return }
             state.muse.pairingMode = code == 0
             if state.muse.pending == .pairing(code == 0) { finishMuseChange() }

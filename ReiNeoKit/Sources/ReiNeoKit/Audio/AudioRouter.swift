@@ -35,6 +35,10 @@ final class AudioRouter {
         return owner
     }
 
+    func hasSubscriber(to source: AudioSession) -> Bool {
+        source == owner && consumers.values.contains { $0.session != source && $0.feed?.isOpen == true }
+    }
+
     func feed(_ key: AudioSession) -> AudioFeed? {
         guard current(key.feature) == key else { return nil }
         return consumers[key.feature]?.feed

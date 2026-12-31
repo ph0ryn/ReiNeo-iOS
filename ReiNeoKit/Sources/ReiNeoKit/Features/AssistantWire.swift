@@ -50,9 +50,7 @@ enum AssistantWire {
             "query": question, "domain": "chat", "intent": "chat", "offline": false,
             "answer": ["text": text, "isFinal": final],
         ]
-        let message = try Message(type: 32, object: body)
-        guard message.encoded.count <= 65531 else { throw WireError.tooLarge }
-        return message
+        return try Message(type: 32, object: body)
     }
 
     static func exit(_ reason: Int, error: String? = nil) throws -> Message {

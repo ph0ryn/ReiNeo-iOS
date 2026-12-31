@@ -4,6 +4,11 @@ import Testing
 @testable import ReiNeoKit
 
 extension GlassesRuntime {
+    fileprivate var promptWindow: (alarm: ContinuousClock.Instant, expiry: ContinuousClock.Instant)? {
+        guard let prompter, let alarm = prompter.timeout.end else { return nil }
+        return (alarm, prompter.expires)
+    }
+
     fileprivate func setScriptSendBlocked(_ blocked: Bool) {
         state.connection = blocked ? .unlinking("RayNeo") : .connected("RayNeo")
     }
@@ -72,14 +77,14 @@ struct TeleprompterTests {
     }
 
     @Test func speechProgressIsLocalForwardOnlyAndUnicodeSafe() throws {
-        var reader = PromptReader(script.text)
+        var reader = PromptReader(script.text, mode: .followSpeech)
         #expect(reader.hear("Unrelated text") == nil)
         #expect(reader.hear("good morning")?.highlight == 12)
         #expect(reader.hear("GOOD MORNING") == nil)
         #expect(reader.hear("welcome to Tokyo")?.page == 14)
         #expect(reader.hear("東京へようこそ")?.page == 32)
         #expect(reader.hear("welcome to Tokyo") == nil)
-        var symbols = PromptReader("🌏 Hello!\nA café in Zürich")
+        var symbols = PromptReader("🌏 Hello!\nA café in Zürich", mode: .followSpeech)
         #expect(symbols.hear("Hello")?.highlight == "🌏 Hello".utf8.count)
         #expect(symbols.hear("a cafe in Zurich")?.page == "🌏 Hello!\n".utf8.count)
     }
@@ -88,7 +93,7 @@ struct TeleprompterTests {
         let first = "ReiNeo 🎙️\n"
         let second = "日本語の表示テストです。\n"
         let source = first + second + "Third line"
-        var reader = PromptReader(source)
+        var reader = PromptReader(source, mode: .followSpeech)
         #expect(reader.length == source.utf8.count)
         let a = PromptPosition(page: first.utf8.count, highlight: first.utf8.count)
         let b = PromptPosition(page: (first + second).utf8.count, highlight: (first + second).utf8.count)
@@ -285,6 +290,7 @@ struct TeleprompterTests {
         try await transfer(g, mode: .followSpeech)
         let follow = try await fixture.service.call(0)
         await follow.emit(.ready)
+        #expect(await !follow.publishes(.transcript("Unrelated text", final: true), in: g.runtime))
         _ = try await g.messages(on: 20)
         await g.runtime.setScriptSendBlocked(true)
         await g.runtime.moveScript(forward: true)
@@ -376,5 +382,43 @@ struct TeleprompterTests {
         try await g.receive(17, Transfer.cancel(id, "busy").encoded())
         #expect(await g.runtime.state.prompt.script == nil)
         #expect(await g.runtime.state.prompt.issue != nil)
+    }
+
+    @Test(arguments: [PromptMode.manual, .automatic])
+    func nonSpeechScriptsOnlyTrackLineOffsets(mode: PromptMode) {
+        var reader = PromptReader("東京\r\nCafé", mode: mode)
+        #expect(reader.hear("東京") == nil)
+        #expect(reader.move(from: .start, forward: true)?.page == "東京\r\n".utf8.count)
+    }
+
+    @Test func onlyNewRangesExtendTheTransferWithoutReplacingAnEarlierAlarm() async throws {
+        let g = ConnectedGlasses()
+        try await g.connect()
+        try await open(g)
+        try await g.receive(20, startResponse(code: 1, for: script).encoded)
+        let id = try #require(await g.runtime.state.prompt.transferID)
+        let before = try #require(await g.runtime.promptWindow)
+        let range = try Transfer.request(.init(id: id, number: 1, offset: 0, size: 4096)).encoded()
+        try await g.receive(17, range)
+        let after = try #require(await g.runtime.promptWindow)
+        #expect(before.alarm == after.alarm)
+        #expect(before.expiry < after.expiry)
+        try await g.receive(17, range)
+        #expect(await g.runtime.promptWindow?.expiry == after.expiry)
+        try await g.receive(17, Transfer.done(id, error: nil).encoded())
+        let finished = try #require(await g.runtime.promptWindow)
+        #expect(finished.expiry < after.expiry)
+        await g.runtime.stopScript()
+    }
+
+    @Test func aManualSeekCanRewindPastExpandedAndMultibyteCharacters() {
+        let prefix = String(repeating: "a", count: 500) + "Straße\n"
+        var reader = PromptReader(prefix + "東京", mode: .followSpeech)
+        reader.seek(prefix.utf8.count)
+        #expect(reader.hear("東京")?.highlight == reader.length)
+        reader.seek(500)
+        #expect(reader.hear("STRASSE")?.highlight == prefix.utf8.count - 1)
+        reader.seek(0)
+        #expect(reader.hear("aa")?.highlight == 2)
     }
 }

@@ -119,4 +119,25 @@ struct WeatherTests {
         let result = try await cloud.weather(at: GeoPoint(latitude: 1, longitude: 2), language: "en")
         #expect(result.current(at: .now).temperature == 4)
     }
+
+    @Test func malformedWeatherAndRepeatedBodyRejectionStayDistinct() async throws {
+        for malformed in [true, false] {
+            let cloud = RayNeoCloud(client: CloudTests().credentials) { request in
+                switch request.url?.lastPathComponent {
+                case "account": return Data(#"{"data":{"domain":"https://xr-api-sg-p.rayneo.com"}}"#.utf8)
+                case "login":
+                    return Data(#"{"data":{"accountId":42,"token":"old","refreshToken":"r","expiresIn":900}}"#.utf8)
+                case "refresh":
+                    #expect(!malformed)
+                    return Data(#"{"code":0,"data":{"token":"new","expiresIn":900}}"#.utf8)
+                case "getWeatherInfo": return Data((malformed ? "broken" : #"{"code":401}"#).utf8)
+                default: throw URLError(.badURL)
+                }
+            }
+            try await cloud.login(email: "test@example.net", password: "test")
+            await #expect(throws: malformed ? CloudError.invalidResponse : CloudError.rejectedRequest) {
+                try await cloud.weather(at: GeoPoint(latitude: 1, longitude: 2), language: "en")
+            }
+        }
+    }
 }

@@ -152,4 +152,63 @@ struct ScheduleRuntimeTests {
         #expect(await g.runtime.state.schedule.issue != nil)
         #expect(await !g.runtime.state.schedule.busy)
     }
+
+    @Test func hiddenListsCoalesceInvalidationsUntilOpened() async throws {
+        _ = try await open([1])
+        await g.runtime.loadToDos()
+        try await g.receive(22, ToDoTests().report([2]).encoded)
+        _ = try await requestTypes()
+        for type: UInt32 in [3, 4, 10, 10] {
+            try await g.receive(22, Message(type: type, text: "{}").encoded)
+        }
+        #expect(try await requestTypes().isEmpty)
+        #expect(await !g.runtime.state.schedule.busy)
+        #expect(await !g.runtime.state.toDos.busy)
+        await g.runtime.showSchedule(true)
+        #expect(try await requestTypes() == [0])
+        try await g.receive(22, sample.reply([3]).encoded)
+        try await g.receive(22, Message(type: 10).encoded)
+        #expect(try await requestTypes() == [0])
+        try await g.receive(22, sample.reply([4]).encoded)
+        await g.runtime.showSchedule(false)
+        await g.runtime.showSchedule(true)
+        #expect(try await requestTypes() == [0])
+        try await g.receive(22, sample.reply([4]).encoded)
+        await g.runtime.showSchedule(false)
+        await g.runtime.showToDos(true)
+        #expect(try await requestTypes() == [1])
+        try await g.receive(22, ToDoTests().report([5]).encoded)
+        try await g.receive(22, Message(type: 10).encoded)
+        #expect(try await requestTypes() == [1])
+    }
+
+    @Test func replacingScheduleReadsStaleToDoIDsBeforeCheckingForConflicts() async throws {
+        let old = try await open([1])
+        try await g.receive(22, Message(type: 10).encoded)
+        await g.runtime.replaceSchedule(events(1), replacing: old)
+        #expect(try await requestTypes() == [1])
+        try await g.receive(22, ToDoTests().report([2]).encoded)
+        #expect(try await requestTypes() == [0])
+        try await g.receive(22, sample.reply([3]).encoded)
+        #expect(try await requestTypes().isEmpty)
+        #expect(await g.runtime.state.schedule.issue != nil)
+        #expect(await !g.runtime.state.schedule.busy)
+    }
+
+    @Test func addingAToDoChecksStaleScheduleIDsAndRejectsAnInterruptedRead() async throws {
+        _ = try await open([1])
+        await g.runtime.loadToDos()
+        try await g.receive(22, ToDoTests().report([2]).encoded)
+        _ = try await requestTypes()
+        try await g.receive(22, Message(type: 10).encoded)
+        let result = Task { await g.runtime.saveToDo(ToDoDraft(), title: "New", important: false) }
+        let limit = ContinuousClock.now.advanced(by: .seconds(1))
+        while await !g.runtime.state.schedule.busy && ContinuousClock.now < limit { await Task.yield() }
+        #expect(try await requestTypes() == [0])
+        try await g.receive(22, sample.reply([4]).encoded)
+        #expect(try await requestTypes() == [1])
+        await g.runtime.expireToDos()
+        if case .confirmed = await result.value { Issue.record("A failed preflight cannot confirm an edit") }
+        #expect(try await requestTypes().isEmpty)
+    }
 }

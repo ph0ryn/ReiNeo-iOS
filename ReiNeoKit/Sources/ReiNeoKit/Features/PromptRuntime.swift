@@ -24,7 +24,15 @@ final class PromptSession {
     var fileAccepted = false
     var cueSent = false
     var owner: AudioSession?
-    var timer: Task<Void, Never>?
+    let timeout = SessionDeadline()
+    var expires = ContinuousClock.now
+    var readBack: Task<Void, Never>?
+
+    func stopWatching() {
+        timeout.cancel()
+        readBack?.cancel()
+        readBack = nil
+    }
 
     init(_ script: PromptScript, mode: PromptMode, link: Link, reader: PromptReader, file: FileSender) {
         self.script = script
@@ -46,7 +54,7 @@ extension GlassesRuntime {
             finishPrompt(reason)
             return
         }
-        let reader = await Task.detached(priority: .userInitiated) { PromptReader(script.text) }.value
+        let reader = await Task.detached(priority: .userInitiated) { PromptReader(script.text, mode: mode) }.value
         guard !Task.isCancelled, prompter == nil, device?.id == connection, state.connection.ready else { return }
         do {
             let link: Link = state.mfiVerified ? .mfi : .ble
@@ -192,7 +200,7 @@ extension GlassesRuntime {
             send(20, cue.encoded, on: session.link)
             watchPrompt(session, seconds: 10, readBack: true)
         case .playing where phase != .pausing:
-            session.timer?.cancel()
+            session.stopWatching()
             state.prompt.phase = .playing
             if session.mode == .followSpeech && session.owner == nil {
                 guard report.mode == .followSpeech else {
@@ -212,7 +220,7 @@ extension GlassesRuntime {
                 startVoice(.recognition(language), for: owner)
             }
         case .paused where phase != .resuming:
-            session.timer?.cancel()
+            session.stopWatching()
             releasePromptAudio(session)
             state.prompt.phase = .paused
         default: break
@@ -221,7 +229,7 @@ extension GlassesRuntime {
 
     func receiveScriptTransfer(_ packet: Transfer, on link: Link) {
         guard let session = prompter,
-            state.prompt.phase == .transferring, packet.id == session.upload.sender.info.id
+            state.prompt.phase == .transferring, !session.upload.finished, packet.id == session.upload.sender.info.id
         else { return }
         do {
             if let response = try session.upload.accept(packet) {
@@ -229,8 +237,11 @@ extension GlassesRuntime {
                     finishPrompt("Couldn’t send the script data.")
                     return
                 }
-                state.prompt.progress = Double(session.upload.sent) / Double(session.upload.sender.info.size)
-                watchPrompt(session, seconds: 120)
+                let progress = Double(session.upload.sent) / Double(session.upload.sender.info.size)
+                if progress > state.prompt.progress {
+                    state.prompt.progress = progress
+                    watchPrompt(session, seconds: 120)
+                }
             }
             if session.upload.finished {
                 log("Glasses confirmed script transfer")
@@ -246,12 +257,12 @@ extension GlassesRuntime {
     public func moveScript(forward: Bool) {
         guard let session = prompter, state.prompt.phase == .playing || state.prompt.phase == .paused else { return }
         setReadingPosition(session) { $0.move(from: state.prompt.position, forward: forward) }
-        publish()
     }
 
     private func setReadingPosition(_ session: PromptSession, move: (inout PromptReader) -> PromptPosition?) {
         var reader = session.reader
         guard let position = move(&reader) else { return }
+        defer { publish() }
         guard let request = try? PromptWire.command(8, document: session.script.id, position: position),
             send(20, request.encoded, on: session.link) != nil
         else {
@@ -266,12 +277,15 @@ extension GlassesRuntime {
     func promptVoice(_ event: VoiceEvent, _ key: AudioSession) {
         guard let session = prompter, key == session.owner else { return }
         switch event {
-        case .ready: state.prompt.listening = true
+        case .ready:
+            state.prompt.listening = true
+            publish()
         case .transcript(let text, _):
             setReadingPosition(session) { $0.hear(text) }
         case .finished:
             stopScript()
             state.prompt.issue = "Speech recognition ended."
+            publish()
         default: break
         }
     }
@@ -320,19 +334,20 @@ extension GlassesRuntime {
     }
 
     private func watchPrompt(_ session: PromptSession, seconds: Int, readBack: Bool = false) {
-        session.timer?.cancel()
-        let id = session.id
-        session.timer = Task { [weak self] in
-            let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
-            do {
-                if readBack {
-                    for delay in [500, 1500, 3000] {
-                        try await Task.sleep(for: .milliseconds(delay))
-                        await self?.checkPrompt(id)
-                    }
-                }
-                try await Task.sleep(until: deadline, clock: .continuous)
-            } catch { return }
+        session.expires = .now.advanced(by: .seconds(seconds))
+        schedulePromptCheck(session)
+        guard readBack else { return }
+        session.readBack?.cancel()
+        session.readBack = Task { [weak self, id = session.id] in
+            for delay in [500, 1500, 3000] {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                await self?.checkPrompt(id)
+            }
+        }
+    }
+
+    private func schedulePromptCheck(_ session: PromptSession) {
+        session.timeout.scheduleCheck(at: session.expires) { [weak self, id = session.id] in
             await self?.promptExpired(id)
         }
     }
@@ -345,7 +360,12 @@ extension GlassesRuntime {
     }
 
     private func promptExpired(_ id: UUID) {
-        guard !Task.isCancelled, prompter?.id == id else { return }
+        guard !Task.isCancelled, let session = prompter, session.id == id else { return }
+        session.timeout.cancel()
+        guard ContinuousClock.now >= session.expires else {
+            schedulePromptCheck(session)
+            return
+        }
         finishPrompt("The glasses didn’t confirm the teleprompter state. Check the display before trying again.")
     }
 
@@ -365,7 +385,7 @@ extension GlassesRuntime {
 
     private func finishPrompt(_ issue: String? = nil) {
         if let session = prompter {
-            session.timer?.cancel()
+            session.stopWatching()
             releasePromptAudio(session)
         }
         prompter = nil

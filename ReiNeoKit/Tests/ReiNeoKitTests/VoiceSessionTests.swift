@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 
 @testable import ReiNeoKit
@@ -28,7 +29,10 @@ struct VoiceSessionTests {
                 .utf8)
         func choose(_ options: String) throws -> String {
             let catalog = Data(#"{"code":0,"data":\#(options)}"#.utf8)
-            return try TranslationRoute(capabilities: catalog, route: route, mode: "TRANSCRIPTION").engine.vendor
+            let options = try CloudAccount.response(catalog, business: true, failure: .invalidResponse)
+            let vendor = try TranslationRoute.vendor(options, mode: "TRANSCRIPTION")
+            let resolved = try CloudAccount.response(route, business: true, failure: .invalidResponse)
+            return try TranslationRoute(vendor: vendor, resolved: resolved).engine.vendor
         }
         #expect(try choose(#"{"default":"SONIOX_ASR","engines":["SONIOX_ASR","AZURE"]}"#) == "SONIOX_ASR")
         #expect(try choose(#"{"default":{"TRANSCRIPTION":"AZURE"}}"#) == "AZURE")
@@ -101,10 +105,11 @@ struct VoiceSessionTests {
         let route = Data(
             #"{"code":0,"data":{"accessMode":"DIRECT","translationEndpoint":["https://example.org"],"routeToken":"t"}}"#
                 .utf8)
-        #expect(throws: CloudError.untrustedOrigin) { try TranslationRoute(capabilities: caps, route: route) }
-        #expect(throws: CloudError.invalidResponse) {
-            try TranslationRoute(capabilities: Data(#"{"code":0,"data":{}}"#.utf8), route: route)
-        }
+        let options = try CloudAccount.response(caps, business: true, failure: .invalidResponse)
+        let vendor = try TranslationRoute.vendor(options, mode: "TRANSLATION")
+        let resolved = try CloudAccount.response(route, business: true, failure: .invalidResponse)
+        #expect(throws: CloudError.untrustedOrigin) { try TranslationRoute(vendor: vendor, resolved: resolved) }
+        #expect(throws: CloudError.invalidResponse) { try TranslationRoute.vendor([:], mode: "TRANSLATION") }
     }
 
     @Test func audioRequiresServiceReadinessAndRevocationKeepsTheResponsePathOpen() async throws {
@@ -232,5 +237,56 @@ struct VoiceSessionTests {
             try await socket.run(wire, feed: feed, handshakeTimeout: .milliseconds(25)) { _ in }
         }
         #expect(await output.sent.count == 1)
+    }
+
+    @Test func retriesReuseOnlyTheCatalogAndAlwaysResolveAFreshRoute() async throws {
+        let reads = Mutex(0)
+        let routes = Mutex(0)
+        let cloud = RayNeoCloud(client: CloudTests().credentials) { request in
+            switch request.url?.lastPathComponent {
+            case "account": return Data(#"{"data":{"domain":"https://xr-api-eu-p.rayneo.com"}}"#.utf8)
+            case "login":
+                return Data(#"{"data":{"accountId":1,"token":"old","refreshToken":"r","expiresIn":900}}"#.utf8)
+            case "refresh": return Data(#"{"code":0,"data":{"token":"new","expiresIn":900}}"#.utf8)
+            case "engine-capabilities":
+                reads.withLock { $0 += 1 }
+                return Data(#"{"code":0,"data":{"default":"ASR"}}"#.utf8)
+            case "resolve":
+                let i = routes.withLock { $0 += 1; return $0 }
+                if i == 1 { throw CloudError.serviceUnavailable }
+                if i == 4 { throw CloudError.signInRequired }
+                if i == 6 { return Data(#"{"code":0,"data":{}}"#.utf8) }
+                return Data("""
+                    {"code":0,"data":{"accessMode":"BACKFLOW","translationEndpoint":["https://xr-api-eu-p.rayneo.com"],
+                    "routeToken":"r\(i)"}}
+                    """.utf8)
+            default: throw URLError(.badURL)
+            }
+        }
+        try await cloud.login(email: "a@example.net", password: "test")
+        let window = UUID()
+        func connect(_ settings: CaptionSettings, _ group: UUID) async throws -> VoiceService {
+            try await cloud.prepareVoice(.translation(settings), model: "iO", network: "WIFI", retryGroup: group)
+                .wire.service
+        }
+        await #expect(throws: CloudError.serviceUnavailable) { try await connect(settings, window) }
+        for index in [2, 3] {
+            let connected = try await connect(settings, window)
+            #expect(connected == .translation(settings, .init(vendor: "ASR", access: .backflow, token: "r\(index)")))
+        }
+        #expect(reads.withLock { $0 } == 1)
+        _ = try await connect(settings, window)
+        #expect(reads.withLock { $0 } == 2)
+        await #expect(throws: CloudError.invalidResponse) { try await connect(settings, window) }
+        _ = try await connect(settings, window)
+        #expect(reads.withLock { $0 } == 3)
+        _ = try await connect(.init(transcribing: "ja-JP"), window)
+        let next = UUID()
+        _ = try await connect(.init(transcribing: "ja-JP"), next)
+        #expect(reads.withLock { $0 } == 5)
+        try await cloud.logout()
+        try await cloud.login(email: "b@example.net", password: "test")
+        _ = try await connect(.init(transcribing: "ja-JP"), next)
+        #expect(reads.withLock { $0 } == 6)
     }
 }

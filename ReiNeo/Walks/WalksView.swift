@@ -72,12 +72,12 @@ struct WalksView: View {
         .overlay {
             if loadingFile { ProgressView("Reading GPX…").padding().glassEffect() }
         }
-        .sheet(item: $editor, onDismiss: { Task { await load() } }) { request in
+        .sheet(item: $editor) { request in
             NavigationStack {
                 if request.choices.count > 1 {
                     List(request.choices) { choice in
                         NavigationLink {
-                            WalkEditor(original: choice, importing: true) { _ in editor = nil }
+                            WalkEditor(original: choice, importing: true, saved: saved)
                         } label: {
                             WalkLabel(route: choice)
                         }
@@ -90,7 +90,7 @@ struct WalksView: View {
                         }
                     }
                 } else {
-                    WalkEditor(original: request.choices.first, importing: true) { _ in editor = nil }
+                    WalkEditor(original: request.choices.first, importing: true, saved: saved)
                 }
             }
         }
@@ -108,6 +108,11 @@ struct WalksView: View {
             }
         }
         .routeError("Couldn’t Import Route", message: $importIssue)
+    }
+
+    private func saved(_ route: WalkingRoute) {
+        editor = nil
+        Task { await load() }
     }
 
     private func load() async {

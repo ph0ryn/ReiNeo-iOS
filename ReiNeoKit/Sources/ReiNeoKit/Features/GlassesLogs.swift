@@ -104,15 +104,20 @@ extension GlassesRuntime {
 
     private func scheduleLogCheck(_ job: GlassesLogJob) {
         let id = job.id
-        job.timeout.arm(at: job.nextCheck) { [weak self] in
+        job.timeout.scheduleCheck(at: job.nextCheck) { [weak self] in
             await self?.checkLogProgress(id, at: .now)
         }
     }
 
     func checkLogProgress(_ id: UUID, at now: ContinuousClock.Instant) {
         guard !Task.isCancelled, let job = logJob, job.id == id,
-            state.glassesLogs != .inspecting, now >= job.nextCheck
+            state.glassesLogs != .inspecting
         else { return }
+        job.timeout.cancel()
+        guard now >= job.nextCheck else {
+            scheduleLogCheck(job)
+            return
+        }
         guard now < job.expires, let receiver = job.receiver else {
             stopLogTransfer()
             finishGlassesLogs(.failed("The glasses didn’t finish sending diagnostics in time."))
@@ -217,25 +222,21 @@ extension GlassesRuntime {
             return
         }
         let id = job.id
+        let recipient = job.forwarding && state.mac.logs ? connection : nil
         job.inspection = Task.detached(priority: .utility) { [weak self] in
-            let records: [TraceRecord]
-            do { records = try LogArchive.inspect(data, connection: connection) } catch {
+            let result: LogArchive.Inspection
+            do { result = try LogArchive.inspect(data, connection: recipient) } catch {
                 guard !Task.isCancelled else { return }
-                records = [
-                    TraceRecord(
-                        id: UUID(), time: .now, connection: connection, kind: .omitted,
-                        text: "Unsupported or invalid diagnostic archive", size: data.count)
-                ]
+                result = .invalid(size: data.count, connection: recipient)
             }
-            await self?.completeInspection(id, connection: connection, count: data.count, records: records)
+            await self?.completeInspection(id, connection: connection, count: data.count, result: result)
         }
     }
 
-    private func completeInspection(_ id: UUID, connection: UUID, count: Int, records: [TraceRecord]) {
+    private func completeInspection(_ id: UUID, connection: UUID, count: Int, result: LogArchive.Inspection) {
         guard let job = logJob, job.id == id, device?.id == connection else { return }
-        if state.mac.logs, job.forwarding { record(.deviceLogs(records)) }
-        let included = records.filter { $0.kind == .deviceLog }.count
-        finishGlassesLogs(.verified(bytes: count, included: included, excluded: records.count - included))
+        if state.mac.logs, job.forwarding { record(.deviceLogs(result.records)) }
+        finishGlassesLogs(.verified(bytes: count, included: result.included, excluded: result.excluded))
     }
 
     private func finishGlassesLogs(_ outcome: GlassesLogs) {

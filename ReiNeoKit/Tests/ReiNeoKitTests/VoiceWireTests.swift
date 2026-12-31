@@ -164,4 +164,27 @@ struct VoiceWireTests {
         #expect(throws: VoiceFailure.rejected) { try reply(7) }
         #expect(throws: VoiceFailure.rejected) { try reply(8) }
     }
+
+    @Test func recognitionAudioUsesTheExactConnectionHeaderAndPerPacketIndex() throws {
+        let first = VoiceWire(service: .recognition, language: "ja-JP", account: "demo")
+        let next = VoiceWire(service: .recognition, language: "ja-JP", account: "demo")
+        #expect(first.dialog != next.dialog && first.session != next.session)
+        for wire in [first, next] {
+            var header = Data()
+            header.blob(1, Data(wire.dialog.utf8))
+            header.blob(3, Data("demo".utf8))
+            header.blob(4, Data("ja-JP".utf8))
+            for index in [1, 42] {
+                var body = Data()
+                body.blob(1, header)
+                body.append(contentsOf: [16, 2, 34, 3, 18, 1, 5])
+                var expected = Data([8, 1])
+                expected.blob(3, Data(wire.dialog.utf8))
+                expected.blob(4, Data(String(format: "SR_A%05d", index).utf8))
+                expected.blob(7, body)
+                expected.blob(9, Data(wire.session.utf8))
+                #expect(wire.audio(Data([5]), index: index) == expected)
+            }
+        }
+    }
 }

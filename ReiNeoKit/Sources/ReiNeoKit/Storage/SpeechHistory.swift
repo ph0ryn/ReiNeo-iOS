@@ -67,39 +67,48 @@ actor SpeechHistory {
         return SpeechHistory(modelContainer: container)
     }
 
-    func saveCaption(_ line: CaptionLine, to session: UUID, settings: CaptionSettings, at date: Date) throws {
-        guard line.isComplete(captionsOnly: settings.captionsOnly) else { return }
-        try store(
+    @discardableResult
+    func saveCaption(_ line: CaptionLine, to session: UUID, settings: CaptionSettings, at date: Date) throws -> Bool {
+        guard line.isComplete(captionsOnly: settings.captionsOnly) else { return false }
+        return try store(
             SpokenTurn(
                 session: session, kind: settings.captionsOnly ? .captions : .translation, round: line.id,
                 date: date,
                 input: line.original, output: settings.captionsOnly ? "" : line.translation, settings: settings))
     }
 
-    func saveAnswer(question: String, answer: String, session: UUID, round: String, at date: Date) throws {
-        guard !question.isEmpty, !answer.isEmpty else { return }
-        try store(
+    @discardableResult
+    func saveAnswer(question: String, answer: String, session: UUID, round: String, at date: Date) throws -> Bool {
+        guard !question.isEmpty, !answer.isEmpty else { return false }
+        return try store(
             SpokenTurn(
                 session: session, kind: .assistant, round: round, date: date, input: question, output: answer))
     }
 
-    func saveDictation(_ text: String, session: UUID, round: String, at date: Date) throws {
-        guard !text.isEmpty, !round.isEmpty else { return }
-        try store(
+    @discardableResult
+    func saveDictation(_ text: String, session: UUID, round: String, at date: Date) throws -> Bool {
+        guard !text.isEmpty, !round.isEmpty else { return false }
+        return try store(
             SpokenTurn(
                 session: session, kind: .lifeLog, round: round, date: date, input: text, output: ""))
     }
 
-    private func store(_ turn: SpokenTurn) throws {
+    private func store(_ turn: SpokenTurn) throws -> Bool {
         let key = turn.key
         let filter = #Predicate<SpokenTurn> { $0.key == key }
-        guard try modelContext.fetchCount(FetchDescriptor(predicate: filter)) == 0 else { return }
+        guard try modelContext.fetchCount(FetchDescriptor(predicate: filter)) == 0 else { return false }
         modelContext.insert(turn)
         try save()
+        return true
     }
 
-    func list() throws -> [Conversation] {
-        let items = try modelContext.fetch(FetchDescriptor<SpokenTurn>(sortBy: [SortDescriptor(\.timestamp)]))
+    func list(kind: Conversation.Kind? = nil) throws -> [Conversation] {
+        var request = FetchDescriptor<SpokenTurn>(sortBy: [SortDescriptor(\.timestamp)])
+        if let value = kind?.rawValue {
+            request.predicate = #Predicate<SpokenTurn> { $0.kind == value }
+        }
+        try Task.checkCancellation()
+        let items = try modelContext.fetch(request)
         var sessions: [UUID: Conversation] = [:]
         for item in items {
             guard let kind = Conversation.Kind(rawValue: item.kind) else { throw HistoryError.unavailable }
@@ -115,10 +124,15 @@ actor SpeechHistory {
         return sessions.values.sorted { $0.startedAt > $1.startedAt }
     }
 
-    func delete(_ id: UUID) throws {
+    @discardableResult
+    func delete(_ id: UUID) throws -> Conversation.Kind? {
         let predicate = #Predicate<SpokenTurn> { $0.session == id }
-        for turn in try modelContext.fetch(FetchDescriptor(predicate: predicate)) { modelContext.delete(turn) }
+        let turns = try modelContext.fetch(FetchDescriptor(predicate: predicate))
+        guard let first = turns.first else { return nil }
+        guard let kind = Conversation.Kind(rawValue: first.kind) else { throw HistoryError.unavailable }
+        for turn in turns { modelContext.delete(turn) }
         try save()
+        return kind
     }
 
     private func save() throws {

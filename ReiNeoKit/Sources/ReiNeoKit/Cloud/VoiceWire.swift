@@ -79,12 +79,31 @@ struct VoiceWire: Sendable {
     let service: VoiceService
     let language: String
     let account: String
-    private let exchange = UUID().compact
-    var dialog: String {
-        if case .lifeLog(let task) = service { return task }
-        return exchange
-    }
+    let dialog: String
     let session = UUID().compact
+    private let header: Data
+
+    init(service: VoiceService, language: String, account: String) {
+        self.service = service
+        self.language = language
+        self.account = account
+        if case .lifeLog(let task) = service { dialog = task } else { dialog = UUID().compact }
+        switch service {
+        case .rewind: header = Self.header(dialog, account: account, language: nil)
+        case .recognition, .answers: header = Self.header(dialog, account: account, language: language)
+        default: header = Data()
+        }
+    }
+
+    private static func header(_ dialog: String, account: String, language: String?) -> Data {
+        var fields = Data()
+        fields.string(1, dialog)
+        fields.string(3, account)
+        if let language { fields.string(4, language) }
+        var prefix = Data()
+        prefix.blob(1, fields)
+        return prefix
+    }
 
     private func packet(_ payload: Data, kind: String, index: Int) -> Data {
         var envelope = Data()
@@ -96,17 +115,8 @@ struct VoiceWire: Sendable {
         return envelope
     }
 
-    private func header() -> Data {
-        var header = Data()
-        header.string(1, dialog)
-        header.string(3, account)
-        if case .rewind = service { return header }
-        header.string(4, language)
-        return header
-    }
-
     func config() -> Data {
-        var body = Data()
+        var body = header
         var config = Data()
         switch service {
         case .rewind(let task):
@@ -118,7 +128,6 @@ struct VoiceWire: Sendable {
             var request = Data()
             request.integer(1, UInt32(1))
             request.blob(2, config)
-            body.blob(1, header())
             body.blob(2, request)
         case .translation(let settings, let engine):
             config.string(1, settings.source)
@@ -137,7 +146,6 @@ struct VoiceWire: Sendable {
             body.integer(1, UInt32(1))
             body.blob(2, config)
         case .recognition, .answers:
-            body.blob(1, header())
             body.integer(2, UInt32(1))
             config.integer(1, UInt32(1))
             config.integer(2, UInt32(16000))
@@ -181,7 +189,7 @@ struct VoiceWire: Sendable {
     }
 
     func audio(_ data: Data, index: Int, activity: VoiceActivity? = nil, last: Bool = false) -> Data {
-        var body = Data()
+        var body = header
         var input = Data()
         switch service {
         case .rewind:
@@ -191,14 +199,12 @@ struct VoiceWire: Sendable {
             input.integer(3, UInt64(index - 1))
             request.blob(3, input)
             if last { request.integer(4, UInt32(1)) }
-            body.blob(1, header())
             body.blob(2, request)
         case .translation:
             body.integer(1, UInt32(2))
             input.blob(1, data)
             body.blob(3, input)
         case .recognition, .answers:
-            body.blob(1, header())
             body.integer(2, UInt32(2))
             input.blob(2, data)
             body.blob(4, input)
@@ -217,12 +223,11 @@ struct VoiceWire: Sendable {
     }
 
     func finish() -> Data? {
-        var body = Data()
+        var body = header
         switch service {
         case .translation, .lifeLog:
             body.integer(1, UInt32(3))
         case .recognition, .answers:
-            body.blob(1, header())
             body.integer(2, UInt32(3))
         case .rayClaw, .rewind: return nil
         }

@@ -25,10 +25,13 @@ struct LiveCaptionsTests {
         let config = try Protobuf(Protobuf(Protobuf(voice.config()).bytes(7)).bytes(2))
         #expect(try config.text(13) == "stable")
         await run.emit(.ready)
-        await run.emit(.caption(.init(round: "1", original: "こん", translation: "", final: false)))
+        let partial = CaptionLine(round: "1", original: "こん", translation: "", final: false)
+        #expect(await !run.publishes(.caption(partial), in: g.runtime))
         #expect(await g.runtime.state.speech.translation?.line == nil)
         await run.emit(.caption(.init(round: "1", original: "こんにちは", translation: "", final: true)))
         #expect(await g.runtime.state.speech.translation?.line?.original == "こんにちは")
+        _ = try await g.runtime.conversations()
+        #expect(await !run.publishes(.caption(partial), in: g.runtime))
         await g.runtime.stopTranslation()
         #expect(try await g.runtime.conversations().first?.entries.count == 1)
     }
@@ -139,7 +142,7 @@ struct LiveCaptionsTests {
     @Test func originalOnlyLinesAreFinalInTranscriptionAndNeverInTranslation() throws {
         let line = CaptionLine(round: "1", original: "おはよう", translation: "", final: true)
         var stream = CaptionStream(sid: "s")
-        let first = try #require(try stream.render(line, bilingual: false, captionsOnly: true))
+        let first = try Message(decoding: #require(try stream.render(line, bilingual: false, captionsOnly: true)))
         #expect(first.type == 5)
         #expect(try first.object()["mode"] as? Int == 3)
         #expect(try first.object()["status"] as? Int == 1)
@@ -147,7 +150,7 @@ struct LiveCaptionsTests {
         #expect(try first.object().nested("content")?["keyword_info"] as? String == "")
         #expect(try stream.render(line, bilingual: false, captionsOnly: true) == nil)
         var translation = CaptionStream(sid: "t")
-        let other = try #require(try translation.render(line, bilingual: true))
+        let other = try Message(decoding: #require(try translation.render(line, bilingual: true)))
         #expect(try other.object()["mode"] as? Int == 1)
         #expect(try other.object()["status"] as? Int == 0)
     }
@@ -158,7 +161,10 @@ struct LiveCaptionsTests {
         let route = Data(
             #"{"code":0,"data":{"translationEndpoint":["https://xr-api-eu-p.rayneo.com"],"accessMode":"DIRECT"}}"#
                 .utf8)
-        let decision = try TranslationRoute(capabilities: catalog, route: route, mode: settings.serviceMode)
+        let options = try CloudAccount.response(catalog, business: true, failure: .invalidResponse)
+        let vendor = try TranslationRoute.vendor(options, mode: settings.serviceMode)
+        let resolved = try CloudAccount.response(route, business: true, failure: .invalidResponse)
+        let decision = try TranslationRoute(vendor: vendor, resolved: resolved)
         #expect(decision.engine.vendor == "SONIOX_ASR")
         let stream = VoiceWire(
             service: .translation(settings, decision.engine), language: "ja-JP", account: "account")

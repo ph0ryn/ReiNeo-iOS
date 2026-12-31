@@ -5,17 +5,32 @@ struct ConversationHistory: DynamicProperty {
     @Environment(GlassesModel.self) private var model
     @State private(set) var sessions: [Conversation]?
     @State private(set) var error: String?
+    @State private var revisions: [Conversation.Kind: Int] = [:]
     private let kind: Conversation.Kind?
 
     init(kind: Conversation.Kind? = nil) {
         self.kind = kind
     }
 
-    func load() async {
+    func load(changesOnly: Bool = false) async {
+        let current = model.state.historyRevision
         do {
-            let next = try await model.runtime.conversations()
+            if changesOnly, let kind, sessions != nil, current[kind] == revisions[kind] { return }
+            let next: [Conversation]
+            if changesOnly, kind == nil, var existing = sessions {
+                let changed = current.keys.filter { current[$0] != revisions[$0] }
+                guard !changed.isEmpty else { return }
+                existing.removeAll { changed.contains($0.kind) }
+                for kind in changed {
+                    existing += try await model.runtime.conversations(kind: kind)
+                }
+                next = existing.sorted { $0.startedAt > $1.startedAt }
+            } else {
+                next = try await model.runtime.conversations(kind: kind)
+            }
             if Task.isCancelled { return }
-            sessions = if let kind { next.filter { $0.kind == kind } } else { next }
+            sessions = next
+            revisions = current
             error = nil
         } catch {
             if !Task.isCancelled { self.error = error.localizedDescription }
@@ -79,7 +94,7 @@ struct HistoryView: View {
             }
         }
         .navigationTitle("History")
-        .task(id: model.state.historyRevision) { await history.load() }
+        .task(id: model.state.historyRevision) { await history.load(changesOnly: true) }
     }
 }
 

@@ -40,7 +40,7 @@ struct FocusView: View {
             } else {
                 Section {
                     Button("Refresh Settings", systemImage: "arrow.clockwise") {
-                        Task { await model.runtime.refresh() }
+                        Task { await model.runtime.refreshFocus() }
                     }
                 } footer: {
                     Text("Your glasses haven’t reported a complete Focus schedule.")

@@ -235,6 +235,7 @@ extension GlassesRuntime {
             session.started = true
             state.answers.phase = .listening
             log("Conversation Assist started listening")
+            publish()
         case .hint(let hint):
             do {
                 displayAnswers(try session.hints.receive(hint), session, key)
@@ -255,6 +256,7 @@ extension GlassesRuntime {
                 session.segment = part.segment
             }
         }
+        if !parts.isEmpty { publish() }
         guard let deadline = session.hints.deadline else {
             session.timeout.cancel()
             return
@@ -270,7 +272,6 @@ extension GlassesRuntime {
         guard !Task.isCancelled, let session = answers, session.audio == key, state.answers.phase == .listening
         else { return }
         displayAnswers(session.hints.drain(now: .now), session, key)
-        publish()
     }
 
     public func pauseAnswers() { pauseAnswers(fromPhone: true) }
