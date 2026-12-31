@@ -17,7 +17,7 @@ private enum SettingsGroup: String, CaseIterable {
     var items: [Setting] {
         switch self {
         case .profile: [.account, .voice]
-        case .features: [.assistant, .rewind, .history, .schedule]
+        case .features: [.assistant, .history, .schedule]
         case .glasses: [.display, .motion, .language, .privacy, .notifications]
         case .tools: [.mac]
         }
@@ -28,7 +28,6 @@ private enum Setting: String {
     case account = "RayNeo Account"
     case voice = "Voice Language"
     case assistant = "AI Assistant"
-    case rewind = "Live Rewind"
     case history = "History"
     case schedule = "Schedule"
     case display = "Display & Brightness"
@@ -43,11 +42,10 @@ private enum Setting: String {
         case .account: "sign in out email password login logout"
         case .voice: "speech recognition assistant account language"
         case .assistant: "ask question"
-        case .rewind: "replay recall"
         case .history: "conversations translations transcript search"
         case .schedule: "calendar events"
         case .display: "auto brightness position distance height auto lock timeout"
-        case .motion: "double tap long press scroll head angle raise to wake"
+        case .motion: "double tap long press scroll head angle raise to wake live rewind replay recall"
         case .language: "display menu"
         case .privacy: "privacy assistant LED indicator light brightness wake word wakeword"
         case .notifications: "alerts apps sharing ANCS"
@@ -143,11 +141,6 @@ struct SettingsView: View {
         case .assistant:
             link(item, "sparkles", .purple, "assistant", value: model.state.speech.assistant?.phase.label) {
                 AssistantView()
-            }
-        case .rewind:
-            let phase = model.state.rewind.phase
-            link(item, "gobackward", .teal, "live-rewind", value: phase == .idle ? nil : phase.title) {
-                RewindView()
             }
         case .history:
             link(item, "clock.arrow.circlepath", .indigo, "history") { HistoryView() }

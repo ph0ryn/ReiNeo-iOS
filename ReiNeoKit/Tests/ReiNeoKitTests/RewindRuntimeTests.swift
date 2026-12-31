@@ -12,10 +12,60 @@ struct RewindRuntimeTests {
         return g
     }
 
+    @Test func assigningRewindWarnsWhenLifeLogIsOffWithoutEnablingIt() async throws {
+        let g = try await setup()
+        let settings = GlassesSettingsTests().settings
+        try await g.receive(15, settings.encoded)
+        try await g.receive(15, Message.command(21, "life_log_switch", value: 0).encoded)
+        #expect(await g.runtime.state.rewindCrownWarning == nil)
+        _ = try await g.messages(on: 15)
+
+        await g.runtime.change(.crownWake(6))
+        #expect(await g.runtime.state.rewindCrownWarning != nil)
+        try await g.receive(15, settings.encoded)
+        let writes = try await g.messages(on: 15).filter { $0.type == 5 }
+        let change = try #require(writes.first)
+        #expect(try change.object()["cmd"] as? String == "wakeup_config")
+        #expect(try change.object().nested("payload")?.nested("data")?.integer("crown_switch") == 6)
+
+        let confirmed = Message(
+            type: 4, text: #"{"generalSettings":{"wakeupConfig":{"headupSwitch":1,"headupDegree":20,"crownSwitch":6}}}"#)
+        try await g.receive(15, confirmed.encoded)
+        #expect(await g.runtime.state.pendingChange == nil)
+        #expect(await g.runtime.state.rewindCrownWarning != nil)
+        #expect(await g.runtime.state.lifeLog.pending == nil)
+        #expect(await speech.service.calls.isEmpty)
+        try await g.receive(15, Message.command(21, "life_log_switch", value: 1).encoded)
+        #expect(await g.runtime.state.rewindCrownWarning == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aFailedRewindClearsTheTranscriptAndPublishesADismissibleError() async throws {
+        let g = try await setup()
+        try await g.receive(29, wire.packet(0, [1], end: true).encoded)
+        let job = try #require(await g.completionChanges().began.first)
+        let clip = try await speech.service.call(0)
+        await clip.emit(.ready)
+        await clip.emit(.dictation(round: "1", text: "Hello", final: false))
+        var updates = await g.runtime.updates().makeAsyncIterator()
+        let active = try #require(await updates.next()?.rewind)
+        #expect(active.phase == .transcribing)
+        #expect(active.text == "Hello")
+
+        await g.runtime.handle(.completionExpired(job))
+        let failed = try #require(await updates.next()?.rewind)
+        #expect(failed.phase == .idle)
+        #expect(failed.text.isEmpty)
+        #expect(failed.issue != nil)
+        await g.runtime.dismissRewindIssue()
+        #expect(await updates.next()?.rewind == RewindState())
+    }
+
     @Test func previouslyCapturedSlicesRequireSignInAndAreNotSharedWithTheLiveAssistant() async throws {
         let g = try await setup(signedIn: false)
         try await g.receive(29, wire.packet(0, [0], id: "declined").encoded)
         #expect(await g.runtime.state.rewind.phase == .idle)
+        #expect(await g.runtime.state.rewind.issue != nil)
         #expect(await speech.service.calls.isEmpty)
         await g.runtime.configureSpeechFixture(history: speech.folder)
         try await g.receive(13, speech.solo.encoded)

@@ -7,6 +7,15 @@ public struct RewindState: Equatable, Sendable {
     public internal(set) var issue: String?
 }
 
+extension GlassesState {
+    public var rewindCrownWarning: String? {
+        guard info.supportsRewind, info.lifeLog == false,
+            pendingChange == .crownWake(6) || info.crownWake == 6
+        else { return nil }
+        return "Turn on Life Log in Apps to use Live Rewind."
+    }
+}
+
 /// A request transcribes previously captured audio, so it never owns or shares a live microphone.
 final class RewindSession {
     let token = UUID()
@@ -29,6 +38,11 @@ final class RewindSession {
 
 extension GlassesRuntime {
     public func stopRewind() { endRewind(.unavailable) }
+
+    public func dismissRewindIssue() {
+        state.rewind.issue = nil
+        publish()
+    }
 
     func receiveRewind(_ message: Message, on link: Link) throws {
         if message.type == 4 {

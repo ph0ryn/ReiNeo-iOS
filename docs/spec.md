@@ -10,7 +10,7 @@ ReiNeo は RayNeo iO 用の iPhone アプリである。グラスの登録、各
 | --- | --- |
 | Glasses（グラス） | ペアリングと再接続、接続状態・電池残量・充電状態・実行中の機能の確認、ダッシュボードの編集、ストレージとログの管理 |
 | Apps（アプリ） | グラスのアプリを設定・操作する。保存した録音、原稿、徒歩ルートを開く。グラスに表示するアプリを選ぶ |
-| Settings（設定） | AI Assistant と Live Rewind の状態を確認し、会話履歴を開く。共有する予定を選ぶ。音声言語、明るさや表示位置、クラウン、通知、アカウント、[Mac 連携](#開発用の-mac-連携)を設定する |
+| Settings（設定） | AI Assistant の状態を確認し、会話履歴を開く。共有する予定を選ぶ。音声言語、明るさや表示位置、クラウン、通知、アカウント、[Mac 連携](#開発用の-mac-連携)を設定する |
 
 背景は無地とし、タブバーやツールバー、シートの操作部分に [Liquid Glass](https://developer.apple.com/design/human-interface-guidelines/materials) を使う。グラスの画像や画面プレビューは表示しない。
 
@@ -60,7 +60,7 @@ ReiNeo は RayNeo iO 用の iPhone アプリである。グラスの登録、各
 
 ### Apps と機能の候補
 
-「Apps」にはグラスのアプリだけを表示する。「AI Assistant」「Live Rewind」「History」「Schedule」は未接続でも「Settings」の一覧と検索結果から開ける。「Glasses」の「In Progress」では実行状況を確認できる。
+「Apps」にはグラスのアプリだけを表示する。「AI Assistant」「History」「Schedule」は未接続でも「Settings」の一覧と検索結果から開ける。「Glasses」の「In Progress」では実行状況を確認できる。
 
 グラスが未接続でも標準の10本を表示し、アプリ名やアイコンをタップすると詳細を開く。「Start」「Record」などグラスが必要な操作はグレーで表示し、押せないようにする。翻訳の言語選択、録音の再生、原稿や徒歩ルートの編集はそのまま使える。
 
@@ -210,7 +210,11 @@ iPhone がロック中でも、質問の聞き取りが終わったときに、�
 
 「Conversation Assist」では、会話の言語と回答の表示時間を選ぶ。翻訳や字幕と同時に使えない場合、切り替えを取り消すと元の機能が続く。再接続後も、利用者が止めた聞き取りを勝手に再開しない。
 
-「Live Rewind」をグラスで起動すると、グラスが保持していた区間の音声だけを RayNeo に送って文字にする。聞き取り中の別の機能があっても、その入力は使わない。対応機種ではクラウンへの割り当ても選べる。
+対応機種では「Settings」→「Crown & Gestures」→「Crown Wake」で「Live Rewind」を選べる。「Settings」で「Live Rewind」を検索すると「Crown & Gestures」が表示される。Life Log がオフでも割り当ては保存できる。その場合は「Apps」で Life Log をオンにするよう案内する。
+
+Life Log が音声を記録している間に、グラスの画面が消えた状態でクラウンを回すと、直前の会話を最大 15 秒分読み返せる。Live Rewind はグラスが保持していた区間の音声だけを RayNeo に送って文字にする。聞き取り中の別の機能の入力は使わず、結果は「History」に保存しない。
+
+実行中は「Glasses」の「In Progress」に処理状況と認識中のテキストを表示する。「Stop Live Rewind」で処理を中止できる。エラーは処理が終わった後も「Glasses」に表示し、「Dismiss」で閉じられる。
 
 ### Muse
 

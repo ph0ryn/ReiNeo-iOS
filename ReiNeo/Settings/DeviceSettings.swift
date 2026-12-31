@@ -98,7 +98,7 @@ struct MotionView: View {
                 }
             }
             if let enabled = info.raiseToWake, let angle = info.wakeAngle, let wake = info.crownWake {
-                Section("Wake Display") {
+                Section {
                     SettingToggle("Raise to Wake", value: enabled, change: DeviceChange.raiseToWake)
                     if enabled {
                         Stepper(
@@ -112,6 +112,21 @@ struct MotionView: View {
                         "Crown Wake", current: wake,
                         options: Self.wake.keys.filter { $0 != 6 || info.supportsRewind }.sorted(),
                         names: Self.wake, change: DeviceChange.crownWake)
+                    if let warning = model.state.rewindCrownWarning {
+                        Label {
+                            Text(warning).font(.callout)
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        }
+                    }
+                } header: {
+                    Text("Wake Display")
+                } footer: {
+                    if wake == 6, info.supportsRewind {
+                        Text(
+                            "With the display off, turn the crown to read up to 15 seconds of speech captured by Life Log. Audio goes to RayNeo even when iPhone is locked. The text isn’t saved in History."
+                        )
+                    }
                 }
             }
             if let gestures = info.headGestures {

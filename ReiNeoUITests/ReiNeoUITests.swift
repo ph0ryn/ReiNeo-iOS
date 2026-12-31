@@ -144,14 +144,23 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["RayNeo Account"].waitForExistence(timeout: 4))
     }
 
-    func testLiveRewindIsSeparateFromLiveMicrophoneAccess() {
+    func testLiveRewindSearchFindsCrownSettingsWithoutASeparateRow() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
-        app.openSetting("live-rewind")
-        XCTAssertTrue(app.navigationBars["Live Rewind"].waitForExistence(timeout: 3))
-        XCTAssertFalse(app.switches.firstMatch.exists)
-        XCTAssertTrue(app.buttons["Sign In to RayNeo"].exists)
+        app.tabBars.buttons["Settings"].tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 3))
+        let history = app.buttons["history"]
+        XCTAssertTrue(history.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["live-rewind"].exists)
+        search.tap()
+        search.typeText("Live Rewind")
+        XCTAssertTrue(history.wait(for: \.exists, toEqual: false, timeout: 3))
+        let crown = app.buttons["motion"]
+        XCTAssertTrue(crown.waitForExistence(timeout: 3))
+        XCTAssertFalse(crown.isEnabled)
+        XCTAssertFalse(app.buttons["live-rewind"].exists)
     }
 
     func testConversationAssistOptionsAreAvailableOfflineWithoutStartingAudio() {

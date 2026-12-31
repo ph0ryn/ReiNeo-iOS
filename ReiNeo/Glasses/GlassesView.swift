@@ -1,6 +1,17 @@
 import ReiNeoKit
 import SwiftUI
 
+private extension RewindState.Phase {
+    var activity: String? {
+        switch self {
+        case .idle: nil
+        case .receiving: "Receiving audio"
+        case .connecting: "Connecting…"
+        case .transcribing: "Transcribing"
+        }
+    }
+}
+
 struct GlassesView: View {
     @Environment(GlassesModel.self) private var model
 
@@ -16,8 +27,9 @@ struct GlassesView: View {
             }
             let running = model.runningApps
             let assistant = model.state.speech.assistant
-            let rewind = model.state.rewind.phase
-            if !running.isEmpty || assistant != nil || rewind != .idle {
+            let rewind = model.state.rewind
+            let rewindActivity = rewind.phase.activity
+            if !running.isEmpty || assistant != nil || rewindActivity != nil {
                 Section("In Progress") {
                     ForEach(running) { app in
                         LabeledContent {
@@ -33,13 +45,31 @@ struct GlassesView: View {
                             RowLabel("AI Assistant", "sparkles", .purple)
                         }
                     }
-                    if rewind != .idle {
-                        LabeledContent {
-                            Text(rewind.title)
-                        } label: {
-                            RowLabel("Live Rewind", "gobackward", .teal)
+                    if let rewindActivity {
+                        let label = RowLabel("Live Rewind", "gobackward", .teal)
+                        let value = Text(rewindActivity)
+                        ViewThatFits(in: .horizontal) {
+                            LabeledContent { value } label: { label }
+                            VStack(alignment: .leading) {
+                                label
+                                value.foregroundStyle(.secondary)
+                            }
+                        }
+                        if !rewind.text.isEmpty { Text(rewind.text).textSelection(.enabled) }
+                        Button("Stop Live Rewind", role: .destructive) {
+                            Task { await model.runtime.stopRewind() }
                         }
                     }
+                }
+            }
+            if let issue = rewind.issue {
+                Section("Live Rewind") {
+                    Label {
+                        Text(issue).font(.callout)
+                    } icon: {
+                        Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+                    }
+                    Button("Dismiss") { Task { await model.runtime.dismissRewindIssue() } }
                 }
             }
             if model.connected { SpeechIssue() }
