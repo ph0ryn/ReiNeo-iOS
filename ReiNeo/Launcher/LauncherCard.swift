@@ -174,16 +174,9 @@ struct LauncherCard: View {
                     action("Refresh", "arrow.clockwise") { Task { await model.runtime.refresh() } }
                         .disabled(!model.canEdit)
                 }
-            case .muse:
-                if state.muse.voice != .idle {
-                    action("Cancel", "mic.slash", label: "Cancel Muse Voice Input") {
-                        Task { await model.runtime.stopMuseVoice() }
-                    }
-                } else {
-                    action("Refresh", "arrow.clockwise") {
-                        Task { await model.runtime.refreshMuse() }
-                    }
-                    .disabled(!model.info.supportsMuse || state.muse.pending != nil)
+            case .muse where state.muse.voice != .idle:
+                action("Cancel", "mic.slash", label: "Cancel Muse Voice Input") {
+                    Task { await model.runtime.stopMuseVoice() }
                 }
             default: EmptyView()
             }

@@ -393,10 +393,11 @@ final class ReiNeoUITests: XCTestCase {
             let card = app.buttons["app-open-" + title]
             app.reveal(card)
             XCTAssertTrue(card.isEnabled, title)
+            let action = app.buttons["app-action-" + title]
             switch title {
-            case "Life Log", "Navigation": continue
+            case "Life Log", "Navigation", "Muse":
+                XCTAssertFalse(action.exists, title)
             default:
-                let action = app.buttons["app-action-" + title]
                 XCTAssertTrue(action.exists, title)
                 XCTAssertFalse(action.isEnabled, title)
             }
