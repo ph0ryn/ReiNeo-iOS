@@ -4,10 +4,61 @@ import Testing
 @testable import ReiNeoKit
 
 struct LifeLogRuntimeTests {
+    private let suite = "ReiNeoTests.LifeLog." + UUID().uuidString
     let speech = SpeechRuntimeTests()
     let wake = Message(type: 161)
     let enabled = Message(type: 21, text: #"{"cmd":"life_log_switch","payload":{"mode":1,"value":1}}"#)
     let accepted = Message(type: 21, text: #"{"cmd":"life_log_switch_result","payload":{"value":0}}"#)
+
+    private func makeRuntime() throws -> GlassesRuntime {
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        return GlassesRuntime(voice: speech.service.client, defaults: defaults)
+    }
+
+    private func clean() { UserDefaults.standard.removePersistentDomain(forName: suite) }
+
+    @Test func lastReportedSwitchSurvivesReconnectWithoutSendingOrConfirmingIt() async throws {
+        defer { clean() }
+        let g = try ConnectedGlasses(runtime: makeRuntime())
+        try await g.connect()
+        #expect(await !g.runtime.state.lifeLogSwitchOn)
+        try await g.receive(15, enabled.encoded)
+        await g.runtime.handle(.closed(g.id, "Disconnected"))
+        #expect(await g.runtime.state.info.lifeLog == nil)
+        #expect(await g.runtime.state.lifeLogSwitchOn)
+
+        let next = try ConnectedGlasses(runtime: makeRuntime(), peer: g.peer)
+        try await next.connect()
+        #expect(await next.runtime.state.info.lifeLog == nil)
+        #expect(await next.runtime.state.lifeLogSwitchOn)
+        #expect(try await !next.messages(on: 15).contains { $0.type == 20 })
+        #expect(await next.runtime.state.lifeLogBlocker != nil)
+        await next.runtime.setLifeLog(false, delay: 2)
+        #expect(try await next.messages(on: 15) == [LifeLogWire.change(false, delay: 2)])
+        try await next.receive(15, accepted.encoded)
+        #expect(await next.runtime.state.lifeLogSwitchOn)
+        #expect(try await makeRuntime().state.lifeLogSwitchOn)
+        try await next.receive(15, Message.command(21, "life_log_switch", value: 0).encoded)
+        #expect(await !next.runtime.state.lifeLogSwitchOn)
+        #expect(try await !makeRuntime().state.lifeLogSwitchOn)
+    }
+
+    @Test func unreportedSessionShowsOnWithoutSavingOrBlockingTheNextStart() async throws {
+        defer { clean() }
+        let g = try await speech.setup(runtime: makeRuntime())
+        try await g.receive(13, wake.encoded)
+        #expect(await g.runtime.state.lifeLog.phase == .connecting)
+        #expect(await g.runtime.state.lifeLogSwitchOn)
+        #expect(await g.runtime.state.info.lifeLog == nil)
+        #expect(try await !makeRuntime().state.lifeLogSwitchOn)
+        await g.runtime.stopLifeLog()
+        #expect(await !g.runtime.state.lifeLogSwitchOn)
+        try await g.receive(13, wake.encoded)
+        #expect(await g.runtime.state.lifeLogSwitchOn)
+        await g.runtime.setLifeLog(false, delay: 2)
+        #expect(await g.runtime.state.lifeLog.phase == .idle)
+        #expect(await g.runtime.state.lifeLog.pending == false)
+    }
 
     private func guideNumber(_ g: ConnectedGlasses) async throws -> UInt16 {
         let guide = try LifeLogWire.guide().encoded
@@ -16,7 +67,8 @@ struct LifeLogRuntimeTests {
     }
 
     @Test func onlyAStartRequestFromTheGlassesBeginsTranscription() async throws {
-        let g = try await speech.setup()
+        defer { clean() }
+        let g = try await speech.setup(runtime: makeRuntime())
         try await g.receive(15, enabled.encoded)
         #expect(await g.runtime.state.info.lifeLog == true)
         #expect(await speech.service.calls.isEmpty)
@@ -29,7 +81,8 @@ struct LifeLogRuntimeTests {
     }
 
     @Test func turningLifeLogOffStopsAudioAndDeclinesStartsBeforeAndAfterConfirmation() async throws {
-        let g = try await speech.setup()
+        defer { clean() }
+        let g = try await speech.setup(runtime: makeRuntime())
         try await g.receive(15, enabled.encoded)
         try await g.receive(13, wake.encoded)
         let log = try await speech.service.call(0)
@@ -62,7 +115,8 @@ struct LifeLogRuntimeTests {
     }
 
     @Test func guideMustBeAcknowledgedAndAcceptanceIsNotAStateReport() async throws {
-        let g = try await speech.setup()
+        defer { clean() }
+        let g = try await speech.setup(runtime: makeRuntime())
         await g.runtime.setLifeLog(true, delay: 4)
         let guide = try await guideNumber(g)
         let wrong = try Frame(number: guide, bus: 6, payload: Data(), isAck: true).encode()
@@ -74,6 +128,7 @@ struct LifeLogRuntimeTests {
         try await g.receive(15, accepted.encoded)
         #expect(await g.runtime.state.info.lifeLog == nil)
         #expect(await g.runtime.state.lifeLog.pending == true)
+        #expect(try await !makeRuntime().state.lifeLogSwitchOn)
         try await g.receive(15, enabled.encoded)
         #expect(await g.runtime.state.info.lifeLog == true)
         #expect(await g.runtime.state.lifeLog.pending == nil)
@@ -81,7 +136,8 @@ struct LifeLogRuntimeTests {
     }
 
     @Test func foldedGlassesRejectTheChangeWithoutSavingIt() async throws {
-        let g = try await speech.setup()
+        defer { clean() }
+        let g = try await speech.setup(runtime: makeRuntime())
         await g.runtime.setLifeLog(true, delay: 2)
         let guide = try await guideNumber(g)
         let ack = try Frame(number: guide, bus: 15, payload: Data(), isAck: true).encode()
@@ -90,11 +146,13 @@ struct LifeLogRuntimeTests {
         #expect(await g.runtime.state.lifeLog.pending == nil)
         #expect(await g.runtime.state.lifeLog.issue?.contains("temples") == true)
         #expect(await g.runtime.state.info.lifeLog == nil)
+        #expect(try await !makeRuntime().state.lifeLogSwitchOn)
     }
 
     @Test func translationTakesTheMicButKeepsTheGlassesSettingAndConfirmedDictation() async throws {
+        defer { clean() }
         defer { try? FileManager.default.removeItem(at: speech.folder) }
-        let g = try await speech.setup()
+        let g = try await speech.setup(runtime: makeRuntime())
         try await g.receive(15, enabled.encoded)
         try await g.receive(13, wake.encoded)
         let log = try await speech.service.call(0)
@@ -208,7 +266,8 @@ struct LifeLogRuntimeTests {
     }
 
     @Test func endingOneSessionDiscardsQueuedAudioAndKeepsTheGlassesSetting() async throws {
-        let g = try await speech.setup()
+        defer { clean() }
+        let g = try await speech.setup(runtime: makeRuntime())
         try await g.receive(15, enabled.encoded)
         try await g.receive(13, wake.encoded)
         let log = try await speech.service.call(0)

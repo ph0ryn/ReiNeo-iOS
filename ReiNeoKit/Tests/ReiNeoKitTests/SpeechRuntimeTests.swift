@@ -205,8 +205,8 @@ struct SpeechRuntimeTests {
         #expect(await g.runtime.state.speech.translation == nil)
     }
 
-    func setup(signedIn: Bool = true) async throws -> ConnectedGlasses {
-        let glasses = ConnectedGlasses(runtime: GlassesRuntime(voice: service.client))
+    func setup(signedIn: Bool = true, runtime: GlassesRuntime? = nil) async throws -> ConnectedGlasses {
+        let glasses = ConnectedGlasses(runtime: runtime ?? GlassesRuntime(voice: service.client))
         if signedIn { await glasses.runtime.configureSpeechFixture(history: folder) }
         try await glasses.connect()
         try await glasses.receive(

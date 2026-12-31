@@ -7,9 +7,15 @@ public struct LifeLogState: Sendable, Equatable {
     public internal(set) var text = ""
     public internal(set) var issue: String?
     public internal(set) var delay = 2
+    var lastReportedEnabled = false
 }
 
 extension GlassesState {
+    /// Display only. A previous connection's report must not block a new session.
+    public var lifeLogSwitchOn: Bool {
+        lifeLog.phase != .idle || (info.lifeLog ?? lifeLog.lastReportedEnabled)
+    }
+
     var lifeLogSwitchedOff: Bool { info.lifeLog == false || lifeLog.pending == false }
 
     public var lifeLogBlocker: String? {
@@ -22,6 +28,8 @@ extension GlassesState {
 }
 
 extension GlassesRuntime {
+    static let lifeLogSwitchKey = "lifeLog.lastReportedEnabled"
+
     func lifeLogIssue(_ reason: String) {
         state.lifeLog.issue = reason
         log(reason)
@@ -89,6 +97,8 @@ extension GlassesRuntime {
         switch body["cmd"] as? String {
         case "life_log_switch":
             guard let enabled = payload.flag("value") else { throw WireError.malformed }
+            defaults.set(enabled, forKey: Self.lifeLogSwitchKey)
+            state.lifeLog.lastReportedEnabled = enabled
             if let pending = state.lifeLog.pending, pending == enabled || payload["mode"] as? Int == 1 {
                 cancelLifeLogChange()
                 if pending != enabled { lifeLogIssue("The switch changed on your glasses.") }

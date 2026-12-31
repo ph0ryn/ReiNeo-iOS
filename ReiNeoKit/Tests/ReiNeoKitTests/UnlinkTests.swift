@@ -148,10 +148,22 @@ struct UnlinkTests {
         #expect(await !next.runtime.state.notificationDisplayEnabled)
     }
 
+    @Test func unlinkClearsTheLastReportedLifeLogSwitch() async throws {
+        defer { clean() }
+        let g = try await glasses()
+        try await g.receive(15, Message.command(21, "life_log_switch", value: 1).encoded)
+        try #require(await g.runtime.state.lifeLogSwitchOn)
+        try await confirmUnlink(g)
+        #expect(await !g.runtime.state.lifeLogSwitchOn)
+        let next = try await glasses()
+        #expect(await !next.runtime.state.lifeLogSwitchOn)
+    }
+
     @Test func timeoutKeepsRegistrationAndRejectsLateRepliesOnTheNextAttempt() async throws {
         defer { clean() }
         let g = try await glasses { Issue.record("Deleted the registration without confirmation") }
         await g.runtime.requestNotificationDisplay(true)
+        try await g.receive(15, Message.command(21, "life_log_switch", value: 1).encoded)
         await g.runtime.confirmSystemAccessory(g.peer.id)
         let start = ContinuousClock.now
         let task = try await beginUnlink(g)
@@ -161,6 +173,7 @@ struct UnlinkTests {
         #expect(ContinuousClock.now - start >= .seconds(2))
         #expect(await g.runtime.state.connection == .disconnected(g.peer.name))
         #expect(await g.runtime.state.notificationDisplayEnabled)
+        #expect(await g.runtime.state.lifeLogSwitchOn)
         #expect(await g.runtime.state.canReconnect)
         #expect(await g.runtime.state.issue?.contains("confirm") == true)
         #expect(await g.runtime.state.systemSetup == .managed)
@@ -298,9 +311,11 @@ struct UnlinkTests {
         let g = try await glasses { throw Keychain.Failure(status: -1) }
         let runtime = g.runtime
         await runtime.requestNotificationDisplay(true)
+        try await g.receive(15, Message.command(21, "life_log_switch", value: 1).encoded)
         await runtime.confirmSystemAccessory(g.peer.id)
         try await confirmUnlink(g)
         #expect(await runtime.state.notificationDisplayEnabled)
+        #expect(await runtime.state.lifeLogSwitchOn)
         #expect(await runtime.state.issue?.contains("Keychain") == true)
         #expect(await runtime.state.unlinkTarget == nil)
         #expect(await runtime.state.systemSetup == .managed)

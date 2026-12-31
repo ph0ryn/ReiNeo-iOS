@@ -16,8 +16,10 @@ struct WakeTests {
     private let support = CapabilityPacket.response("OK", ["small.aisubtitle.segment": "1.4.0.1"])
     private let recall = CapabilityPacket.response("OK", ["small.recall.main": "1.0.0.0"])
 
-    private func begin(signedIn: Bool = true) async throws -> ConnectedGlasses {
-        let g = ConnectedGlasses(runtime: GlassesRuntime(voice: speech.service.client))
+    private func begin(
+        signedIn: Bool = true, defaults: sending UserDefaults = .standard
+    ) async throws -> ConnectedGlasses {
+        let g = ConnectedGlasses(runtime: GlassesRuntime(voice: speech.service.client, defaults: defaults))
         if signedIn { await g.runtime.configureSpeechFixture(history: speech.folder) }
         try await g.open()
         return g
@@ -242,7 +244,9 @@ struct WakeTests {
 
     @Test(arguments: [true, false])
     func turningLifeLogBackOnRequiresAFreshStart(requestBeforeSwitchOff: Bool) async throws {
-        let g = try await begin()
+        let suite = "ReiNeoTests.Wake." + UUID().uuidString
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let g = try await begin(defaults: #require(UserDefaults(suiteName: suite)))
         try await g.authenticate()
         if requestBeforeSwitchOff { try await g.receive(13, Message(type: 161).encoded) }
         try await g.receive(15, Message.command(21, "life_log_switch", value: 0).encoded)

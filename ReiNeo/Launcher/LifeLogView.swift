@@ -101,22 +101,12 @@ struct LifeLogView: View {
     }
 
     private var deviceControls: some View {
-        let canEnable = model.state.lifeLogBlocker == nil
+        let enabled = model.state.lifeLogSwitchOn
         return Section {
-            if let enabled = model.info.lifeLog {
-                Toggle(
-                    "Life Log on Glasses",
-                    isOn: Binding(
-                        get: { enabled }, set: setSwitch)
-                )
-                .disabled(!enabled && !canEnable)
-            } else {
-                LabeledContent("Life Log on Glasses", value: "Not reported")
-                Button("Turn On") { setSwitch(true) }.disabled(!canEnable)
-                Button("Turn Off") { setSwitch(false) }
-            }
+            Toggle("Life Log on Glasses", isOn: Binding(get: { enabled }, set: setSwitch))
+                .disabled(!enabled && model.state.lifeLogBlocker != nil)
             if state.pending != nil { ProgressView("Waiting for glasses…") }
-            if model.info.lifeLog != true {
+            if !enabled {
                 Stepper(value: $delay, in: 1...60) {
                     LabeledContent("Speech Delay", value: "\(delay) s")
                 }
