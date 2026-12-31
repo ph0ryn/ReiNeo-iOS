@@ -4,6 +4,97 @@ import Testing
 @testable import ReiNeoKit
 
 struct MaintenanceTests {
+    private func glassesWithStatus() async throws -> ConnectedGlasses {
+        let g = ConnectedGlasses()
+        try await g.connect()
+        await g.runtime.readMaintenanceInfo()
+        try await g.receive(9, Message(type: 1, object: ["OsVersion": "1.0.8.0"]).encoded)
+        try await g.receive(9, Message(type: 2, object: ["BatteryLevel": 91]).encoded)
+        try await g.receive(9, Message(type: 11, object: ["Result": true]).encoded)
+        try await g.receive(15, Message(type: 98, object: ["fw_version": "1.0.8.0", "hw_model": "A"]).encoded)
+        return g
+    }
+
+    @Test func rereadKeepsValuesButRequiresFreshReplies() async throws {
+        let g = try await glassesWithStatus()
+        let first = await g.runtime.state.maintenance
+        await g.runtime.refresh()
+        #expect(await g.runtime.state.maintenance == first)
+        #expect(try await g.messages(on: 9).map(\.type) == [1, 2, 11])
+
+        await g.runtime.readMaintenanceInfo()
+        await g.runtime.readMaintenanceInfo()
+        #expect(try await g.messages(on: 9).map(\.type) == [1, 2, 11])
+        let reading = await g.runtime.state.maintenance
+        #expect(reading.checking && reading.version == "1.0.8.0" && reading.battery == 91 && reading.idle == true)
+        #expect(reading.hardware == first.hardware)
+        try await g.receive(9, Message(type: 2, object: ["BatteryLevel": 75]).encoded)
+        #expect(await g.runtime.state.maintenance.checking)
+        let version = try Message(type: 1, object: ["OsVersion": "1.0.9.0"])
+        try await g.receive(9, version.encoded)
+        try await g.receive(9, version.encoded)
+        #expect(try await g.messages(on: 15).map(\.type) == [97])
+        #expect(await g.runtime.state.maintenance.checking)
+        try await g.receive(9, Message(type: 11, object: ["Result": false]).encoded)
+        let updated = await g.runtime.state.maintenance
+        #expect(updated.version == "1.0.9.0" && updated.battery == 75 && updated.idle == false)
+        #expect(!updated.checking && updated.hardware == .querying)
+        #expect(updated.busy && updated.profile?.model == "A")
+        await g.runtime.refresh()
+        #expect(await g.runtime.state.maintenance == updated)
+        await g.runtime.readMaintenanceInfo()
+        #expect(try await g.messages(on: 9).isEmpty)
+        let hardware = try Message(type: 98, object: ["fw_version": "1.0.9.0", "hw_model": "B"])
+        try await g.receive(15, hardware.encoded)
+        #expect(try await g.runtime.state.maintenance.hardware == .reported(HardwareProfile(hardware)))
+        #expect(await !g.runtime.state.maintenance.busy)
+    }
+
+    @Test func incompatibleRereadDropsPreviousProfileWithoutProbing() async throws {
+        let g = try await glassesWithStatus()
+        _ = try await g.messages(on: 15)
+        await g.runtime.readMaintenanceInfo()
+        try await g.receive(9, Message(type: 1, object: ["OsVersion": "1.0.7.0"]).encoded)
+        #expect(try await !g.messages(on: 15).contains { $0.type == 97 })
+        let info = await g.runtime.state.maintenance
+        #expect(info.version == "1.0.7.0" && info.hardware == .idle && info.profile == nil)
+    }
+
+    @Test func rereadExpiresOnlyMissingValuesAndAllowsRetry() async throws {
+        let g = try await glassesWithStatus()
+        await g.runtime.readMaintenanceInfo()
+        try await g.receive(9, Message(type: 2, object: ["BatteryLevel": 78]).encoded)
+        await g.runtime.expireMaintenance(g.id)
+        let partial = await g.runtime.state.maintenance
+        #expect(partial.timedOut && !partial.busy)
+        #expect(partial.version == nil && partial.battery == 78 && partial.idle == nil)
+        #expect(partial.profile == nil && partial.hardware == .idle)
+
+        await g.runtime.readMaintenanceInfo()
+        #expect(await !g.runtime.state.maintenance.timedOut)
+        try await g.receive(9, Message(type: 1, object: ["OsVersion": "1.0.8.0"]).encoded)
+        try await g.receive(9, Message(type: 11, object: ["Result": true]).encoded)
+        await g.runtime.expireMaintenance(g.id)
+        let late = await g.runtime.state.maintenance
+        #expect(late.timedOut && late.battery == nil && late.busy)
+        #expect(late.hardware == .querying)
+        await g.runtime.expireHardware(g.id)
+        #expect(await !g.runtime.state.maintenance.busy)
+        #expect(await g.runtime.state.maintenance.hardware == .unreported)
+    }
+
+    @Test func hardwareTimeoutDiscardsPreviousProfileAndIgnoresLateReplies() async throws {
+        let g = try await glassesWithStatus()
+        await g.runtime.readMaintenanceInfo()
+        try await g.receive(9, Message(type: 1, object: ["OsVersion": "1.0.8.0"]).encoded)
+        await g.runtime.expireHardware(g.id)
+        try await g.receive(15, Message(type: 98, object: ["fw_version": "1.0.8.0", "hw_model": "B"]).encoded)
+        let expired = await g.runtime.state.maintenance
+        #expect(expired.checking && expired.hardware == .unreported && expired.profile == nil)
+        await g.runtime.handle(.closed(g.id, "Ended"))
+        #expect(await g.runtime.state.maintenance == MaintenanceInfo())
+    }
+
     @Test func requestHardwareOnlyOnceAfterACompatibleSystemReport() async throws {
         let g = ConnectedGlasses()
         try await g.connect()

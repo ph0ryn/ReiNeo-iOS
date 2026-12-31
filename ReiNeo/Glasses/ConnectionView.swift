@@ -61,6 +61,29 @@ struct ConnectionView: View {
         }
     }
 
+    private var glassesSystem: some View {
+        let details = model.state.maintenance
+        let missing = details.timedOut ? "Not reported" : "—"
+        let hardware = details.hardware == .unreported ? "Not reported" : "—"
+        return Section("Glasses System") {
+            LabeledContent("System", value: details.version ?? missing)
+            LabeledContent("Battery", value: details.battery.map { "\($0)%" } ?? missing)
+            LabeledContent("Activity", value: details.idle.map { $0 ? "Idle" : "Busy" } ?? missing)
+            NavigationLink {
+                HardwareView()
+            } label: {
+                LabeledContent("Hardware Details", value: details.profile == nil ? hardware : "Available")
+            }
+            .disabled(details.profile == nil)
+            .accessibilityIdentifier("hardware-details")
+            Button(details.busy ? "Checking glasses…" : "Read System Status", systemImage: "cpu") {
+                Task { await model.runtime.readMaintenanceInfo() }
+            }
+            .disabled(details.busy)
+            .accessibilityIdentifier("system-status")
+        }
+    }
+
     var body: some View {
         List {
             Section("Bluetooth Low Energy") {
@@ -121,9 +144,7 @@ struct ConnectionView: View {
                     LabeledContent("Acknowledged", value: report.confirmed.formatted())
                     LabeledContent("Pending", value: report.pending.formatted())
                     LabeledContent("Unconfirmed", value: report.unconfirmed.formatted())
-                    if let ms = report.lastMilliseconds {
-                        LabeledContent("Last Round Trip", value: "\(ms) ms")
-                    }
+                    LabeledContent("Last Round Trip", value: report.lastMilliseconds.map { "\($0) ms" } ?? "—")
                 } header: {
                     Text("Message Delivery")
                 } footer: {
@@ -131,50 +152,25 @@ struct ConnectionView: View {
                         "Acknowledgments confirm receipt. Changes are checked separately against the glasses’ reported settings."
                     )
                 }
-                Section {
-                    let details = model.state.maintenance
-                    if let version = details.version { LabeledContent("System", value: version) }
-                    if let power = details.battery { LabeledContent("Battery", value: "\(power)%") }
-                    if let idle = details.idle { LabeledContent("Activity", value: idle ? "Idle" : "Busy") }
-                    if case .reported = details.hardware {
-                        NavigationLink("Hardware Details") { HardwareView() }
-                            .accessibilityIdentifier("hardware-details")
-                    }
-                    if details.checking || details.hardware == .querying {
-                        ProgressView("Checking glasses…")
-                    } else {
-                        Button("Read System Status", systemImage: "cpu") {
-                            Task { await model.runtime.readMaintenanceInfo() }
-                        }
-                        .accessibilityIdentifier("system-status")
-                    }
-                    if details.timedOut { Text("Some details weren’t reported.").foregroundStyle(.secondary) }
-                    if details.hardware == .unreported {
-                        Text("No hardware details reported.").foregroundStyle(.secondary)
-                    }
-                } header: {
-                    Text("Glasses System")
-                }
+                glassesSystem
                 Section("Device") {
-                    if let model = model.info.model { LabeledContent("Model", value: model) }
-                    if let fw = model.info.firmware { LabeledContent("Firmware", value: fw) }
-                    if model.info.chargingCase.reported {
-                        NavigationLink {
-                            ChargingCaseView()
-                        } label: {
-                            LabeledContent("Charging Case", value: model.info.caseFirmware ?? "")
-                        }
-                        .accessibilityIdentifier("charging-case")
+                    LabeledContent("Model", value: model.info.model ?? "—")
+                    LabeledContent("Firmware", value: model.info.firmware ?? "—")
+                    NavigationLink {
+                        ChargingCaseView()
+                    } label: {
+                        LabeledContent("Charging Case", value: model.info.caseFirmware ?? "—")
                     }
-                    if !model.info.capabilities.isEmpty {
-                        NavigationLink("Capabilities") {
-                            List(model.info.capabilities.keys.sorted(), id: \.self) { name in
-                                LabeledContent(name, value: model.info.capabilities[name] ?? "")
-                                    .font(.subheadline)
-                            }
-                            .navigationTitle("Capabilities")
+                    .disabled(!model.info.chargingCase.reported)
+                    .accessibilityIdentifier("charging-case")
+                    NavigationLink("Capabilities") {
+                        List(model.info.capabilities.keys.sorted(), id: \.self) { name in
+                            LabeledContent(name, value: model.info.capabilities[name] ?? "")
+                                .font(.subheadline)
                         }
+                        .navigationTitle("Capabilities")
                     }
+                    .disabled(model.info.capabilities.isEmpty)
                 }
             }
             Section {

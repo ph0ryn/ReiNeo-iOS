@@ -138,7 +138,9 @@ ReiNeo の探索画面では、検索が終わっても検出済みの候補を�
 
 「Connection Details」→「Charging Case」には、ケースから取得できた情報を表示する。残量、充電状態、ふたの開閉、グラスが入っているか、温度、電圧と充電回数を確認できる。過熱・過電圧はケースが記録した過去の事象として扱い、現在の測定値とは別に示す。接続が切れるとこれらの表示を消す。
 
-「Connection Details」で「Read System Status」を押すと、OS 版、電池残量と稼働状態を照会する。追加の応答を受けたときは「Hardware Details」にディスプレイの解像度や音声入出力など、機器が報告した項目を表示する。この操作でカメラやマイクが起動することはない。
+接続中は「Connection Details」の「Glasses System」に「System」「Battery」「Activity」「Hardware Details」の各行と「Read System Status」ボタンを常に表示する。未取得の値は「—」で示す。「Read System Status」を押すと、OS 版、電池残量と稼働状態を照会する。対応するグラスから機器情報が届くと「Hardware Details」を開いて、ディスプレイの解像度や音声入出力などを確認できる。この操作でカメラやマイクが起動することはない。
+
+再照会中は同じボタンに「Checking glasses…」と表示し、もう一度押せないようにする。前回の値は応答が届いた項目から更新し、期限までに応答がなかった項目には「Not reported」と表示する。画面上部の「Refresh」では「Glasses System」を再照会しない。「Last Round Trip」と「Device」の各行も再読込中に消えず、「Charging Case」と「Capabilities」は情報が届くと開ける。
 
 クラウドからログアウトしてもグラスの登録は残る。インターネットに接続できない間も、接続中のグラスの設定を変更したり、保存済みの履歴を読んだりできる。
 

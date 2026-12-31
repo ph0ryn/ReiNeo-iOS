@@ -6,7 +6,7 @@ struct HardwareView: View {
 
     var body: some View {
         Group {
-            if case .reported(let profile) = model.state.maintenance.hardware {
+            if let profile = model.state.maintenance.profile {
                 List {
                     Section {
                         LabeledContent("Model", value: profile.model)
