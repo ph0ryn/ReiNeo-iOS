@@ -14,14 +14,15 @@ struct PairingClientTests {
         await g.input(.status(status))
     }
 
-    @Test func cancelledSetupKeepsTheClientButDoesNotReconnectUntilSelected() async throws {
+    @Test(arguments: [UInt8(0), 0x12])
+    func cancelledSetupKeepsTheClientButDoesNotReconnectUntilSelected(flags: UInt8) async throws {
         let (clients, writes) = AsyncStream<Data>.makeStream()
         let runtime = GlassesRuntime(voice: SpeechService().client,
             savePairingClient: { writes.yield($0) },
             saveRegistration: { _ in Issue.record("Saved an unfinished registration") })
         let initial = ConnectedGlasses(runtime: runtime)
-        let unpaired = fixture.address + [0] + Data(count: 6)
-        await select(initial, status: unpaired)
+        let pairing = fixture.address + [flags] + Data(repeating: flags == 0 ? 0 : 9, count: 6)
+        await select(initial, status: pairing)
         let client = try #require(await runtime.pendingClient)
         await runtime.handle(.closed(initial.id, "Interrupted"))
         #expect(await runtime.registeredPeer == nil)
@@ -29,7 +30,7 @@ struct PairingClientTests {
         #expect(await runtime.state.connection == .unpaired)
 
         let retry = ConnectedGlasses(runtime: runtime, peer: initial.peer)
-        await select(retry, status: unpaired)
+        await select(retry, status: pairing)
         #expect(await runtime.pendingClient == client)
         #expect(await runtime.registeredPeer == nil)
         writes.finish()

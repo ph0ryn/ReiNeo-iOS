@@ -15,6 +15,9 @@ struct PairingHelpButton: View {
                                 "Fold both temples. Hold the crown on top of the right temple for about 5 seconds, until the blue light pulses."
                             )
                             Text(
+                                "If you have a charging case, place the glasses inside. Hold the button on the back for about 5 seconds until the case light pulses blue."
+                            )
+                            Text(
                                 "Turn on Bluetooth, tap Find Nearby Glasses and select your RayNeo iO. Approve the pairing request if prompted."
                             )
                         }

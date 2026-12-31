@@ -21,7 +21,7 @@ struct PairingTests {
         #expect(fields.contains(TLV(0x1b, [confirmed ? 2 : 1])))
     }
 
-    @Test func firstPairingRequiresSelectionAndAnUnboundDevice() throws {
+    @Test func unboundGlassesRequireSelectionToPair() throws {
         let status = try PairingStatus(address + [0] + Data(repeating: 0, count: 6))
         #expect(try status.action(for: nil, selected: true) == .bond)
         #expect(throws: PairingError.selectionRequired) { try status.action(for: nil, selected: false) }
@@ -29,8 +29,26 @@ struct PairingTests {
         #expect(throws: WireError.self) { try PairingStatus(Data(count: 12)) }
     }
 
+    @Test func casePairingModeStartsANewPairOnlyAfterSelection() throws {
+        let previous = Data(repeating: 9, count: 6)
+        let status = try PairingStatus(address + [0x12] + previous + Data(count: 7))
+        #expect(try status.action(for: nil, selected: true) == .bond)
+        #expect(try status.action(for: nil, selected: true, pairingClient: client) == .bond)
+        #expect(throws: PairingError.selectionRequired) {
+            try status.action(for: record(), selected: false)
+        }
+        let other = try PairingStatus(client + [0x12] + previous)
+        #expect(throws: PairingError.differentGlasses) {
+            try other.action(for: record(), selected: true)
+        }
+        let unknown = try PairingStatus(address + [0x11] + previous)
+        #expect(throws: PairingError.unexpectedState) { try unknown.action(for: nil, selected: true) }
+        let reserved = try PairingStatus(address + [0x22] + previous)
+        #expect(throws: PairingError.differentOwner) { try reserved.action(for: nil, selected: true) }
+    }
+
     @Test func neverAdoptsAnotherPhonesRegistration() throws {
-        let existing = try PairingStatus(address + [0x12] + client)
+        let existing = try PairingStatus(address + [2] + client)
         #expect(try existing.action(for: record(), selected: false) == .authenticate)
         #expect(throws: PairingError.differentOwner) { try existing.action(for: nil, selected: true) }
         #expect(throws: PairingError.differentOwner) {

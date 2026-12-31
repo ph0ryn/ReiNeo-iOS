@@ -30,7 +30,7 @@ enum PairingError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .differentOwner:
-            "These glasses are already paired and the registration doesn’t match this iPhone. Unlink them in the original app. If you can’t, contact RayNeo support at service@rayneo.com."
+            "These glasses are already paired. Unlink them in the original app, or select them while the blue pairing light pulses. If you can’t, contact RayNeo support at service@rayneo.com."
         case .differentGlasses: "The connected glasses don’t match your saved pair."
         case .registrationLost: "The glasses are no longer paired. Select them again to pair."
         case .selectionRequired: "Choose the glasses you want to pair."
@@ -46,6 +46,7 @@ struct PairingStatus {
     enum Action { case bond, authenticate }
     let address: Data
     let state: UInt8
+    let allowsNewAccountBind: Bool
     let owner: Data
 
     init(_ data: Data) throws {
@@ -53,6 +54,7 @@ struct PairingStatus {
         address = Data(try status.take(6))
         guard let flags = status.popFirst() else { throw WireError.truncated }
         state = flags & 0x0f
+        allowsNewAccountBind = flags >> 4 == 1
         owner = Data(try status.take(6))
     }
 
@@ -63,6 +65,10 @@ struct PairingStatus {
             guard selected else {
                 throw saved == nil ? PairingError.selectionRequired : PairingError.registrationLost
             }
+            return .bond
+        case 2 where allowsNewAccountBind:
+            // The case can enable pairing while the glasses still report the previous owner.
+            guard selected else { throw PairingError.selectionRequired }
             return .bond
         case 2:
             let client = saved?.client ?? (selected ? pairingClient : nil)

@@ -62,12 +62,14 @@ struct DeviceSessionTests {
         #expect(!session.isReady)
     }
 
-    @Test(arguments: [true, false])
-    func firstPairingWaitsForOwnerReadbackAndRequiredApproval(requiresAuthorization: Bool) throws {
+    @Test(arguments: [true, false], [UInt8(0), 0x12])
+    func firstPairingWaitsForOwnerReadbackAndRequiredApproval(requiresAuthorization: Bool, flags: UInt8) throws {
         let session = DeviceSession(peer: peer, saved: nil, selected: true,
             requiresAuthorization: requiresAuthorization, pairingClient: client)
-        _ = try session.accept(.status(address + [0] + Data(count: 6)))
+        let previous = Data(repeating: flags == 0 ? 0 : 9, count: 6)
+        #expect(try session.accept(.status(address + [flags] + previous)) == [.bond])
         var saved = try #require(session.registration)
+        #expect(saved.client == client)
         #expect(!saved.confirmed)
         _ = try session.accept(.bonded)
         let hello = try session.accept(.subscribed)
@@ -90,6 +92,12 @@ struct DeviceSessionTests {
             var decoder = FrameDecoder()
             let frame = try #require(try decoder.append(data).first?.get())
             #expect(frame.bus == 16 && !frame.needsAck)
+            if action == hello[0] {
+                let info = try #require(try TLV.parse(frame.payload).first)
+                let fields = try TLV.parse(info.value)
+                #expect(fields.contains(TLV(17, client)))
+                #expect(fields.contains(TLV(27, [1])))
+            }
         }
         #expect(session.delivery.pending == 0)
         let proof = try session.accept(.bytes(.ble, confirmation(saved.client)))
