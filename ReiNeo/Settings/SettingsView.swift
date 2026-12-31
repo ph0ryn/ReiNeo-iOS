@@ -17,7 +17,7 @@ private enum SettingsGroup: String, CaseIterable {
     var items: [Setting] {
         switch self {
         case .profile: [.account, .voice]
-        case .features: [.assistant, .history, .schedule]
+        case .features: [.history, .schedule]
         case .glasses: [.display, .motion, .language, .privacy, .notifications]
         case .tools: [.mac]
         }
@@ -27,7 +27,6 @@ private enum SettingsGroup: String, CaseIterable {
 private enum Setting: String {
     case account = "RayNeo Account"
     case voice = "Voice Language"
-    case assistant = "AI Assistant"
     case history = "History"
     case schedule = "Schedule"
     case display = "Display & Brightness"
@@ -40,14 +39,14 @@ private enum Setting: String {
     var keywords: String {
         switch self {
         case .account: "sign in out email password login logout"
-        case .voice: "speech recognition assistant account language"
-        case .assistant: "ask question"
+        case .voice: "speech recognition ai assistant account language"
         case .history: "conversations translations transcript search"
         case .schedule: "calendar events"
         case .display: "auto brightness position distance height auto lock timeout"
-        case .motion: "double tap long press scroll head angle raise to wake live rewind replay recall"
+        case .motion:
+            "double tap long press scroll head angle raise to wake live rewind replay recall ask ai assistant question"
         case .language: "display menu"
-        case .privacy: "privacy assistant LED indicator light brightness wake word wakeword"
+        case .privacy: "privacy ai assistant LED indicator light brightness wake word wakeword"
         case .notifications: "alerts apps sharing ANCS"
         case .mac: "tailscale logs remote control"
         }
@@ -138,10 +137,6 @@ struct SettingsView: View {
                 item, "waveform", .purple, "voice-language",
                 value: model.state.account.voice.map(languageName) ?? "Account"
             ) { VoiceLanguageView() }
-        case .assistant:
-            link(item, "sparkles", .purple, "assistant", value: model.state.speech.assistant?.phase.label) {
-                AssistantView()
-            }
         case .history:
             link(item, "clock.arrow.circlepath", .indigo, "history") { HistoryView() }
         case .schedule:
@@ -290,6 +285,8 @@ struct PrivacyView: View {
                     .pickerStyle(.navigationLink)
                 }
                 NavigationLink("Voice Language") { VoiceLanguageView() }
+            } header: {
+                Text("AI Assistant")
             } footer: {
                 if model.info.voiceWake == nil {
                     Text("These glasses haven’t reported a voice wake setting.")
@@ -301,6 +298,10 @@ struct PrivacyView: View {
                         Text("With Voice Wake on, say “Xiao Lei Xiao Lei” (小雷小雷) in Mandarin to start the assistant.")
                     }
                 }
+                Text("To use the crown, assign Ask AI in Crown & Gestures.")
+                Text(
+                    "When you call the assistant, ReiNeo sends audio to RayNeo until you finish speaking. Earlier audio isn’t included. Questions and answers are saved in History on this iPhone."
+                )
             }
         }
     }

@@ -144,7 +144,7 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["RayNeo Account"].waitForExistence(timeout: 4))
     }
 
-    func testLiveRewindSearchFindsCrownSettingsWithoutASeparateRow() {
+    func testLiveRewindAndAssistantSearchFindDeviceSettingsWithoutSeparateRows() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
@@ -154,6 +154,7 @@ final class ReiNeoUITests: XCTestCase {
         let history = app.buttons["history"]
         XCTAssertTrue(history.waitForExistence(timeout: 3))
         XCTAssertFalse(app.buttons["live-rewind"].exists)
+        XCTAssertFalse(app.buttons["assistant"].exists)
         search.tap()
         search.typeText("Live Rewind")
         XCTAssertTrue(history.wait(for: \.exists, toEqual: false, timeout: 3))
@@ -161,6 +162,22 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertTrue(crown.waitForExistence(timeout: 3))
         XCTAssertFalse(crown.isEnabled)
         XCTAssertFalse(app.buttons["live-rewind"].exists)
+        let microphone = app.buttons["privacy"]
+        XCTAssertFalse(microphone.exists)
+
+        search.buttons.firstMatch.tap()
+        search.typeText("AI Assistant")
+        XCTAssertTrue(microphone.waitForExistence(timeout: 3))
+        XCTAssertTrue(history.wait(for: \.exists, toEqual: false, timeout: 3))
+        XCTAssertFalse(microphone.isEnabled)
+        XCTAssertTrue(crown.exists)
+        XCTAssertTrue(app.buttons["voice-language"].isEnabled)
+        XCTAssertFalse(app.buttons["assistant"].exists)
+
+        search.buttons.firstMatch.tap()
+        search.typeText("Ask AI")
+        XCTAssertTrue(microphone.wait(for: \.exists, toEqual: false, timeout: 3))
+        XCTAssertTrue(crown.exists)
     }
 
     func testConversationAssistOptionsAreAvailableOfflineWithoutStartingAudio() {
@@ -249,11 +266,6 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertFalse(app.buttons["start-translation"].isEnabled)
         app.reveal(app.buttons["Sign In to RayNeo"])
         XCTAssertFalse(app.buttons["History"].exists)
-        app.navigationBars.buttons.firstMatch.tap()
-        app.openSetting("assistant")
-        XCTAssertTrue(app.navigationBars["AI Assistant"].waitForExistence(timeout: 4))
-        XCTAssertFalse(app.switches.firstMatch.exists)
-        XCTAssertTrue(app.buttons["Sign In to RayNeo"].exists)
     }
 
     func testHistoryWorksWithoutAnAccountOrGlasses() {

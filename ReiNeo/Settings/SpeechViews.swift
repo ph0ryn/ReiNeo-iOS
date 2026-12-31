@@ -24,19 +24,6 @@ extension LiveTranslation {
     }
 }
 
-extension LiveAssistant.Phase {
-    var label: String {
-        switch self {
-        case .connecting: "Connecting"
-        case .reconnecting: "Reconnecting"
-        case .listening: "Listening"
-        case .thinking: "Thinking"
-        case .responding: "Answering"
-        case .complete: "Answered"
-        }
-    }
-}
-
 extension GlassesModel {
     fileprivate func speechPreference<Value>(_ key: WritableKeyPath<SpeechPreferences, Value>) -> Binding<Value> {
         Binding(
@@ -271,54 +258,5 @@ struct LiveTranslationPanel: View {
             ).font(.caption).foregroundStyle(.secondary)
             if !compact { buttons }
         }.padding(.vertical, 8)
-    }
-}
-
-struct AssistantView: View {
-    @Environment(GlassesModel.self) private var model
-
-    var body: some View {
-        Form {
-            if let assistant = model.state.speech.assistant {
-                Section {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Label(assistant.phase.label, systemImage: "sparkles")
-                            .font(.headline).foregroundStyle(.purple)
-                        if !assistant.question.isEmpty {
-                            Text(assistant.question).foregroundStyle(.secondary)
-                        }
-                        if !assistant.answer.isEmpty {
-                            Text(assistant.answer).font(.body)
-                        }
-                        Button("Close Assistant", systemImage: "xmark", role: .destructive) {
-                            Task { await model.runtime.stopAssistant() }
-                        }.buttonStyle(.glass)
-                    }.padding(.vertical, 8)
-                } footer: {
-                    if assistant.shared { Text("Closing the assistant keeps the other session running.") }
-                }
-            }
-            SpeechIssue()
-            Section {
-                NavigationLink {
-                    VoiceLanguageView()
-                } label: {
-                    LabeledContent(
-                        "Voice Language", value: model.state.account.voice.map(languageName) ?? "Account")
-                }
-                if model.connected {
-                    NavigationLink("Crown Shortcuts") { MotionView() }
-                }
-            } footer: {
-                Text(
-                    "Use the crown or voice wake on your glasses. During translation the assistant hears only the part after you call it."
-                )
-            }
-            SpeechLinks(
-                details: "When you ask a question, ReiNeo sends live audio to RayNeo until you finish speaking. Questions and answers are saved in History on this iPhone."
-            )
-        }
-        .navigationTitle("AI Assistant")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }

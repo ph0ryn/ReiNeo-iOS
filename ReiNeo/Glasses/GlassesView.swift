@@ -1,6 +1,19 @@
 import ReiNeoKit
 import SwiftUI
 
+private extension LiveAssistant.Phase {
+    var label: String {
+        switch self {
+        case .connecting: "Connecting"
+        case .reconnecting: "Reconnecting"
+        case .listening: "Listening"
+        case .thinking: "Thinking"
+        case .responding: "Answering"
+        case .complete: "Answered"
+        }
+    }
+}
+
 private extension RewindState.Phase {
     var activity: String? {
         switch self {
@@ -38,23 +51,9 @@ struct GlassesView: View {
                             RowLabel(app.name, app.icon, app.color)
                         }
                     }
-                    if let assistant {
-                        LabeledContent {
-                            Text(assistant.phase.label)
-                        } label: {
-                            RowLabel("AI Assistant", "sparkles", .purple)
-                        }
-                    }
+                    if let assistant { assistantActivity(assistant) }
                     if let rewindActivity {
-                        let label = RowLabel("Live Rewind", "gobackward", .teal)
-                        let value = Text(rewindActivity)
-                        ViewThatFits(in: .horizontal) {
-                            LabeledContent { value } label: { label }
-                            VStack(alignment: .leading) {
-                                label
-                                value.foregroundStyle(.secondary)
-                            }
-                        }
+                        activityRow(RowLabel("Live Rewind", "gobackward", .teal), value: rewindActivity)
                         if !rewind.text.isEmpty { Text(rewind.text).textSelection(.enabled) }
                         Button("Stop Live Rewind", role: .destructive) {
                             Task { await model.runtime.stopRewind() }
@@ -103,6 +102,36 @@ struct GlassesView: View {
             }
         }
         .refreshable { if model.connected { await model.runtime.refresh() } }
+    }
+
+    private func activityRow(_ label: RowLabel, value: String) -> some View {
+        ViewThatFits(in: .horizontal) {
+            LabeledContent { Text(value) } label: { label }
+            VStack(alignment: .leading) {
+                label
+                Text(value).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func assistantActivity(_ assistant: LiveAssistant) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            activityRow(RowLabel("AI Assistant", "sparkles", .purple), value: assistant.phase.label)
+            Button("Close Assistant", systemImage: "xmark", role: .destructive) {
+                Task { await model.runtime.stopAssistant() }
+            }
+            .buttonStyle(.glass)
+            if assistant.shared {
+                Text("Closing the assistant keeps the other session running.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if !assistant.question.isEmpty {
+                Text(assistant.question).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            if !assistant.answer.isEmpty {
+                Text(assistant.answer).textSelection(.enabled)
+            }
+        }
     }
 
     private func deviceCard(_ name: String) -> some View {

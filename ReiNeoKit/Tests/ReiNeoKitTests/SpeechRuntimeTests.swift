@@ -412,6 +412,37 @@ struct SpeechRuntimeTests {
         #expect(await runtime.state.speech.assistant == nil)
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func closingTheAssistantClearsTheExchangeAndKeepsTranslationLive() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let g = try await setup()
+        try await g.receive(19, start.encoded)
+        let captions = try await service.call(0)
+        await captions.emit(.ready)
+        try await g.receive(13, wake.encoded)
+        let ai = try await service.call(1)
+        await ai.emit(.ready)
+        var updates = await g.runtime.updates().makeAsyncIterator()
+        await ai.emit(.transcript("How far?", final: true))
+        await ai.emit(.answer("Two miles", final: false))
+        let assistant = try #require(await updates.next()?.speech.assistant)
+        #expect(assistant.shared)
+        #expect(assistant.phase == .responding)
+        #expect(assistant.question == "How far?")
+        #expect(assistant.answer == "Two miles")
+
+        await g.runtime.stopAssistant()
+        let speech = try #require(await updates.next()?.speech)
+        #expect(speech.assistant == nil)
+        #expect(speech.translation?.phase == .live)
+        try await g.receive(19, sample(1))
+        var audio = captions.feed.makeAsyncIterator()
+        #expect(try await audio.next() == Data([1]))
+        await captions.emit(.caption(.init(round: "1", original: "Hi", translation: "はい", final: false)))
+        #expect(await g.runtime.state.speech.translation?.line?.original == "Hi")
+        await g.runtime.stopTranslation()
+    }
+
     @Test func pauseAndDisconnectRevokeFeedsAndLateRepliesCannotChangeLaterSessions() async throws {
         let g = try await setup()
         try await g.receive(19, start.encoded)
