@@ -13,6 +13,10 @@ public enum DeviceChange: Sendable, Equatable {
     public static let doubleTapActions = [0,1,2,3,5,6,7,8,9,11,12,13,14]
     public static let longPressActions = [0,2,3,5,7,8,9,11,12,13,14]
 
+    public static func crownWakeActions(for info: GlassesInfo) -> [Int] {
+        [0, 2, 3, 4, 5] + (info.supportsRewind ? [6] : [])
+    }
+
     enum Issue: LocalizedError {
         case missing, unsupported, changedSchedule
         var errorDescription: String? {
@@ -80,7 +84,7 @@ public enum DeviceChange: Sendable, Equatable {
             if case .raiseToWake(let value) = self { lift = value }
             if case .wakeAngle(let value) = self { angle = value }
             if case .crownWake(let value) = self {
-                guard (0...6).contains(value), value != 6 || info.supportsRewind else { throw Issue.unsupported }
+                guard Self.crownWakeActions(for: info).contains(value) else { throw Issue.unsupported }
                 crown = value
             }
             let data = try Message.json(["headup_switch":lift ? 1 : 0, "headup_degree":angle, "crown_switch":crown])

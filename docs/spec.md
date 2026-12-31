@@ -126,6 +126,8 @@ ReiNeo の探索画面では、検索が終わっても検出済みの候補を�
 
 表示位置、クラウン、起動操作、頭の動き、集中モード、マイクとインジケーターのように複数の値をまとめて送る設定では、変更の直前にグラスから現在値を読み直す。変更しない項目の値を取得できなければ送信を中止する。
 
+「Settings」→「Crown & Gestures」→「Crown Wake」では「Off」「Poker Cards」「Marbles」「Digital Pet」「Gold Miner」を選べる。対応機種では「Live Rewind」も選べる。
+
 「Apps」の「Focus」でグラスの集中モードを切り替えられる。詳細を開くとグラスが報告した予定を確認し、自動切り替え、開始時刻、終了時刻を編集できる。日をまたぐ時刻も設定できる。繰り返しの曜日はそのまま残し、iPhone の集中モードは変更しない。
 
 「Save Schedule」を押すと、グラスから予定を読み直す。編集中に予定が変わった場合は保存を中止する。「Load Updated Schedule」で新しい予定を読み込み、編集し直せる。
@@ -210,7 +212,7 @@ iPhone がロック中でも、質問の聞き取りが終わったときに、�
 
 ### ゲームのランキング
 
-「Crown Wake」で「Marble」を選び、グラスでプレイすると、ランキングの取得に iPhone のインターネット接続を使う。ReiNeo はグラスから `games.rayneo.cn` への通信を自動で中継する。端末認証やプレイ履歴の送信も含まれ、接続のたびに「Allow Until Disconnect」を押す必要はない。
+「Crown Wake」で「Marbles」を選び、グラスでプレイすると、ランキングの取得に iPhone のインターネット接続を使う。ReiNeo はグラスから `games.rayneo.cn` への通信を自動で中継する。端末認証やプレイ履歴の送信も含まれ、接続のたびに「Allow Until Disconnect」を押す必要はない。
 
 ### 会話支援と Live Rewind
 

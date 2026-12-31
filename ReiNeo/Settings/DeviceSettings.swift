@@ -79,7 +79,7 @@ struct MotionView: View {
     ]
 
     private static let wake = [
-        0: "Off", 1: "Gyroscope", 2: "Poke", 3: "Marble", 4: "Pet", 5: "Gold Miner", 6: "Live Rewind",
+        0: "Off", 2: "Poker Cards", 3: "Marbles", 4: "Digital Pet", 5: "Gold Miner", 6: "Live Rewind",
     ]
 
     var body: some View {
@@ -108,10 +108,12 @@ struct MotionView: View {
                             LabeledContent("Head Angle", value: "\(angle)°")
                         }
                     }
-                    actionPicker(
-                        "Crown Wake", current: wake,
-                        options: Self.wake.keys.filter { $0 != 6 || info.supportsRewind }.sorted(),
-                        names: Self.wake, change: DeviceChange.crownWake)
+                    Picker("Crown Wake", selection: Binding(get: { wake }, set: { model.apply(.crownWake($0)) })) {
+                        ForEach(DeviceChange.crownWakeActions(for: info), id: \.self) { key in
+                            if let name = Self.wake[key] { Text(name).tag(key) }
+                        }
+                    }
+                    .pickerStyle(.navigationLink)
                     if let warning = model.state.rewindCrownWarning {
                         Label {
                             Text(warning).font(.callout)
@@ -138,12 +140,12 @@ struct MotionView: View {
     }
 
     private func actionPicker(
-        _ title: String, current: Int, options: [Int], names: [Int: String] = Self.actions,
+        _ title: String, current: Int, options: [Int],
         change: @escaping (Int) -> DeviceChange
     ) -> some View {
         Picker(title, selection: Binding(get: { current }, set: { model.apply(change($0)) })) {
             if !options.contains(current) { Text("Current (\(current))").tag(current) }
-            ForEach(options, id: \.self) { key in Text(names[key] ?? "Action \(key)").tag(key) }
+            ForEach(options, id: \.self) { key in Text(Self.actions[key] ?? "Action \(key)").tag(key) }
         }
         .pickerStyle(.navigationLink)
     }

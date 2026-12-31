@@ -125,6 +125,23 @@ struct GlassesSettingsTests {
         #expect(info.battery == 0)
     }
 
+    @Test func legacyCrownWakeIsPreservedButCannotBeAssignedAgain() throws {
+        var info = GlassesInfo()
+        let current = Message(
+            type: 4, text: #"{"generalSettings":{"wakeupConfig":{"headupSwitch":1,"headupDegree":20,"crownSwitch":1}}}"#
+        )
+        try info.apply(current)
+        #expect(info.crownWake == 1)
+        #expect(DeviceChange.crownWakeActions(for: info) == [0, 2, 3, 4, 5])
+        #expect(throws: DeviceChange.Issue.unsupported) { try DeviceChange.crownWake(1).message(for: info) }
+        let angle = try DeviceChange.wakeAngle(25).message(for: info)
+        #expect(try angle.object().nested("payload")?.nested("data")?.integer("crown_switch") == 1)
+        let cards = try DeviceChange.crownWake(2).message(for: info)
+        #expect(try cards.object().nested("payload")?.nested("data")?.integer("crown_switch") == 2)
+        info.capabilities["small.recall.main"] = "1.0.0.0"
+        #expect(DeviceChange.crownWakeActions(for: info) == [0, 2, 3, 4, 5, 6])
+    }
+
     @Test func writeRequestsKeepSiblingSettingsAndUseTheCorrectEnvelope() throws {
         var info = GlassesInfo()
         #expect(throws: (any Error).self) { try DeviceChange.doubleTap(3).message(for: info) }
