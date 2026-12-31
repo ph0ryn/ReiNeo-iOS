@@ -103,9 +103,6 @@ final class AudioFeed: AsyncSequence, Sendable {
         fileprivate let feed: AudioFeed
         fileprivate var samples: AsyncStream<Sample>.Iterator
         mutating func next() async throws -> Sample? {
-            try await nextSample()
-        }
-        mutating func nextSample() async throws -> Sample? {
             let value = await samples.next()
             return try feed.next(value)
         }

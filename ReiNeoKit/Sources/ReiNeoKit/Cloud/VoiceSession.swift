@@ -151,7 +151,7 @@ struct VoiceSocket: Sendable {
                 tasks.addTask {
                     var index = 0
                     var samples = feed.makeAsyncIterator()
-                    while let sample = try await samples.nextSample() {
+                    while let sample = try await samples.next() {
                         try Task.checkCancellation()
                         guard feed.canRead else { break }
                         index += 1
