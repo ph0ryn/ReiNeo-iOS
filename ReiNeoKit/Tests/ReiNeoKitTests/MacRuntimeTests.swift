@@ -75,18 +75,20 @@ struct MacRuntimeTests {
 
     enum Change: CaseIterable { case revoke, reset, replaceKey, timeout, enqueued }
 
-    @Test(.timeLimit(.minutes(1)), arguments: Change.allCases)
-    func delayedRemoteWriteHasOnlyOneDecision(_ change: Change) async throws {
+    @Test(.timeLimit(.minutes(1)), arguments: Change.allCases, [Link.ble, .mfi])
+    func delayedRemoteWriteHasOnlyOneDecision(_ change: Change, link: Link) async throws {
         let g = ConnectedGlasses()
         try await g.connect()
         let runtime = g.runtime
+        if link == .mfi { await runtime.handle(.accessory(g.id, .connected("fixture"))) }
         let key = Data(0..<32)
         await runtime.applyMac(try RelaySettings(key: key, control: true))
         let generation = await runtime.macGeneration
         async let result = runtime.performRemoteSend(
-            id: UUID(), link: .ble, bytes: Data([1]), expectedGeneration: generation)
+            id: UUID(), link: link, bytes: Data([1]), expectedGeneration: generation)
         for await command in runtime.output {
             guard case .remoteWrite(let pending, _, _) = command else { continue }
+            #expect(pending.link == link)
             switch change {
             case .enqueued:
                 pending.enqueue { .queued }
@@ -104,13 +106,28 @@ struct MacRuntimeTests {
         }
         let reply = await result
         if change == .enqueued {
-            #expect(reply.result == .queued(connection: g.id, link: .ble, bytes: 1))
+            #expect(reply.result == .queued(connection: g.id, link: link, bytes: 1))
         } else {
             guard case .error(.stale, _, nil) = reply.result else {
                 Issue.record("Expected stale, got \(reply)")
                 return
             }
         }
+    }
+
+    @Test func drainingAfterTheLastDroppedPacketRecordsTheGapOnce() async {
+        let relay = MacRelay()
+        let (stream, writer) = AsyncStream<RelayInput>.makeStream()
+        relay.attach(writer)
+        let input = RelayInput.bytes(UUID(), .ble, .received, Data([1]), .now)
+        for _ in 0..<4098 { relay.record(input) }
+        relay.consumed(4096)
+        writer.finish()
+        var gaps: [Int] = []
+        for await item in stream {
+            if case .gap(let count) = item { gaps.append(count) }
+        }
+        #expect(gaps == [2])
     }
 
     @Test func droppingTheRuntimeFinishesItsRecorderAfterAllQueuedEvents() async {

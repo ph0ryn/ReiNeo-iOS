@@ -110,7 +110,10 @@ final class MacRelay {
         recorder = writer
     }
 
-    deinit { recorder?.finish() }
+    deinit {
+        flushGap()
+        recorder?.finish()
+    }
 
     func configure(_ next: RelaySettings?, state: inout MacState) {
         let keyChanged = settings?.key != next?.key
@@ -138,14 +141,21 @@ final class MacRelay {
             }
             queued += 1
         }
-        if dropped != 0 {
-            recorder.yield(.gap(dropped))
-            dropped = 0
-        }
+        flushGap()
         recorder.yield(item)
     }
 
-    func consumed(_ count: Int) { queued = max(0, queued - count) }
+    private func flushGap() {
+        guard dropped > 0 else { return }
+        recorder?.yield(.gap(dropped))
+        dropped = 0
+    }
+
+    func consumed(_ count: Int) {
+        queued = max(0, queued - count)
+        // A saturated burst may end without another event to report its last gap.
+        flushGap()
+    }
 }
 
 extension GlassesRuntime {
