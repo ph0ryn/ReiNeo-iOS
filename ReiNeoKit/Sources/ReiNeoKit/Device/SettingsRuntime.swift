@@ -1,8 +1,12 @@
 import Foundation
 
 extension GlassesRuntime {
-    public func showApps(_ packages: Set<String>) {
+    public func showApps(_ packages: Set<String>, replacing expected: [String]) {
         let installed = state.info.apps
+        guard installed == expected else {
+            report("The app list changed. Reopen Customize to review the new list.")
+            return
+        }
         guard state.connection.ready, !packages.isEmpty, packages.isSubset(of: installed) else {
             report("Choose at least one installed app.")
             return

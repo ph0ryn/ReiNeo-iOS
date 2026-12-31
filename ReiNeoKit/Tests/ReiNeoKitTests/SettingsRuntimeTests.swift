@@ -261,6 +261,24 @@ struct SettingsRuntimeTests {
         #expect(await glasses.runtime.state.pendingChange == .brightness(1, automatic: false))
     }
 
+    @Test func aNewlyInstalledAppInvalidatesTheWholeLauncherSelection() async throws {
+        try await glasses.connect()
+        let runtime = glasses.runtime
+        let original = ["calendar", "todo"]
+        for inventory in [original, original + ["clock"]] {
+            let report = try Message(type: 100, object: [
+                "cmd": "sync_apps", "payload": ["data": ["apps": inventory.map { ["pkgName": $0] }]],
+            ])
+            try await glasses.receive(15, report.encoded)
+        }
+        #expect(await runtime.state.info.apps == original + ["clock"])
+        _ = try await glasses.messages(on: 15)
+        await runtime.showApps(["calendar"], replacing: original)
+        #expect(await runtime.state.issue?.contains("app list changed") == true)
+        #expect(await runtime.state.lastLauncherRequest == nil)
+        #expect(try await glasses.messages(on: 15).isEmpty)
+    }
+
     @Test func launcherVisibilityIsAnExplicitReplacementAndDoesNotChangeInstalledApps() async throws {
         try await glasses.connect()
         let runtime = glasses.runtime
@@ -270,10 +288,10 @@ struct SettingsRuntimeTests {
                 #"{"cmd":"sync_apps","payload":{"data":{"version":2,"action":2,"apps":[{"pkgName":"calendar"},{"pkgName":"todo"}]}}}"#
         )
         try await glasses.receive(15, report.encoded)
-        await runtime.showApps(["calendar"])
+        await runtime.showApps(["calendar"], replacing: ["calendar", "todo"])
         #expect(await runtime.state.info.apps == ["calendar", "todo"])
         #expect(await runtime.state.lastLauncherRequest == ["calendar"])
-        await runtime.showApps(["invalid"])
+        await runtime.showApps(["invalid"], replacing: ["calendar", "todo"])
         #expect(await runtime.state.issue != nil)
         #expect(await runtime.state.lastLauncherRequest == ["calendar"])
         try await glasses.receive(15, report.encoded)
@@ -332,5 +350,12 @@ struct SettingsRuntimeTests {
         await runtime.change(.autoLock(15))
         #expect(await runtime.state.issue != nil)
         #expect(await runtime.state.pendingChange == nil)
+    }
+}
+
+extension GlassesRuntime {
+    /// For tests selecting from the current inventory without opening the editor.
+    func showApps(_ packages: Set<String>) {
+        showApps(packages, replacing: state.info.apps)
     }
 }

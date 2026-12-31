@@ -297,7 +297,7 @@ private struct CustomizeLauncher: View {
                 Button("Apply Selection") {
                     guard canApply else { return }
                     let chosen = selection
-                    Task { await model.runtime.showApps(chosen) }
+                    Task { await model.runtime.showApps(chosen, replacing: packages) }
                     dismiss()
                 }
             }
