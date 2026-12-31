@@ -66,6 +66,47 @@ struct AccessoryMigrationTests {
         #expect(await connections(next).isEmpty)
     }
 
+    @Test func aSuccessfulAuthorizationCanPrecedeTheUpdatedAccessoryList() async throws {
+        defer { clean() }
+        let current = try runtime()
+        let g = ConnectedGlasses(runtime: current, peer: peer)
+        try await g.connect()
+        await current.confirmSystemAccessory(peer.id)
+
+        await current.reconcileSystemAccessories([], finishingAuthorizationFor: peer.id)
+        #expect(await current.state.connection.ready)
+        #expect(await current.state.systemSetup == .managed)
+        #expect(await current.state.issue == nil)
+        #expect(await current.state.hasClassicIdentifier == nil)
+
+        await current.reconcileSystemAccessories([peer.id], withClassicIdentifier: [peer.id])
+        #expect(await current.state.hasClassicIdentifier == true)
+        #expect(await current.state.connection.ready)
+        let next = try runtime()
+        await next.restore(record)
+        #expect(await next.state.systemSetup == .managed)
+    }
+
+    enum Revocation: CaseIterable { case removed, missing, otherPair }
+
+    @Test(arguments: Revocation.allCases)
+    func aFinishingPickerDoesNotMaskRevocation(_ event: Revocation) async throws {
+        defer { clean() }
+        let current = try runtime()
+        let g = ConnectedGlasses(runtime: current, peer: peer)
+        try await g.connect()
+        await current.confirmSystemAccessory(peer.id)
+        await current.reconcileSystemAccessories([], finishingAuthorizationFor: peer.id)
+        switch event {
+        case .removed: await current.systemAccessoryRemoved(peer.id)
+        case .missing: await current.reconcileSystemAccessories([])
+        case .otherPair: await current.reconcileSystemAccessories([], finishingAuthorizationFor: UUID())
+        }
+        #expect(await current.state.systemSetup == .authorizationRequired)
+        #expect(await current.state.connection == .disconnected(peer.name))
+        #expect(await current.registeredPeer == peer.id)
+    }
+
     @Test func aClassicIdentifierBelongsOnlyToTheAuthorizedPairAndDoesNotProveAnMFiLink() async throws {
         defer { clean() }
         let current = try runtime()

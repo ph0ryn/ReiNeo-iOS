@@ -39,7 +39,11 @@ final class GlassesSetup {
         let classic = Set(
             accessories.filter { $0.bluetoothTransportBridgingIdentifier?.isEmpty == false }
                 .compactMap(\.bluetoothIdentifier))
-        Task { await runtime.reconcileSystemAccessories(authorized, withClassicIdentifier: classic) }
+        let finishingID = phase == .finishing ? pendingID : nil
+        Task {
+            await runtime.reconcileSystemAccessories(
+                authorized, withClassicIdentifier: classic, finishingAuthorizationFor: finishingID)
+        }
     }
 
     func activateIfNeeded(_ state: SystemSetup) {
@@ -105,10 +109,10 @@ final class GlassesSetup {
         let name = item.displayName
         setup = Task { [weak self, runtime] in
             defer {
+                if let self, self.session === session { self.reconcileAccess(in: session) }
                 self?.phase = .idle
                 self?.setup = nil
                 self?.pendingID = nil
-                if let self, self.session === session { self.reconcileAccess(in: session) }
             }
             do {
                 if item.state == .authorized {
@@ -291,7 +295,9 @@ final class GlassesSetup {
             default: "unknown"
             }
             log("\(name) state=\(state) hasBluetoothID=\(event.accessory?.bluetoothIdentifier != nil)")
-            if !showing, event.accessory?.state == .authorized { reconcileAccess(in: session) }
+            if event.accessory?.state == .authorized, !showing || event.eventType == .accessoryChanged {
+                reconcileAccess(in: session)
+            }
             guard migration == nil, showing, let item = event.accessory,
                 item.state == .awaitingAuthorization
                     || (item.state == .authorized && event.eventType == .accessoryAdded)

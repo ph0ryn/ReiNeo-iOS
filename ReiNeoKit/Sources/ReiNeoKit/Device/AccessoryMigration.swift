@@ -119,7 +119,8 @@ extension GlassesRuntime {
     }
 
     public func reconcileSystemAccessories(
-        _ authorized: Set<UUID>, withClassicIdentifier classic: Set<UUID> = []
+        _ authorized: Set<UUID>, withClassicIdentifier classic: Set<UUID> = [],
+        finishingAuthorizationFor finishingID: UUID? = nil
     ) {
         guard let registeredPeer else { return }
         if state.systemSetup.requiresSelection {
@@ -139,6 +140,8 @@ extension GlassesRuntime {
         }
         guard state.systemSetup == .managed else { return }
         guard authorized.contains(registeredPeer) else {
+            // finishAuthorization can succeed before the session publishes its updated list.
+            guard finishingID != registeredPeer else { return }
             systemAccessoryRemoved(registeredPeer)
             return
         }
