@@ -352,10 +352,3 @@ struct SettingsRuntimeTests {
         #expect(await runtime.state.pendingChange == nil)
     }
 }
-
-extension GlassesRuntime {
-    /// For tests selecting from the current inventory without opening the editor.
-    func showApps(_ packages: Set<String>) {
-        showApps(packages, replacing: state.info.apps)
-    }
-}

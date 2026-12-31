@@ -70,7 +70,7 @@ struct CompanionAppTests {
         #expect(await glasses.runtime.state.companionApps == state.companionApps)
         try await glasses.receive(15, inventory(["calendar"]))
         #expect(await glasses.runtime.state.companionApps == offline)
-        await glasses.runtime.showApps(["clock"])
+        await glasses.runtime.showApps(["clock"], replacing: ["calendar"])
         #expect(await glasses.runtime.state.lastLauncherRequest == nil)
         #expect(await glasses.runtime.state.issue != nil)
     }
