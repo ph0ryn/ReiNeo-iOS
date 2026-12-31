@@ -324,15 +324,13 @@ struct ToDoTests {
         let item = try #require(await g.runtime.state.toDos.items.first)
         _ = try await g.messages(on: 22)
         let result = Task {
-            await g.runtime.saveToDo(replacing: item, title: "Updated title", important: true, completed: false)
+            await g.runtime.saveToDo(ToDoDraft(item: item), title: "Updated title", important: true)
         }
-        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
-        while await !g.runtime.state.toDos.busy, ContinuousClock.now < deadline { await Task.yield() }
-        #expect(try await g.messages(on: 22).map(\.type) == [15])
+        try await waitForRead(g)
         if conflict {
             try await g.receive(22, report([2]).encoded)
             #expect(try await g.messages(on: 22).isEmpty)
-            #expect(await !result.value)
+            if case .confirmed = await result.value { Issue.record("Confirmed a conflicting device edit") }
         } else {
             try await g.receive(22, report([1, 2]).encoded)
             let packets = try await g.messages(on: 22)
@@ -343,7 +341,7 @@ struct ToDoTests {
             list[0] = saved
             reply["dataList"] = list
             try await g.receive(22, Message(type: 16, object: reply).encoded)
-            #expect(await result.value)
+            if case .unconfirmed = await result.value { Issue.record("Missed a matching readback") }
             #expect(await g.runtime.state.toDos.items.first?.title == "Updated title")
         }
     }

@@ -8,7 +8,7 @@ struct ToDoView: View {
     @State private var selection: Set<Int64> = []
     @State private var deletion: [ToDo] = []
     private var list: ToDoList { model.state.toDos }
-    private var enabled: Bool { model.connected && list.loaded && !list.busy }
+    private var enabled: Bool { model.connected && list.loaded && !list.busy && !model.state.schedule.busy }
     private var completed: [ToDo] { list.items.filter(\.completed) }
 
     var body: some View {
@@ -46,6 +46,10 @@ struct ToDoView: View {
         .navigationTitle("To-Dos")
         .toolbar(selecting ? .hidden : .automatic, for: .tabBar)
         .refreshable { await model.runtime.loadToDos() }
+        .onChange(of: list) {
+            finishSelecting()
+            deletion.removeAll()
+        }
         .task(id: model.connected) {
             if model.connected { await model.runtime.loadToDos() }
         }
@@ -97,6 +101,7 @@ struct ToDoView: View {
                 Task { await model.runtime.deleteToDos(items) }
                 finishSelecting()
             }
+            .disabled(!enabled)
         } message: { items in
             Text(
                 items.prefix(5).map(\.title).joined(separator: "\n")
@@ -120,8 +125,8 @@ struct ToDoView: View {
                                 toggle(item.id)
                             } else {
                                 Task {
-                                    await model.runtime.saveToDo(
-                                        replacing: item, title: item.title,
+                                    _ = await model.runtime.saveToDo(
+                                        ToDoDraft(item: item), title: item.title,
                                         important: item.important, completed: !item.completed)
                                 }
                             }

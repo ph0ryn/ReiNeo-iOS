@@ -16,14 +16,6 @@ extension GlassesRuntime {
         }
     }
 
-    @discardableResult public func saveToDo(
-        replacing original: ToDo, title: String, important: Bool, completed: Bool = false
-    ) async -> Bool {
-        let result = await saveToDo(ToDoDraft(item: original), title: title, important: important, completed: completed)
-        if case .confirmed = result { return true }
-        return false
-    }
-
     public func saveToDo(
         _ input: ToDoDraft, title: String, important: Bool, completed: Bool = false
     ) async -> ToDoSaveResult {
