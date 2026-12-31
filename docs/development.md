@@ -2,7 +2,7 @@
 
 ## ビルドと署名
 
-iOS 26 以降の iPhone に対応する。動作確認には Xcode 27.3 と Swift 6.4 を使った。`ReiNeoKit` は Swift Package Manager のローカルパッケージで、Mac のコマンドラインツールとテストには macOS 26 以降を使う。
+iOS 26 以降の iPhone に対応する。開発環境の例は Xcode 27.3 と Swift 6.4。`ReiNeoKit` は Swift Package Manager のローカルパッケージで、Mac のコマンドラインツールとテストには macOS 26 以降を使う。
 
 1. `ReiNeo.xcodeproj` を Xcode で開く。スキームは `ReiNeo` を選ぶ。
 2. 実機に入れるときは、Xcode に登録した Personal Team の ID を `Config/Local.xcconfig` に設定する。必要に応じて一意の Bundle ID を同じファイルで指定する。既存の登録を使う端末では Bundle ID と署名チームを維持する。変更すると以前のアプリの Keychain 項目を読めなくなる場合がある。
@@ -17,19 +17,22 @@ DEVELOPMENT_TEAM = YOUR_TEAM_ID
 
 ## 自動テスト
 
-リポジトリのルートで実行する。画面テストには未ペアリングで履歴のないテスト専用のシミュレーターを使う。既存の端末を消去する必要はない。
+Mac でリポジトリのルートから [`ReiNeoKit` のテスト](verification.md#自動テスト)とアプリのリリースビルドを実行する。
 
 ```sh
 swift test --package-path ReiNeoKit
 swift test -c release --package-path ReiNeoKit
 xcodebuild -project ReiNeo.xcodeproj -scheme ReiNeo \
-  -destination 'platform=iOS Simulator,name=iPhone 16 Pro' \
-  -parallel-testing-enabled NO test
-xcodebuild -project ReiNeo.xcodeproj -scheme ReiNeo \
-  -configuration Release -destination 'generic/platform=iOS Simulator' build
+  -configuration Release -destination 'generic/platform=iOS' build
 ```
 
-同じ機種の候補が複数ある場合は、`xcrun simctl list devices available` で対象の UUID を確認し、実行先を `platform=iOS Simulator,id=UUID` に変更する。判定基準と実機試験は[検証](verification.md)を参照。
+画面テストには、グラスの登録も ReiNeo の履歴もないテスト用の iPhone を使う。`DEVICE_ID` は Xcode に表示される端末の識別子、`YOUR_TEAM_ID` は[署名に使うチームの ID](#ビルドと署名) に置き換える。
+
+```sh
+xcodebuild -project ReiNeo.xcodeproj -scheme ReiNeo \
+  -destination 'platform=iOS,id=DEVICE_ID' \
+  -parallel-testing-enabled NO DEVELOPMENT_TEAM=YOUR_TEAM_ID test
+```
 
 ## iPhone の初期設定
 
