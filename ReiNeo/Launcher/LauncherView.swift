@@ -68,12 +68,21 @@ struct AppItem: Identifiable {
 }
 
 extension GlassesModel {
-    var apps: [AppItem] { state.companionApps.map(AppItem.init) }
-    var runningApps: [AppItem] { apps.filter { $0.activity(in: state) != nil } }
+    var runningApps: [AppItem] { launcherApps.running }
+
+    fileprivate var launcherApps: (running: [AppItem], remaining: [AppItem]) {
+        var running: [AppItem] = []
+        var remaining: [AppItem] = []
+        for id in state.companionApps {
+            let app = AppItem(id)
+            if app.activity(in: state) != nil { running.append(app) } else { remaining.append(app) }
+        }
+        return (running, remaining)
+    }
 }
 
-enum LauncherSheet: Identifiable {
-    case customize, script, toDo
+enum LauncherSheet: Identifiable, Hashable {
+    case customize([String]), script, toDo
     var id: Self { self }
 }
 
@@ -108,13 +117,13 @@ struct AppsView: View {
                 .disabled(!model.connected)
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Customize", systemImage: "slider.horizontal.3") { sheet = .customize }
+                Button("Customize", systemImage: "slider.horizontal.3") { sheet = .customize(model.info.apps) }
                     .disabled(!model.connected || model.info.apps.isEmpty)
             }
         }
         .sheet(item: $sheet) { destination in
             switch destination {
-            case .customize: CustomizeLauncher(packages: model.info.apps, last: model.state.lastLauncherRequest)
+            case .customize(let packages): CustomizeLauncher(packages: packages, last: model.state.lastLauncherRequest)
             case .script:
                 NavigationStack { ScriptsView(choosing: true) }
                     .presentationDetents([.medium, .large])
@@ -124,9 +133,8 @@ struct AppsView: View {
     }
 
     private func grid(columns: Int) -> some View {
-        let running = model.runningApps
+        let (running, remaining) = model.launcherApps
         let runningIDs = running.map(\.id)
-        let remaining = model.apps.filter { !runningIDs.contains($0.id) }
         return ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 14) {
@@ -142,9 +150,7 @@ struct AppsView: View {
                         }
                         .font(.subheadline)
                     }
-                    if model.state.speech.issue != nil {
-                        SpeechIssue()
-                    }
+                    SpeechIssue()
                     ForEach(running) { app in
                         if app.id.controls(in: model.state) != nil {
                             RunningAppCard(app: app).id(app.id)
@@ -241,8 +247,11 @@ private struct CustomizeLauncher: View {
 
     init(packages: [String], last: [String]?) {
         self.packages = packages
-        _selection = State(initialValue: Set(last ?? packages))
+        _selection = State(initialValue: Set(packages).intersection(last ?? packages))
     }
+
+    private var inventoryChanged: Bool { packages != model.info.apps }
+    private var canApply: Bool { model.connected && !inventoryChanged && !selection.isEmpty }
 
     var body: some View {
         NavigationStack {
@@ -261,18 +270,23 @@ private struct CustomizeLauncher: View {
                 } header: {
                     Text("Show on Glasses")
                 } footer: {
-                    Text(
-                        "Glasses report installed apps, including hidden ones. Applying this selection replaces the entire visible list. Check the result on your glasses."
-                    )
+                    if inventoryChanged {
+                        Text("The app list changed. Reopen Customize to review the new list.")
+                    } else {
+                        Text(
+                            "Glasses report installed apps, including hidden ones. Applying this selection replaces the entire visible list. Check the result on your glasses."
+                        )
+                    }
                 }
             }
+            .disabled(inventoryChanged)
             .navigationTitle("Customize Apps")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Apply", systemImage: "checkmark") { confirm = true }
-                        .disabled(selection.isEmpty || !model.connected || packages != model.info.apps)
+                        .disabled(!canApply)
                 }
             }
             .alert(
@@ -281,6 +295,7 @@ private struct CustomizeLauncher: View {
             ) {
                 Button("Cancel", role: .cancel) {}
                 Button("Apply Selection") {
+                    guard canApply else { return }
                     let chosen = selection
                     Task { await model.runtime.showApps(chosen) }
                     dismiss()

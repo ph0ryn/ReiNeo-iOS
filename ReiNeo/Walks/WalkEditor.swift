@@ -31,6 +31,7 @@ struct WalkEditor: View {
 
     var body: some View {
         WalkMap(points: points, camera: $camera) { point in
+            guard !saving else { return }
             if typing { typing = false } else { append(point) }
         }
         .safeAreaBar(edge: .bottom) {
@@ -53,17 +54,19 @@ struct WalkEditor: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 12)
         }
+        .disabled(saving)
         .navigationTitle(original == nil ? "Draw a Route" : importing ? "Import Route" : "Edit Route")
         .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(unsaved)
+        .navigationBarBackButtonHidden(unsaved || saving)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel", role: .cancel) {
                     if unsaved { discard = true } else { dismiss() }
                 }
+                .disabled(saving)
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Save") { Task { await save() } }
+                Button("Save", action: save)
                     .accessibilityIdentifier("save-walk")
                     .disabled(
                         saving || points.count < 2 || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -88,15 +91,7 @@ struct WalkEditor: View {
                     MKCoordinateRegion(center: point.coordinate, latitudinalMeters: 600, longitudinalMeters: 600))
             }.presentationDetents([.medium, .large])
         }
-        .alert(
-            "Couldn’t Update Route",
-            isPresented: .init(
-                get: { issue != nil }, set: { if !$0 { issue = nil } })
-        ) {
-            Button("OK") {}
-        } message: {
-            Text(issue ?? "")
-        }
+        .routeError("Couldn’t Update Route", message: $issue)
     }
 
     private var hint: String {
@@ -151,15 +146,17 @@ struct WalkEditor: View {
         undone.removeAll()
     }
 
-    private func save() async {
+    private func save() {
         guard !saving else { return }
         saving = true
-        defer { saving = false }
-        do {
-            let route = try WalkingRoute(id: original?.id ?? UUID(), name: name, points: points)
-            try await model.runtime.walks.save(route)
-            saved(route)
-        } catch { issue = error.localizedDescription }
+        Task {
+            defer { saving = false }
+            do {
+                let route = try WalkingRoute(id: original?.id ?? UUID(), name: name, points: points)
+                try await model.runtime.walks.save(route)
+                saved(route)
+            } catch { issue = error.localizedDescription }
+        }
     }
 }
 

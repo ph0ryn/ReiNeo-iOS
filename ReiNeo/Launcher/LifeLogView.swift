@@ -16,8 +16,7 @@ struct LifeLogView: View {
     @Environment(GlassesModel.self) private var model
     @State private var delay = 2
     @State private var day = Date()
-    @State private var entries: [Conversation]?
-    @State private var error: String?
+    private var history = ConversationHistory(kind: .lifeLog)
     private var state: LifeLogState { model.state.lifeLog }
 
     var body: some View {
@@ -55,7 +54,7 @@ struct LifeLogView: View {
                     }
                 }
             }
-            if model.connected, model.info.apps.contains(where: { $0.hasSuffix(".ai_memory") }) {
+            if model.connected, model.info.apps.contains(where: { CompanionApp(package: $0) == .lifeLog }) {
                 deviceControls
             }
             if let issue = state.issue {
@@ -64,10 +63,10 @@ struct LifeLogView: View {
             }
             Section("Journal") {
                 DatePicker("Day", selection: $day, in: ...Date.now, displayedComponents: .date)
-                if let error {
+                if let error = history.error {
                     Text(error).foregroundStyle(.secondary)
-                    Button("Try Again") { Task { await load() } }
-                } else if let entries {
+                    Button("Try Again") { Task { await history.load() } }
+                } else if let entries = history.sessions {
                     let sessions = entries.filter { Calendar.current.isDate($0.startedAt, inSameDayAs: day) }
                     if sessions.isEmpty {
                         ContentUnavailableView(
@@ -91,8 +90,8 @@ struct LifeLogView: View {
             }
         }
         .navigationTitle("Life Log")
-        .task(id: model.state.historyRevision) { await load() }
-        .refreshable { await load() }
+        .task(id: model.state.historyRevision) { await history.load() }
+        .refreshable { await history.load() }
         .onAppear {
             delay = state.delay
             Task { await model.runtime.showLifeLog(true) }
@@ -121,16 +120,5 @@ struct LifeLogView: View {
 
     private func setSwitch(_ value: Bool) {
         Task { await model.runtime.setLifeLog(value, delay: delay) }
-    }
-
-    private func load() async {
-        do {
-            let history = try await model.runtime.conversations()
-            if Task.isCancelled { return }
-            entries = history.filter { $0.kind == .lifeLog }
-            error = nil
-        } catch {
-            if !Task.isCancelled { self.error = error.localizedDescription }
-        }
     }
 }

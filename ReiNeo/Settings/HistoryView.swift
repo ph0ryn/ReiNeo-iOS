@@ -1,16 +1,37 @@
 import ReiNeoKit
 import SwiftUI
 
+struct ConversationHistory: DynamicProperty {
+    @Environment(GlassesModel.self) private var model
+    @State private(set) var sessions: [Conversation]?
+    @State private(set) var error: String?
+    private let kind: Conversation.Kind?
+
+    init(kind: Conversation.Kind? = nil) {
+        self.kind = kind
+    }
+
+    func load() async {
+        do {
+            let next = try await model.runtime.conversations()
+            if Task.isCancelled { return }
+            sessions = if let kind { next.filter { $0.kind == kind } } else { next }
+            error = nil
+        } catch {
+            if !Task.isCancelled { self.error = error.localizedDescription }
+        }
+    }
+}
+
 struct HistoryView: View {
     @Environment(GlassesModel.self) private var model
-    @State private var sessions: [Conversation]?
     @State private var search = ""
-    @State private var error: String?
+    private var history = ConversationHistory()
 
-    private var results: [Conversation] {
+    private func results(in sessions: [Conversation]) -> [Conversation] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return sessions ?? [] }
-        return (sessions ?? []).filter { conversation in
+        guard !query.isEmpty else { return sessions }
+        return sessions.filter { conversation in
             conversation.entries.contains {
                 $0.input.localizedStandardContains(query) || $0.output.localizedStandardContains(query)
             }
@@ -19,22 +40,22 @@ struct HistoryView: View {
 
     var body: some View {
         Group {
-            if let error {
+            if let error = history.error {
                 ContentUnavailableView {
                     Label("History Unavailable", systemImage: "exclamationmark.triangle")
                 } description: {
                     Text(error)
                 } actions: {
-                    Button("Try Again") { Task { await load() } }.buttonStyle(.glass)
+                    Button("Try Again") { Task { await history.load() } }.buttonStyle(.glass)
                 }
-            } else if let sessions {
+            } else if let sessions = history.sessions {
                 if sessions.isEmpty {
                     ContentUnavailableView(
                         "No Conversations", systemImage: "text.bubble",
                         description: Text(
                             "Completed captions, translations and AI answers will appear here on this iPhone."))
                 } else {
-                    let visible = results
+                    let visible = results(in: sessions)
                     List(visible) { session in
                         NavigationLink {
                             ConversationView(session: session)
@@ -51,25 +72,14 @@ struct HistoryView: View {
                     }
                     .overlay { if visible.isEmpty { ContentUnavailableView.search(text: search) } }
                     .searchable(text: $search, prompt: "Search conversations")
-                    .refreshable { await load() }
+                    .refreshable { await history.load() }
                 }
             } else {
                 ProgressView("Opening history…")
             }
         }
         .navigationTitle("History")
-        .task(id: model.state.historyRevision) { await load() }
-    }
-
-    private func load() async {
-        do {
-            let next = try await model.runtime.conversations()
-            if Task.isCancelled { return }
-            sessions = next
-            error = nil
-        } catch {
-            if !Task.isCancelled { self.error = error.localizedDescription }
-        }
+        .task(id: model.state.historyRevision) { await history.load() }
     }
 }
 

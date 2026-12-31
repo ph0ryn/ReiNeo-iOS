@@ -208,20 +208,13 @@ struct VerifiedSettings<Content: View>: View {
     }
 }
 
-struct SettingToggle: View {
-    @Environment(GlassesModel.self) private var model
-    let title: String
-    let value: Bool
-    let change: (Bool) -> DeviceChange
-
-    init(_ title: String, value: Bool, change: @escaping (Bool) -> DeviceChange) {
-        self.title = title
-        self.value = value
-        self.change = change
-    }
-
-    var body: some View {
-        Toggle(title, isOn: Binding(get: { value }, set: { model.apply(change($0)) }))
+extension GlassesModel {
+    func deviceSetting<Value: Equatable>(_ current: Value, _ change: @escaping (Value) -> DeviceChange) -> Binding<Value> {
+        Binding(
+            get: { current },
+            set: { value in
+                if value != current { self.apply(change(value)) }
+            })
     }
 }
 
@@ -240,7 +233,7 @@ struct PrivacyView: View {
         VerifiedSettings("Microphone & Voice Wake") {
             Section {
                 if let value = model.info.microphone {
-                    SettingToggle("Glasses Microphone", value: value, change: DeviceChange.microphone)
+                    Toggle("Glasses Microphone", isOn: model.deviceSetting(value, DeviceChange.microphone))
                 } else {
                     LabeledContent("Microphone", value: "Not reported")
                 }
@@ -252,11 +245,9 @@ struct PrivacyView: View {
             }
             if let auto = model.info.indicatorAutomatic, let level = model.info.indicatorBrightness {
                 Section("Indicator Light") {
-                    SettingToggle("Automatic Brightness", value: auto) { .indicator(level, automatic: $0) }
+                    Toggle("Automatic Brightness", isOn: model.deviceSetting(auto) { .indicator(level, automatic: $0) })
                     Stepper(
-                        value: Binding(
-                            get: { level },
-                            set: { model.apply(.indicator($0, automatic: false)) }),
+                        value: model.deviceSetting(level) { .indicator($0, automatic: false) },
                         in: 1...6
                     ) {
                         LabeledContent("Brightness", value: "\(level) / 6")
@@ -266,18 +257,15 @@ struct PrivacyView: View {
             }
             Section {
                 if let enabled = model.info.assistantEnabled {
-                    SettingToggle("Assistant", value: enabled, change: DeviceChange.assistant)
+                    Toggle("Assistant", isOn: model.deviceSetting(enabled, DeviceChange.assistant))
                 }
                 if let wake = model.info.voiceWake {
-                    SettingToggle("Voice Wake", value: wake, change: DeviceChange.voiceWake)
+                    Toggle("Voice Wake", isOn: model.deviceSetting(wake, DeviceChange.voiceWake))
                 } else {
                     LabeledContent("Voice Wake", value: "Not reported")
                 }
                 if let word = model.info.wakeWord {
-                    Picker(
-                        "Wake Word",
-                        selection: Binding(get: { word }, set: { model.apply(.wakeWord($0)) })
-                    ) {
+                    Picker("Wake Word", selection: model.deviceSetting(word, DeviceChange.wakeWord)) {
                         ForEach(WakeWord.allCases, id: \.self) { word in
                             Text(word.label).tag(word)
                         }

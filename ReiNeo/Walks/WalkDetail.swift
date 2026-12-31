@@ -83,15 +83,7 @@ struct WalkDetail: View {
                 Button("Cancel", role: .cancel) {}
                 Button("Delete", role: .destructive) { Task { await remove() } }
             }
-            .alert(
-                "Couldn’t Delete Route",
-                isPresented: .init(
-                    get: { issue != nil }, set: { if !$0 { issue = nil } })
-            ) {
-                Button("OK") {}
-            } message: {
-                Text(issue ?? "")
-            }
+            .routeError("Couldn’t Delete Route", message: $issue)
     }
 
     @ViewBuilder private var overview: some View {

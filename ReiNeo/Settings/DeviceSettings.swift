@@ -10,7 +10,7 @@ struct DisplayView: View {
         VerifiedSettings("Display & Brightness") {
             Section {
                 if let auto = info.automatic, let level = info.brightness {
-                    SettingToggle("Auto-Brightness", value: auto) { .brightness(level, automatic: $0) }
+                    Toggle("Auto-Brightness", isOn: model.deviceSetting(auto) { .brightness(level, automatic: $0) })
                     VStack(alignment: .leading, spacing: 12) {
                         LabeledContent("Brightness", value: "\(Int(draft ?? Double(level))) / 34")
                             .monospacedDigit()
@@ -44,17 +44,17 @@ struct DisplayView: View {
             }
             if let height = info.height, let distance = info.distance {
                 Section("Display Position") {
-                    Stepper(value: Binding(get: { height }, set: { model.apply(.displayHeight($0)) })) {
+                    Stepper(value: model.deviceSetting(height, DeviceChange.displayHeight)) {
                         LabeledContent("Height", value: "\(height)")
                     }
-                    Stepper(value: Binding(get: { distance }, set: { model.apply(.displayDistance($0)) })) {
+                    Stepper(value: model.deviceSetting(distance, DeviceChange.displayDistance)) {
                         LabeledContent("Distance", value: "\(distance)")
                     }
                 }
             }
             if let seconds = info.autoLock {
                 Section {
-                    Picker("Auto-Lock", selection: Binding(get: { seconds }, set: { model.apply(.autoLock($0)) })) {
+                    Picker("Auto-Lock", selection: model.deviceSetting(seconds, DeviceChange.autoLock)) {
                         ForEach(Set([10, 15, 30, 60, 120, seconds]).sorted(), id: \.self) { value in
                             Text("\(value) seconds").tag(value)
                         }
@@ -86,7 +86,7 @@ struct MotionView: View {
         VerifiedSettings("Crown & Gestures") {
             Section("Crown") {
                 if let natural = info.naturalScroll, let tap = info.doubleTap, let hold = info.longPress {
-                    SettingToggle("Natural Scrolling", value: natural, change: DeviceChange.naturalScroll)
+                    Toggle("Natural Scrolling", isOn: model.deviceSetting(natural, DeviceChange.naturalScroll))
                     actionPicker(
                         "Double Tap", current: tap, options: DeviceChange.doubleTapActions,
                         change: DeviceChange.doubleTap)
@@ -99,21 +99,15 @@ struct MotionView: View {
             }
             if let enabled = info.raiseToWake, let angle = info.wakeAngle, let wake = info.crownWake {
                 Section {
-                    SettingToggle("Raise to Wake", value: enabled, change: DeviceChange.raiseToWake)
+                    Toggle("Raise to Wake", isOn: model.deviceSetting(enabled, DeviceChange.raiseToWake))
                     if enabled {
-                        Stepper(
-                            value: Binding(get: { angle }, set: { model.apply(.wakeAngle($0)) }), in: 0...90,
-                            step: 5
-                        ) {
+                        Stepper(value: model.deviceSetting(angle, DeviceChange.wakeAngle), in: 0...90, step: 5) {
                             LabeledContent("Head Angle", value: "\(angle)°")
                         }
                     }
-                    Picker("Crown Wake", selection: Binding(get: { wake }, set: { model.apply(.crownWake($0)) })) {
-                        ForEach(DeviceChange.crownWakeActions(for: info), id: \.self) { key in
-                            if let name = Self.wake[key] { Text(name).tag(key) }
-                        }
-                    }
-                    .pickerStyle(.navigationLink)
+                    actionPicker(
+                        "Crown Wake", current: wake, options: DeviceChange.crownWakeActions(for: info),
+                        names: Self.wake, change: DeviceChange.crownWake)
                     if let warning = model.state.rewindCrownWarning {
                         Label {
                             Text(warning).font(.callout)
@@ -133,7 +127,7 @@ struct MotionView: View {
             }
             if let gestures = info.headGestures {
                 Section {
-                    SettingToggle("Head Gestures", value: gestures, change: DeviceChange.headGestures)
+                    Toggle("Head Gestures", isOn: model.deviceSetting(gestures, DeviceChange.headGestures))
                 }
             }
         }
@@ -141,11 +135,11 @@ struct MotionView: View {
 
     private func actionPicker(
         _ title: String, current: Int, options: [Int],
-        change: @escaping (Int) -> DeviceChange
+        names: [Int: String] = Self.actions, change: @escaping (Int) -> DeviceChange
     ) -> some View {
-        Picker(title, selection: Binding(get: { current }, set: { model.apply(change($0)) })) {
-            if !options.contains(current) { Text("Current (\(current))").tag(current) }
-            ForEach(options, id: \.self) { key in Text(Self.actions[key] ?? "Action \(key)").tag(key) }
+        Picker(title, selection: model.deviceSetting(current, change)) {
+            if !options.contains(current) { Text("Current (\(current))").tag(current).disabled(true) }
+            ForEach(options, id: \.self) { key in Text(names[key] ?? "Action \(key)").tag(key) }
         }
         .pickerStyle(.navigationLink)
     }

@@ -136,6 +136,7 @@ private struct ScriptEditor: View {
                         .font(.footnote).foregroundStyle(.orange).padding()
                 }
             }
+            .disabled(saving)
             .navigationTitle(script.title.isEmpty ? "New Script" : "Edit Script")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -143,6 +144,7 @@ private struct ScriptEditor: View {
                     Button("Cancel", systemImage: "xmark") {
                         if draft != script { discard = true } else { dismiss() }
                     }
+                    .disabled(saving)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save", systemImage: "checkmark", action: save)
@@ -150,7 +152,7 @@ private struct ScriptEditor: View {
                         .disabled(!draft.valid || draft == script || saving)
                 }
             }
-            .interactiveDismissDisabled(draft != script)
+            .interactiveDismissDisabled(saving || draft != script)
             .alert("Discard Changes?", isPresented: $discard) {
                 Button("Cancel", role: .cancel) {}
                 Button("Discard Changes", role: .destructive) { dismiss() }

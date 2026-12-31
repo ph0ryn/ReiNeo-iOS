@@ -107,15 +107,7 @@ struct WalksView: View {
                 } catch { importIssue = error.localizedDescription }
             }
         }
-        .alert(
-            "Couldn’t Import Route",
-            isPresented: .init(
-                get: { importIssue != nil }, set: { if !$0 { importIssue = nil } })
-        ) {
-            Button("OK") {}
-        } message: {
-            Text(importIssue ?? "")
-        }
+        .routeError("Couldn’t Import Route", message: $importIssue)
     }
 
     private func load() async {
@@ -123,6 +115,21 @@ struct WalksView: View {
             routes = try await model.runtime.walks.list()
             libraryIssue = nil
         } catch { libraryIssue = error.localizedDescription }
+    }
+}
+
+extension View {
+    func routeError(_ title: LocalizedStringKey, message: Binding<String?>) -> some View {
+        alert(
+            title,
+            isPresented: Binding(
+                get: { message.wrappedValue != nil },
+                set: { if !$0 { message.wrappedValue = nil } })
+        ) {
+            Button("OK") {}
+        } message: {
+            if let text = message.wrappedValue { Text(text) }
+        }
     }
 }
 
