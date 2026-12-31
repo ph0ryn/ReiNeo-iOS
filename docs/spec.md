@@ -130,9 +130,11 @@ ReiNeo の探索画面では、検索が終わっても検出済みの候補を�
 
 「Save Schedule」を押すと、グラスから予定を読み直す。編集中に予定が変わった場合は保存を中止する。「Load Updated Schedule」で新しい予定を読み込み、編集し直せる。
 
-「Settings」→「Notifications」で「Enable on Glasses」を押して確認すると、グラスに通知の表示を依頼する。iPhone の共有許可を確認できていないときは、同時に iOS に許可を求める。iOS が確認画面を出さない場合や、後から許可を変更する場合は、iPhone の「設定」→「Bluetooth」でグラスの情報ボタンをタップし、「システム通知を共有」を切り替える。「Disable on Glasses」はグラス上の表示だけをオフにするよう依頼する。
+「Settings」→「Notifications」の「Display Notifications on Glasses」をオンにすると、確認画面で、iPhone のロック中もグラスに通知が表示される場合があることを知らせる。「Enable on Glasses」を選ぶと、グラスに通知の表示を依頼し、iPhone の共有許可を確認できていないときは iOS に許可を求める。キャンセルするか、確認中に接続が切れると、何も送らずに確認画面を閉じる。オフに切り替えると、iPhone の共有許可を変えずにグラスに通知の表示停止をすぐに依頼する。
 
-表示切り替えボタンの下に、iPhone の共有許可（iPhone Permission）と、グラスが報告する iPhone からの通知転送の可否（iPhone Alert Forwarding）を表示する。表示の切り替えを依頼したとき、通知画面を開いたとき、iPhone の設定から戻ったときに両方を再確認する。「Check Availability」でも確認できる。
+スイッチの初期値はオフ。アプリとグラスのどちらで切り替えても、ReiNeo は最後の選択を覚え、再接続時もその値を表示する。接続時に設定を送り直すことはない。グラスの登録を解除するとオフに戻る。
+
+スイッチの下に、iPhone の共有許可（iPhone Permission）と、グラスが報告する iPhone からの通知転送の可否（iPhone Alert Forwarding）を表示する。表示の切り替えを依頼したとき、通知画面を開いたとき、iPhone の設定から戻ったときに両方を再確認する。「Check Availability」でも確認できる。iOS が確認画面を出さない場合や、後から許可を変更する場合は、iPhone の「設定」→「Bluetooth」でグラスの情報ボタンをタップし、「システム通知を共有」を切り替える。
 
 「Send Test to Glasses」は ReiNeo からグラスに直接テスト通知を送る。iPhone の通知転送が使えないときも試せる。グラスから受領の返事があったかを表示し、レンズへの表示は「Test notification」が見えるかで確認する。グラスから装着状態や集中モードによる制限などの報告が届くと、その内容を優先して表示する。
 

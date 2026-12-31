@@ -1,6 +1,7 @@
 import Foundation
 
 extension GlassesRuntime {
+    static let notificationDisplayKey = "notifications.display"
     private static let museNotificationsKey = "muse.notifications"
 
     public func setMuseNotifications(_ enabled: Bool) {
@@ -59,6 +60,11 @@ extension GlassesRuntime {
         publish()
     }
 
+    private func saveNotificationDisplay(_ enabled: Bool) {
+        defaults.set(enabled, forKey: Self.notificationDisplayKey)
+        state.notificationDisplayEnabled = enabled
+    }
+
     public func requestNotificationDisplay(_ enabled: Bool) {
         guard let device, device.isReady else { return }
         do {
@@ -66,6 +72,7 @@ extension GlassesRuntime {
             let message = try channel.requestDisplay(enabled)
             guard send(21, message.encoded) != nil else { return }
             state.notifications = channel
+            saveNotificationDisplay(enabled)
             log("Requested notification display \(enabled ? "on" : "off")")
             if enabled, state.ancs != true { request(.requestANCS(device.id)) }
             checkNotifications()
@@ -93,6 +100,9 @@ extension GlassesRuntime {
 
     func receiveNotification(_ message: Message) throws {
         try state.notifications.accept(message)
+        if message.type == 0x12, let enabled = state.notifications.reportedSwitch {
+            saveNotificationDisplay(enabled)
+        }
         guard state.notifications.pending == nil else { return }
         notificationCheck?.cancel()
         if state.notifications.recheckAfterReply { checkNotificationService() }

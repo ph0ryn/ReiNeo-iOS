@@ -80,7 +80,9 @@ flowchart TB
 
 通知共有の許可は、復元された BLE 接続に古い値が残る場合がある。`ANCSConnection` が別の `CBCentralManager` で同じ識別子のグラスを取得し、[共有許可](https://developer.apple.com/documentation/corebluetooth/cbperipheral/ancsauthorized)を読み直す。起動直後に一時的に `poweredOff` が届いた場合も、最大 10 秒間は `poweredOn` を待つ。
 
-許可済みの場合と、利用者が「Enable on Glasses」を確定した場合に限って、[ANCS を指定](https://developer.apple.com/documentation/corebluetooth/cbconnectperipheraloptionrequiresancs)して[別のローカル接続](https://developer.apple.com/forums/thread/20810)を開く。音声や設定に使う接続は維持し、その接続 ID と一致する許可の変更だけを反映する。元の接続が終わると通知共有用の接続も閉じる。
+許可済みの場合と、利用者が通知表示のスイッチをオンにして確認画面で「Enable on Glasses」を選んだ場合に限って、[ANCS を指定](https://developer.apple.com/documentation/corebluetooth/cbconnectperipheraloptionrequiresancs)して[別のローカル接続](https://developer.apple.com/forums/thread/20810)を開く。音声や設定に使う接続は維持し、その接続 ID と一致する許可の変更だけを反映する。元の接続が終わると通知共有用の接続も閉じる。
+
+通知表示のスイッチは、バス 21 の `0x12`（`notification`）で最後にやり取りした値を示す。アプリからの変更は送信キューに入った時点で保存する。グラスから変更を受け取ったときも値を保存するが、iOS に許可は求めない。グラスでの反映は確認できない。未設定ならオフとし、再接続時に保存値を自動送信しない。
 
 通知転送の可否はバス 21 の照会（`0x14`）への応答（`0x15`）で判定する。許可が後から判明した場合は照会をやり直す。直送テスト（`0x02`）の受領はフレーム番号で照合し、表示状態（`0x03`）は `notificationUID` で照合する。直近のテストに対する表示状態を受け取ったら、後から届く受領通知で上書きしない。
 
@@ -277,6 +279,7 @@ AI は質問の終了、Live Rewind は欠落のない音声の受信から、�
 | --- | --- | --- |
 | グラス用の端末識別子、機器の登録情報、クラウドの認証情報 | Keychain | それぞれ別の項目として更新する |
 | 言語、翻訳と字幕の表示設定 | UserDefaults | 設定の変更時に更新する |
+| 通知表示のスイッチ | UserDefaults | アプリまたはグラスからの変更時に更新し、グラスの登録を削除したときに消す |
 | 翻訳と会話の履歴 | SwiftData | セッション内で確定した区間ごとに保存する |
 | 録音とマーカー | Application Support | 受信した Opus を逐次保存し、終了時に CAF のパケット情報を付ける。中断したファイルは次回の一覧取得時に復元する |
 | 原稿、徒歩経路 | Application Support | 文書ごとに保護された JSON を置き、保存時に置き換える。編集中の地図や案内中の位置は書き込まない |

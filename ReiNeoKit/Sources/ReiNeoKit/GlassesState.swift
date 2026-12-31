@@ -63,6 +63,7 @@ public struct GlassesState: Sendable, Equatable {
     public internal(set) var mac = MacState()
     public internal(set) var glassesLogs: GlassesLogs = .idle
     public internal(set) var notifications = NotificationChannel()
+    public internal(set) var notificationDisplayEnabled = false
     public internal(set) var maintenance = MaintenanceInfo()
     public internal(set) var network = GlassesNetwork()
     public internal(set) var historyRevision = 0

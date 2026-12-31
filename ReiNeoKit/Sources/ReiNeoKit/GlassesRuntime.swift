@@ -116,6 +116,7 @@ public actor GlassesRuntime {
         self.recordings = recordings
         museConnector = muse
         self.cloud = cloud
+        state.notificationDisplayEnabled = defaults.bool(forKey: Self.notificationDisplayKey)
         self.defaults = defaults
         self.voice = voice
     }
@@ -266,6 +267,8 @@ public actor GlassesRuntime {
             return
         }
         registration = nil
+        defaults.removeObject(forKey: Self.notificationDisplayKey)
+        state.notificationDisplayEnabled = false
         let managed = state.systemSetup.hasAuthorizedAccessory
         clearSystemSetup(for: id)
         state.companionApps = CompanionApp.catalog(including: [])

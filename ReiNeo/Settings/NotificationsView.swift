@@ -11,10 +11,18 @@ struct NotificationsView: View {
     var body: some View {
         Form {
             Section {
-                Button("Enable on Glasses") { confirming = true }
-                Button("Disable on Glasses") { Task { await model.runtime.requestNotificationDisplay(false) } }
-            } header: {
-                Text("Display Notifications")
+                Toggle(
+                    "Display Notifications on Glasses",
+                    isOn: Binding(
+                        get: { model.state.notificationDisplayEnabled },
+                        set: { enabled in
+                            if enabled {
+                                confirming = true
+                            } else {
+                                Task { await model.runtime.requestNotificationDisplay(false) }
+                            }
+                        })
+                )
             } footer: {
                 Text("Disabling alerts on your glasses keeps your iPhone sharing permission unchanged.")
             }
@@ -57,6 +65,9 @@ struct NotificationsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task(id: canCheck) {
             if canCheck { await model.runtime.checkNotifications() }
+        }
+        .onChange(of: model.connected) { _, connected in
+            if !connected { confirming = false }
         }
         .alert("Display Notifications on Glasses?", isPresented: $confirming) {
             Button("Cancel", role: .cancel) {}

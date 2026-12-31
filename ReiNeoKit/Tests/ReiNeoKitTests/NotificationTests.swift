@@ -4,6 +4,54 @@ import Testing
 @testable import ReiNeoKit
 
 struct NotificationTests {
+    private let suite = "ReiNeoTests.Notifications." + UUID().uuidString
+
+    private func makeRuntime() throws -> GlassesRuntime {
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        return GlassesRuntime(voice: SpeechService().client, defaults: defaults)
+    }
+
+    private func clean() { UserDefaults.standard.removePersistentDomain(forName: suite) }
+
+    @Test func displayChoiceSurvivesReconnectionWithoutResendingIt() async throws {
+        defer { clean() }
+        let runtime = try makeRuntime()
+        let glasses = ConnectedGlasses(runtime: runtime)
+        try await glasses.connect()
+        #expect(await !runtime.state.notificationDisplayEnabled)
+        #expect(try await glasses.messages(on: 21).isEmpty)
+
+        await runtime.requestNotificationDisplay(true)
+        #expect(await runtime.state.notificationDisplayEnabled)
+        #expect(try await makeRuntime().state.notificationDisplayEnabled)
+        await runtime.handle(.closed(glasses.id, "Disconnected"))
+        await runtime.requestNotificationDisplay(false)
+        #expect(await runtime.state.notificationDisplayEnabled)
+
+        let next = ConnectedGlasses(runtime: runtime, peer: glasses.peer)
+        try await next.connect()
+        #expect(await runtime.state.notificationDisplayEnabled)
+        #expect(try await next.messages(on: 21).isEmpty)
+        await runtime.requestNotificationDisplay(false)
+        #expect(await !runtime.state.notificationDisplayEnabled)
+        #expect(try await !makeRuntime().state.notificationDisplayEnabled)
+    }
+
+    @Test func glassesCanChangeTheSavedDisplayChoiceWithoutAskingForPermission() async throws {
+        defer { clean() }
+        let runtime = try makeRuntime()
+        let glasses = ConnectedGlasses(runtime: runtime)
+        try await glasses.connect()
+        await runtime.handle(.ancs(glasses.id, false))
+        await runtime.checkNotifications()
+        for enabled in [true, false] {
+            try await glasses.receive(21, NotificationChannel.display(enabled).encoded)
+            #expect(await runtime.state.notificationDisplayEnabled == enabled)
+            #expect(try await makeRuntime().state.notificationDisplayEnabled == enabled)
+            #expect(await permissionCommands(runtime).requests.isEmpty)
+        }
+    }
+
     @Test func sharingIsCheckedOnlyAfterAuthentication() async throws {
         let g = ConnectedGlasses()
         try await g.open()
@@ -25,7 +73,8 @@ struct NotificationTests {
     }
 
     @Test func onlyEnablingDisplayAsksIPhoneForMissingSharingPermission() async throws {
-        let glasses = ConnectedGlasses()
+        defer { clean() }
+        let glasses = try ConnectedGlasses(runtime: makeRuntime())
         let runtime = glasses.runtime
         try await glasses.connect()
         await runtime.handle(.ancs(glasses.id, false))
@@ -58,7 +107,8 @@ struct NotificationTests {
     }
 
     @Test func aSharingRequestFailureIsReportedOnlyForTheCurrentConnectionAndKeepsItOpen() async throws {
-        let glasses = ConnectedGlasses()
+        defer { clean() }
+        let glasses = try ConnectedGlasses(runtime: makeRuntime())
         try await glasses.connect()
         let runtime = glasses.runtime
         await runtime.requestNotificationDisplay(true)
@@ -73,7 +123,8 @@ struct NotificationTests {
 
     @Test(arguments: [true, false])
     func changingDisplayRechecksTheServiceWithoutGrantingPermission(_ enabled: Bool) async throws {
-        let glasses = ConnectedGlasses()
+        defer { clean() }
+        let glasses = try ConnectedGlasses(runtime: makeRuntime())
         try await glasses.connect()
         let runtime = glasses.runtime
         await runtime.handle(.ancs(glasses.id, false))
@@ -100,7 +151,8 @@ struct NotificationTests {
 
     @Test(.timeLimit(.minutes(1)))
     func aTimedOutCheckDoesNotLoseTheRefreshRequestedByEnable() async throws {
-        let glasses = ConnectedGlasses()
+        defer { clean() }
+        let glasses = try ConnectedGlasses(runtime: makeRuntime())
         try await glasses.connect()
         let runtime = glasses.runtime
         await runtime.checkNotifications()
@@ -158,7 +210,8 @@ struct NotificationTests {
     }
 
     @Test func anEarlierReplyWithoutAnIDCannotFinishTheCheckAfterEnable() async throws {
-        let glasses = ConnectedGlasses()
+        defer { clean() }
+        let glasses = try ConnectedGlasses(runtime: makeRuntime())
         try await glasses.connect()
         let runtime = glasses.runtime
         await runtime.handle(.ancs(glasses.id, false))
@@ -178,7 +231,8 @@ struct NotificationTests {
     }
 
     @Test func permissionAndAvailabilityBelongToTheCurrentGlassesConnection() async throws {
-        let glasses = ConnectedGlasses()
+        defer { clean() }
+        let glasses = try ConnectedGlasses(runtime: makeRuntime())
         try await glasses.connect()
         let runtime = glasses.runtime
         await runtime.handle(.ancs(glasses.id, false))
