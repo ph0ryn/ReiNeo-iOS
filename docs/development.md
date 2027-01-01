@@ -6,14 +6,26 @@ iOS 26 以降の iPhone に対応する。開発環境の例は Xcode 27.3 と S
 
 1. `ReiNeo.xcodeproj` を Xcode で開く。スキームは `ReiNeo` を選ぶ。
 2. 実機に入れるときは、Xcode に登録した Personal Team の ID を `Config/Local.xcconfig` に設定する。必要に応じて一意の Bundle ID を同じファイルで指定する。既存の登録を使う端末では Bundle ID と署名チームを維持する。変更すると以前のアプリの Keychain 項目を読めなくなる場合がある。
-3. 海外版の音声サービスや現在地の気温を使う場合は、ビルド前にアプリ共通の設定を `ReiNeo/cloud-client.json` に置く。`account`、`api`、`voice` の各項目に `appId` と `appKey` を指定する。Xcode がアプリに同梱するため、アプリ本体から読み取れる。ユーザーのメールアドレス、パスワード、トークンは含めない。同梱しなくてもグラスの登録とオフラインの操作はできる。
+3. RayNeo にサインインする場合は、ビルド前に[クラウド用の設定](#クラウド用の設定)を用意する。設定がなくても、グラスの登録やオフラインの操作はできる。
 4. iPhone でデベロッパモードを有効にして接続し、実行先に選んで Run する。通常の操作に Mac は必要ない。開発用の署名が期限を迎えたら同じ設定で再ビルドする。
 
-`Config/Local.xcconfig` の記入例は次のとおり。このファイルと `ReiNeo/cloud-client.json` は Git の管理対象に含めない。
+`Config/Local.xcconfig` の記入例は次のとおり。このファイルは Git の管理対象に含めない。
 
 ```xcconfig
 DEVELOPMENT_TEAM = YOUR_TEAM_ID
 ```
+
+### クラウド用の設定
+
+リポジトリのルートで [`.env.example`](../.env.example) を `.env` にコピーする。
+
+```sh
+cp -n .env.example .env
+```
+
+地域照会（`ACCOUNT`）、地域別 API（`API`）、音声接続（`VOICE`）のそれぞれに、利用許可のある `APP_ID` と `APP_KEY` を記入する。6 項目をすべて埋めてからビルドする。変更したときはビルドし直す。
+
+`.env` は Git の管理対象外。Xcode がビルド設定として読み取り、6 項目を iPhone アプリの `Info.plist` に書き込む。アプリから値を読み取れるので、個人のメールアドレス、パスワード、トークンは入れない。
 
 ## 自動テスト
 
@@ -37,8 +49,8 @@ xcodebuild -project ReiNeo.xcodeproj -scheme ReiNeo \
 ## iPhone の初期設定
 
 1. 「Glasses」→「Find Nearby Glasses」でグラスを選ぶ。iOS のペアリングが求められたら表示された機器を確認する。登録済みの場合はグラスを開いて「Connection Details」で接続を確認する。
-2. 「Settings」→「RayNeo Account」を開く。クライアント設定が同梱されていない旨の表示がある場合は、[ビルドと署名](#ビルドと署名)の手順で設定を追加してビルドし直す。
-3. メールアドレスとパスワードでログインし、「Voice Language」で認識言語を選ぶ。グラスのマイクをオンにして、使いたい機能を開始する。Life Log を使う場合は「Apps」→「Life Log」で「Life Log on Glasses」をオンにする。iPhone に保存する録音はログインせずに使える。
+2. 「Settings」→「RayNeo Account」を開き、海外版アカウントのメールアドレスとパスワードでログインする。「Voice Language」で認識言語を選ぶ。
+3. グラスのマイクをオンにして、使いたい機能を開始する。Life Log を使う場合は「Apps」→「Life Log」で「Life Log on Glasses」をオンにする。iPhone に保存する録音はログインせずに使える。
 4. 設定変更後はグラスからの読み戻しを待つ。確認できない場合は「Refresh」で状態を取得し直し、意図した値か確認する。
 
 ### ロック中の BLE 自動復元を確認する

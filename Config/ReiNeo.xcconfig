@@ -15,4 +15,5 @@ SUPPORTED_PLATFORMS = iphoneos iphonesimulator
 SUPPORTS_MACCATALYST = NO
 ENABLE_PREVIEWS = YES
 SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor
+#include? "../.env"
 #include? "Local.xcconfig"

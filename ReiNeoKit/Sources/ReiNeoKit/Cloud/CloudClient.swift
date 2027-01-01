@@ -43,8 +43,8 @@ struct APIOrigin: Sendable, Equatable {
     }
 }
 
-struct CloudClient: Sendable, Codable {
-    struct Key: Sendable, Codable {
+struct CloudClient: Sendable {
+    struct Key: Sendable {
         let appId: String
         let appKey: String
     }
@@ -52,18 +52,19 @@ struct CloudClient: Sendable, Codable {
     let api: Key
     let voice: Key
 
-    static func bundled(in bundle: Bundle = .main) throws -> CloudClient? {
-        guard let url = bundle.url(forResource: "cloud-client", withExtension: "json") else { return nil }
-        return try decode(Data(contentsOf: url))
-    }
+    static func bundled(in info: [String: Any]? = Bundle.main.infoDictionary) throws -> Self? {
+        guard let configuration = info?["RayNeoCloudClient"] else { return nil }
+        guard let values = configuration as? [String: String] else { throw CloudError.invalidClient }
+        if values.values.allSatisfy(\.isEmpty) { return nil }
 
-    static func decode(_ data: Data) throws -> CloudClient {
-        guard data.count <= 16384, let keys = try? JSONDecoder().decode(Self.self, from: data),
-            [keys.account, keys.api, keys.voice].allSatisfy({
-                !$0.appId.isEmpty && !$0.appKey.isEmpty && $0.appId.utf8.allSatisfy { (33...126).contains($0) }
-            })
-        else { throw CloudError.invalidClient }
-        return keys
+        func key(_ service: String) throws -> Key {
+            guard let appId = values[service + "AppID"], let appKey = values[service + "AppKey"],
+                !appId.isEmpty, !appKey.isEmpty, appId.utf8.allSatisfy({ (33...126).contains($0) })
+            else { throw CloudError.invalidClient }
+            return Key(appId: appId, appKey: appKey)
+        }
+
+        return try Self(account: key("Account"), api: key("API"), voice: key("Voice"))
     }
 }
 

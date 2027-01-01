@@ -4,6 +4,21 @@
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
+	<key>RayNeoCloudClient</key>
+	<dict>
+		<key>AccountAppID</key>
+		<string>$(RAYNEO_ACCOUNT_APP_ID)</string>
+		<key>AccountAppKey</key>
+		<string>$(RAYNEO_ACCOUNT_APP_KEY)</string>
+		<key>APIAppID</key>
+		<string>$(RAYNEO_API_APP_ID)</string>
+		<key>APIAppKey</key>
+		<string>$(RAYNEO_API_APP_KEY)</string>
+		<key>VoiceAppID</key>
+		<string>$(RAYNEO_VOICE_APP_ID)</string>
+		<key>VoiceAppKey</key>
+		<string>$(RAYNEO_VOICE_APP_KEY)</string>
+	</dict>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Connect to your RayNeo iO glasses to receive controls and audio and send captions and answers.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>

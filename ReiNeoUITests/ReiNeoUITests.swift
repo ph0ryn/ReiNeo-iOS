@@ -370,7 +370,13 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(international).firstMatch.exists)
         XCTAssertFalse(app.buttons["sign-in"].isEnabled)
         XCTAssertFalse(app.buttons["Sign in with Apple"].exists)
-        XCTAssertFalse(app.buttons["Import Client Configuration"].exists)
+        app.textFields["Email"].tap()
+        app.textFields["Email"].typeText("test@example.net")
+        XCTAssertFalse(app.buttons["sign-in"].isEnabled)
+        app.secureTextFields["Password"].tap()
+        app.secureTextFields["Password"].typeText("fixture")
+        let offline = app.staticTexts["This build doesn’t include a RayNeo client. Offline features are still available."]
+        XCTAssertEqual(app.buttons["sign-in"].isEnabled, !offline.exists)
     }
 
     func testAppsRemainVisibleAndOnlyGlassesActionsAreDisabledOffline() {

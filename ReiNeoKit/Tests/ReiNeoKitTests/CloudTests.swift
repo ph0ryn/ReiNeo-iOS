@@ -35,21 +35,63 @@ struct CloudTests {
         voice: .init(appId: "voiceClient", appKey: "voiceKey")
     )
 
-    @Test func clientConfigurationComesFromTheAppBundleAndIsNotRequiredForOfflineBuilds() throws {
-        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".bundle")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let url = root.appending(path: "cloud-client.json")
-        try JSONEncoder().encode(credentials).write(to: url)
-        let bundle = try #require(Bundle(url: root))
-        let client = try #require(try CloudClient.bundled(in: bundle))
+    @Test func bundledClientRequiresAllThreePairs() throws {
+        let values = [
+            "AccountAppID": credentials.account.appId, "AccountAppKey": credentials.account.appKey,
+            "APIAppID": credentials.api.appId, "APIAppKey": credentials.api.appKey,
+            "VoiceAppID": credentials.voice.appId, "VoiceAppKey": credentials.voice.appKey,
+        ]
+        let client = try #require(try CloudClient.bundled(in: ["RayNeoCloudClient": values]))
+        #expect(client.account.appId == credentials.account.appId)
+        #expect(client.account.appKey == credentials.account.appKey)
+        #expect(client.api.appId == credentials.api.appId)
+        #expect(client.api.appKey == credentials.api.appKey)
         #expect(client.voice.appId == credentials.voice.appId)
-        try Data("{}".utf8).write(to: url)
-        #expect(throws: CloudError.invalidClient) { try CloudClient.bundled(in: bundle) }
-        let empty = root.appending(path: "empty.bundle")
-        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: false)
-        let offline = try #require(Bundle(url: empty))
-        #expect(try CloudClient.bundled(in: offline) == nil)
+        #expect(client.voice.appKey == credentials.voice.appKey)
+
+        for key in values.keys {
+            var incomplete = values
+            incomplete[key] = ""
+            #expect(throws: CloudError.invalidClient) {
+                try CloudClient.bundled(in: ["RayNeoCloudClient": incomplete])
+            }
+        }
+        #expect(try CloudClient.bundled(in: ["RayNeoCloudClient": values.mapValues { _ in "" }]) == nil)
+        #expect(try CloudClient.bundled(in: [:]) == nil)
+        #if os(macOS)
+        #expect(try CloudClient.bundled() == nil)
+        #endif
+    }
+
+    @Test func offlineBuildDoesNotReadAnAccountOrSendSignInRequests() async throws {
+        let server = Server()
+        let cloud = RayNeoCloud(client: nil, readAccount: { throw Keychain.Failure(status: -1) }) {
+            try await server.respond(to: $0)
+        }
+        try await cloud.restore()
+        #expect(await !cloud.configured)
+        await #expect(throws: CloudError.notProvisioned) {
+            try await cloud.login(email: "a@example.net", password: "fixture")
+        }
+        #expect(await server.calls.isEmpty)
+    }
+
+    @Test func signInBeforeAccountRestorationKeepsTheSameDeviceForVoice() async throws {
+        let server = Server()
+        let cloud = RayNeoCloud(client: credentials) { try await server.respond(to: $0) }
+        try await cloud.login(email: "a@example.net", password: "fixture")
+        let requests = await server.calls
+        let route = try #require(requests.first { $0.url?.path == "/route/account" })
+        let login = try #require(requests.first { $0.url?.path == "/identify/login" })
+        #expect(route.value(forHTTPHeaderField: "appId") == credentials.account.appId)
+        #expect(login.value(forHTTPHeaderField: "xtcl-app") == credentials.api.appId)
+
+        try await cloud.restore()
+        let voice = try await cloud.prepareVoice(.assistant("en-US"), model: "RayNeo iO", network: nil).request
+        #expect(voice.value(forHTTPHeaderField: "app_id") == credentials.voice.appId)
+        #expect(voice.value(forHTTPHeaderField: "rn-token")?.count == 64)
+        let device = try #require(login.value(forHTTPHeaderField: "deviceId"))
+        #expect(voice.value(forHTTPHeaderField: "deviceId") == device)
     }
 
     @Test func savedAccountRequiresItsRoutedRegion() throws {
@@ -108,9 +150,6 @@ struct CloudTests {
             #expect(throws: CloudError.untrustedOrigin) { try APIOrigin(value) }
         }
         #expect(try APIOrigin("https://xr-api-sg-p.rayneo.com/").base.host == "xr-api-sg-p.rayneo.com")
-        let text =
-            #"{"account":{"appId":"x","appKey":""},"api":{"appId":"x","appKey":"y"},"voice":{"appId":"x","appKey":"y"}}"#
-        #expect(throws: CloudError.invalidClient) { try CloudClient.decode(Data(text.utf8)) }
     }
 
     @Test func loginRoutesEmailAndOnlyTransmitsTheProtocolDigestAtTheSelectedOrigin() async throws {

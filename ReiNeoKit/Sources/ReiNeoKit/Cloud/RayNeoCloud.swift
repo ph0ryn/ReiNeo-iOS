@@ -7,9 +7,9 @@ actor RayNeoCloud {
     private let transport: Transport
     private let vault: Keychain?
     private let readAccount: @Sendable () throws -> CloudAccount?
-    private var client: CloudClient?
+    private let client: Result<CloudClient?, Error>
     private var account: CloudAccount?
-    private var installation = UUID()
+    private var installation: UUID?
     private var generation = UUID()
     private var signingIn = false
     private var refresh: Task<CloudAccount, Error>?
@@ -17,34 +17,45 @@ actor RayNeoCloud {
     private var authorization = UUID()
 
     var email: String? { account?.email }
-    var configured: Bool { client != nil }
+    var configured: Bool {
+        if case .success(.some) = client { return true }
+        return false
+    }
 
     init(vault: Keychain) {
         self.vault = vault
+        client = Result { try CloudClient.bundled() }
         readAccount = { try vault.read(.account, as: CloudAccount.self) }
         transport = RejectRedirects.fetch
     }
 
     init(
-        client: CloudClient, readAccount: @escaping @Sendable () throws -> CloudAccount? = { nil },
+        client: CloudClient?, readAccount: @escaping @Sendable () throws -> CloudAccount? = { nil },
         transport: @escaping Transport
     ) {
-        self.client = client
+        self.client = .success(client)
         self.readAccount = readAccount
         self.transport = transport
         vault = nil
     }
 
-    func restore() throws {
-        if let vault {
-            if let saved = try vault.read(.installation, as: UUID.self) {
-                installation = saved
-            } else {
-                try vault.save(installation, for: .installation)
-            }
-            client = try CloudClient.bundled()
+    private func installationID() throws -> UUID {
+        if let installation { return installation }
+        let id: UUID
+        if let saved = try vault?.read(.installation, as: UUID.self) {
+            id = saved
+        } else {
+            id = UUID()
+            try vault?.save(id, for: .installation)
         }
-        guard client != nil, let saved = try readAccount() else { return }
+        installation = id
+        return id
+    }
+
+    func restore() throws {
+        guard try client.get() != nil else { return }
+        _ = try installationID()
+        guard let saved = try readAccount() else { return }
         _ = try APIOrigin(saved.domain)
         try validateRegion(saved.region)
         guard saved.refreshExpiry > .now else {
@@ -60,9 +71,9 @@ actor RayNeoCloud {
     }
 
     private func signer(region: String) throws -> CloudSigner {
-        guard let client else { throw CloudError.notProvisioned }
+        guard let client = try client.get() else { throw CloudError.notProvisioned }
         try validateRegion(region)
-        return CloudSigner(client, deviceID: installation.compact, region: region)
+        return try CloudSigner(client, deviceID: installationID().compact, region: region)
     }
 
     func login(email input: String, password: String) async throws {
