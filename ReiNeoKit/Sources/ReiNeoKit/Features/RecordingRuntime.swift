@@ -222,8 +222,8 @@ extension GlassesRuntime {
         finishRecording(complete: false)
         recordingIssue(
             phase == .recording
-                ? "No audio arrived for 10 seconds. Check the recorder on your glasses."
-                : "No recording confirmation. Check the recorder on your glasses.")
+                ? "No audio arrived for 10 seconds. Check Voice Memo on your glasses."
+                : "No recording confirmation. Check Voice Memo on your glasses.")
     }
 
     public func pauseRecording() {

@@ -158,7 +158,7 @@ struct LauncherCard: View {
             case .answers:
                 action("Start", "play.fill") { Task { await model.runtime.startAnswers() } }
             case .recordings:
-                action("Record", "record.circle", label: "Start Recording") {
+                action("Start", "record.circle") {
                     Task { await model.runtime.startRecording() }
                 }
             case .teleprompter:

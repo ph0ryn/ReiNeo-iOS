@@ -5,6 +5,12 @@ import Testing
 
 @Suite(.timeLimit(.minutes(1)))
 struct SessionControlsTests {
+    @Test func signInPromptsNameTheSelectedSpeechApp() {
+        let state = GlassesState()
+        #expect(state.translationControls(captionsOnly: false) == .blocked("Sign in to RayNeo to use Translation."))
+        #expect(state.translationControls(captionsOnly: true) == .blocked("Sign in to RayNeo to use Live Captions."))
+    }
+
     @Test(arguments: [false, true])
     func onlyTheActiveModeOffersControlsWhenStartingFromGlasses(captionsOnly: Bool) async throws {
         let fixture = SpeechRuntimeTests()
@@ -18,7 +24,8 @@ struct SessionControlsTests {
         await service.emit(.ready)
         let live = await g.runtime.state
         #expect(live.translationControls(captionsOnly: captionsOnly) == .pauseAndEnd)
-        #expect(live.translationControls(captionsOnly: !captionsOnly).blocker != nil)
+        let reason = captionsOnly ? "End Live Captions to start Translation." : "End Translation to start Live Captions."
+        #expect(live.translationControls(captionsOnly: !captionsOnly) == .busy(reason))
         try await g.receive(19, CaptionWire.control("live", reason: 8).encoded)
         #expect(await g.runtime.state.translationControls(captionsOnly: captionsOnly) == .resumeAndEnd)
         try await g.receive(19, CaptionWire.control("live", reason: 9).encoded)

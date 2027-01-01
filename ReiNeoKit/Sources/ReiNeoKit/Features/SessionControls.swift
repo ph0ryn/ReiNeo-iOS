@@ -28,7 +28,7 @@ extension GlassesState {
         if let live = speech.translation {
             guard live.settings.captionsOnly == captionsOnly else {
                 return .busy(
-                    captionsOnly ? "End translation to start Live Captions." : "End Live Captions to start translation.")
+                    captionsOnly ? "End Translation to start Live Captions." : "End Live Captions to start Translation.")
             }
             switch live.phase {
             case .waitingForGlasses, .unavailable: return .endOnly
@@ -37,7 +37,7 @@ extension GlassesState {
             }
         }
 
-        let title = captionsOnly ? "Live Captions" : "Live Translation"
+        let title = captionsOnly ? "Live Captions" : "Translation"
         guard account.email != nil else { return .blocked("Sign in to RayNeo to use \(title).") }
         guard connection.ready else { return .disconnected }
         if captionsOnly && account.voice == nil { return .blocked("Choose a voice language.") }
@@ -75,7 +75,7 @@ extension GlassesState {
         guard connection.ready else { return .disconnected }
         if info.microphone == false { return .blocked("Turn on the glasses microphone in Settings to record.") }
         guard info.microphone == true, info.apps.contains(where: { $0.split(separator: ".").last == "recorder" }) else {
-            return .blocked("Waiting for the recorder and microphone settings.")
+            return .blocked("Waiting for Voice Memo and microphone settings.")
         }
         return microphoneControls(for: .recording)
     }

@@ -19,10 +19,10 @@ extension NavigationState {
     var conflict: String? {
         guard case .confirming(let code) = phase else { return nil }
         return switch code {
-        case 6: "Recording"
+        case 6: "Voice Memo"
         case 7: "Teleprompter"
         case 8: "Conversation Assist"
-        case 9: "Live Captions or Live Translation"
+        case 9: "Live Captions or Translation"
         case 53: "Office Buddy"
         case 54: "Muse"
         default: "the current activity"

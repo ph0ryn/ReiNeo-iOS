@@ -150,7 +150,7 @@ struct StorageView: View {
 extension LocalStorage.Category {
     fileprivate var title: String {
         switch self {
-        case .recordings: "Recordings"
+        case .recordings: "Voice Memo"
         case .history: "History"
         case .scripts: "Scripts"
         case .walks: "Walking Routes"

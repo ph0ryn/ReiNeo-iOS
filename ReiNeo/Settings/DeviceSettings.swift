@@ -73,8 +73,8 @@ struct MotionView: View {
     private var info: GlassesInfo { model.info }
 
     private static let actions = [
-        0: "Ask AI", 1: "Dashboard", 2: "Focus", 3: "Recording", 5: "Teleprompter", 6: "Life Log", 7: "None",
-        8: "To-Dos", 9: "Conversation Assist", 11: "Office Buddy", 12: "Live Captions", 13: "Live Translation",
+        0: "Ask AI", 1: "Dashboard", 2: "Focus", 3: "Voice Memo", 5: "Teleprompter", 6: "Life Log", 7: "None",
+        8: "To-Dos", 9: "Conversation Assist", 11: "Office Buddy", 12: "Translation", 13: "Live Captions",
         14: "Muse",
     ]
 

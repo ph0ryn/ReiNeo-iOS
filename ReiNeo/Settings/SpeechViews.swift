@@ -137,10 +137,10 @@ struct TranslationView: View {
             SpeechLinks(
                 details: captionsOnly
                     ? "Live Captions sends audio from your glasses to RayNeo, even while iPhone is locked. Confirmed captions are saved in History on this iPhone."
-                    : "Live Translation sends audio from your glasses to RayNeo, even while iPhone is locked. Completed translations are saved in History on this iPhone."
+                    : "Translation sends audio from your glasses to RayNeo, even while iPhone is locked. Completed translations are saved in History on this iPhone."
             )
         }
-        .navigationTitle(captionsOnly ? "Live Captions" : "Live Translation")
+        .navigationTitle(captionsOnly ? "Live Captions" : "Translation")
         .navigationBarTitleDisplayMode(.inline)
     }
 

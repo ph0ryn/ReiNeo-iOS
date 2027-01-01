@@ -200,11 +200,12 @@ final class ReiNeoUITests: XCTestCase {
 
     func testRecordingLibraryIsAvailableOfflineWhileCaptureRequiresGlasses() {
         let app = launchApp()
-        app.openApp("Recordings")
-        XCTAssertTrue(app.navigationBars["Recordings"].waitForExistence(timeout: 3))
+        app.openApp("Voice Memo")
+        XCTAssertTrue(app.navigationBars["Voice Memo"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.buttons["start-recording"].exists)
+        XCTAssertEqual(app.buttons["start-recording"].label, "Start Voice Memo")
         XCTAssertFalse(app.buttons["start-recording"].isEnabled)
-        XCTAssertTrue(app.staticTexts["No Recordings"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["No Voice Memo records"].waitForExistence(timeout: 3))
     }
 
     func testWriteReadAndDeleteAnOfflineTeleprompterScript() {
@@ -237,8 +238,8 @@ final class ReiNeoUITests: XCTestCase {
 
     func testOfflineSpeechChoicesDoNotStartTheMicrophone() {
         let app = launchApp()
-        app.openApp("Live Translation")
-        XCTAssertTrue(app.navigationBars["Live Translation"].waitForExistence(timeout: 4))
+        app.openApp("Translation")
+        XCTAssertTrue(app.navigationBars["Translation"].waitForExistence(timeout: 4))
         let swap = app.buttons["swap-languages"]
         XCTAssertTrue(swap.waitForExistence(timeout: 3))
         let source = app.buttons["translation-source"]
@@ -313,7 +314,7 @@ final class ReiNeoUITests: XCTestCase {
         storage.tap()
         let row = app.descendants(matching: .any)["size-recordings"]
         XCTAssertTrue(row.waitForExistence(timeout: 4))
-        XCTAssertTrue(row.label.contains("Recordings"))
+        XCTAssertTrue(row.label.contains("Voice Memo"))
         XCTAssertFalse(row.label.contains("Unknown"))
         XCTAssertNotEqual(row.value as? String, "Unknown")
         for category in ["recordings", "history", "scripts", "walks"] {
@@ -389,18 +390,19 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Connect your glasses to use live features."].exists)
         XCTAssertFalse(app.staticTexts["Waiting for apps from your glasses."].exists)
         for title in [
-            "Live Translation", "Live Captions", "Conversation Assist", "Recordings", "Life Log",
+            "Translation", "Live Captions", "Conversation Assist", "Voice Memo", "Life Log",
             "Teleprompter", "Navigation", "To-Dos", "Focus", "Muse",
         ] {
             let card = app.buttons["app-open-" + title]
             app.reveal(card)
             XCTAssertTrue(card.isEnabled, title)
             XCTAssertFalse(card.label.contains("On your glasses"), title)
-            if title == "Recordings" {
+            let action = app.buttons["app-action-" + title]
+            if title == "Voice Memo" {
+                XCTAssertEqual(action.label, "Start Voice Memo")
                 XCTAssertTrue(card.label.contains("Saved on iPhone"))
                 XCTAssertFalse(card.label.contains("iPhone & Mac Link"))
             }
-            let action = app.buttons["app-action-" + title]
             switch title {
             case "Life Log", "Navigation", "Muse":
                 XCTAssertFalse(action.exists, title)
@@ -427,8 +429,8 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertTrue(display.waitForExistence(timeout: 3))
         XCTAssertFalse(display.isEnabled)
         XCTAssertFalse(app.buttons["translation"].exists)
-        XCTAssertFalse(app.buttons["app-open-Live Translation"].exists)
-        XCTAssertFalse(app.buttons["Live Translation"].exists)
+        XCTAssertFalse(app.buttons["app-open-Translation"].exists)
+        XCTAssertFalse(app.buttons["Translation"].exists)
         XCTAssertFalse(app.buttons["account"].exists)
         let voice = app.buttons["voice-language"]
         XCTAssertTrue(voice.isEnabled)

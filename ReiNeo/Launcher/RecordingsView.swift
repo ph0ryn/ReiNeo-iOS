@@ -32,7 +32,7 @@ struct RecordingsView: View {
         List {
             Section {
                 if state.phase == .idle {
-                    Button("Start Recording", systemImage: "record.circle.fill") {
+                    Button("Start Voice Memo", systemImage: "record.circle.fill") {
                         Task { await model.runtime.startRecording() }
                     }
                     .accessibilityIdentifier("start-recording")
@@ -65,8 +65,8 @@ struct RecordingsView: View {
                     } else if let entries {
                         if entries.isEmpty && state.phase == .idle && state.pendingSaves == 0 {
                             ContentUnavailableView(
-                                "No Recordings", systemImage: "waveform",
-                                description: Text("Recordings from your glasses will appear here."))
+                                "No Voice Memo records", systemImage: "waveform",
+                                description: Text("Voice memos from your glasses will appear here."))
                         }
                         ForEach(entries) { entry in
                             RecordingLink(entry: entry)
@@ -89,9 +89,9 @@ struct RecordingsView: View {
                         Label(reason, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
                     case .received(let inventory):
                         if inventory.pending && inventory.total == 0 {
-                            Label("Pending recording data", systemImage: "waveform")
+                            Label("Pending voice memo data", systemImage: "waveform")
                         } else {
-                            LabeledContent("Offline Recordings", value: String(inventory.total))
+                            LabeledContent("Offline Voice Memos", value: String(inventory.total))
                         }
                         if inventory.pending, let size = inventory.bytes {
                             LabeledContent("On Glasses", value: size.formatted(.byteCount(style: .file)))
@@ -102,11 +102,11 @@ struct RecordingsView: View {
                     }
                     .disabled(state.inventoryRead == .checking)
                 } footer: {
-                    Text("Checking your glasses leaves their recordings in place.")
+                    Text("Checking your glasses won’t delete any voice memos.")
                 }
             }
         }
-        .navigationTitle("Recordings")
+        .navigationTitle("Voice Memo")
         .task(id: state.revision) { await load() }
         .task(id: model.connected) { if model.connected { await model.runtime.checkRecordings() } }
         .refreshable {
@@ -122,7 +122,7 @@ struct RecordingsView: View {
             entries = items
             error = nil
         } catch {
-            if !Task.isCancelled { self.error = "Couldn’t load recordings. \(error.localizedDescription)" }
+            if !Task.isCancelled { self.error = "Couldn’t load voice memos. \(error.localizedDescription)" }
         }
     }
 }

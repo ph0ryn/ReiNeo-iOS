@@ -77,21 +77,21 @@ struct RecordingPlayer: View {
                 }
             }
             Section {
-                Button("Delete Recording", systemImage: "trash", role: .destructive) {
+                Button("Delete Voice Memo", systemImage: "trash", role: .destructive) {
                     confirming = true
                 }
             }
         }
-        .navigationTitle("Recording")
+        .navigationTitle("Voice Memo")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if let file {
                 ShareLink(item: file)
             }
         }
-        .alert("Delete this recording from your iPhone?", isPresented: $confirming) {
+        .alert("Delete this voice memo from your iPhone?", isPresented: $confirming) {
             Button("Cancel", role: .cancel) {}
-            Button("Delete Recording", role: .destructive) {
+            Button("Delete Voice Memo", role: .destructive) {
                 playing = false
                 Task {
                     await player?.pause()
@@ -109,7 +109,7 @@ struct RecordingPlayer: View {
             file = url
             do {
                 player = try await RecordingPlayback.open(url)
-            } catch { issue = "Couldn’t open the recording for playback." }
+            } catch { issue = "Couldn’t open the voice memo for playback." }
         }
         .task(id: playing) {
             guard let player else { return }

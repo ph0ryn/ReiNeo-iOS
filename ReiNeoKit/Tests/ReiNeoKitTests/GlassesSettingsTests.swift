@@ -151,6 +151,16 @@ struct GlassesSettingsTests {
         #expect(DeviceChange.crownWakeActions(for: info) == [0, 2, 3, 4, 5, 6])
     }
 
+    @Test(arguments: [3, 12, 13])
+    func bothCrownGesturesSendTheSelectedAppValue(_ value: Int) throws {
+        var info = GlassesInfo()
+        try info.apply(settings)
+        let tap = try DeviceChange.doubleTap(value).message(for: info)
+        let hold = try DeviceChange.longPress(value).message(for: info)
+        #expect(try tap.object().nested("payload")?.nested("data")?.integer("double") == value)
+        #expect(try hold.object().nested("payload")?.nested("data")?.integer("longPress") == value)
+    }
+
     @Test func writeRequestsKeepSiblingSettingsAndUseTheCorrectEnvelope() throws {
         var info = GlassesInfo()
         #expect(throws: (any Error).self) { try DeviceChange.doubleTap(3).message(for: info) }

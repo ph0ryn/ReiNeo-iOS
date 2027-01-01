@@ -11,8 +11,8 @@ struct AppItem: Identifiable {
         id = app
         (name, icon, color) =
             switch app {
-            case .recordings: ("Recordings", "waveform", .red)
-            case .translation: ("Live Translation", "translate", .blue)
+            case .recordings: ("Voice Memo", "waveform", .red)
+            case .translation: ("Translation", "translate", .blue)
             case .captions: ("Live Captions", "captions.bubble.fill", .teal)
             case .answers: ("Conversation Assist", "bubble.left.and.bubble.right.fill", .indigo)
             case .toDos: ("To-Dos", "checklist", .blue)
