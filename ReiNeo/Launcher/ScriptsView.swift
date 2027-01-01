@@ -256,9 +256,9 @@ private struct SendScript: View {
             } label: {
                 Label("Send to Glasses", systemImage: "eyeglasses").font(.headline).frame(
                     maxWidth: .infinity)
-            }.buttonStyle(.glassProminent).controlSize(.large)
-                .accessibilityIdentifier("send-script")
-                .disabled(controls != .start)
+            }
+            .startButtonStyle(enabled: controls == .start)
+            .accessibilityIdentifier("send-script")
         } footer: {
             if let reason = controls.blocker {
                 Text(reason)

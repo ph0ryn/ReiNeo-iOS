@@ -13,9 +13,11 @@ struct CompanionAppTests {
         ]
         #expect(Set(apps) == expected)
         #expect(apps.count == expected.count)
-        for app in [CompanionApp.translation, .captions, .answers, .recordings, .teleprompter] {
-            #expect(app.controls(in: state)?.blocker != nil)
+        for app in [CompanionApp.translation, .captions, .answers] {
+            #expect(app.controls(in: state)?.blocker?.hasPrefix("Sign in to RayNeo") == true)
         }
+        #expect(CompanionApp.recordings.controls(in: state) == .disconnected)
+        #expect(CompanionApp.teleprompter.controls(in: state) == .disconnected)
         #expect(state.info.apps.isEmpty)
     }
 
@@ -64,7 +66,7 @@ struct CompanionAppTests {
         let disconnected = await glasses.runtime.state
         #expect(disconnected.companionApps == state.companionApps)
         #expect(disconnected.info.apps.isEmpty)
-        #expect(CompanionApp.recordings.controls(in: disconnected)?.blocker != nil)
+        #expect(CompanionApp.recordings.controls(in: disconnected) == .disconnected)
 
         try await glasses.connect()
         #expect(await glasses.runtime.state.companionApps == state.companionApps)

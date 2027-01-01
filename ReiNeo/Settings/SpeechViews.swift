@@ -91,9 +91,7 @@ struct TranslationView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .accessibilityIdentifier(captionsOnly ? "start-captions" : "start-translation")
-                    .buttonStyle(.glassProminent)
-                    .controlSize(.large)
-                    .disabled(controls != .start)
+                    .startButtonStyle(enabled: controls == .start)
                 } footer: {
                     if let reason = controls.blocker { Text(reason) }
                 }

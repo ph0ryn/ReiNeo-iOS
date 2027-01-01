@@ -52,7 +52,7 @@ struct SpeechAccountTests {
         defer { removePreferences() }
         let runtime = try makeRuntime()
         #expect(await runtime.speechCapabilities.isEmpty)
-        #expect(await runtime.state.recordingControls.blocker != nil)
+        #expect(await runtime.state.recordingControls == .disconnected)
         var choices = SpeechPreferences()
         choices.translation = CaptionSettings(source: "de-DE", target: "it-IT")
         await runtime.updateSpeech(\.translation, to: choices.translation)

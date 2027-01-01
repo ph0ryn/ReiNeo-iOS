@@ -37,28 +37,28 @@ struct MuseView: View {
 
     var body: some View {
         Form {
-            Section {
-                if supported {
-                    LabeledContent("Glasses Service", value: muse.service)
-                    LabeledContent("iPhone Relay", value: muse.summary)
-                    if let enabled = model.state.notifications.museEnabled {
-                        Toggle(
-                            "Muse Notifications",
-                            isOn: Binding(
-                                get: { enabled },
-                                set: { value in Task { await model.runtime.setMuseNotifications(value) } })
-                        )
+            if model.connected {
+                Section {
+                    if supported {
+                        LabeledContent("Glasses Service", value: muse.service)
+                        LabeledContent("iPhone Relay", value: muse.summary)
+                        if let enabled = model.state.notifications.museEnabled {
+                            Toggle(
+                                "Muse Notifications",
+                                isOn: Binding(
+                                    get: { enabled },
+                                    set: { value in Task { await model.runtime.setMuseNotifications(value) } })
+                            )
+                        }
+                    } else {
+                        Label("Waiting for Muse support.", systemImage: "eyeglasses")
+                            .foregroundStyle(.secondary)
                     }
-                } else {
-                    Label(
-                        model.connected ? "Waiting for Muse support." : "Connect your glasses to set up Muse.",
-                        systemImage: "eyeglasses"
-                    ).foregroundStyle(.secondary)
+                } footer: {
+                    Text(
+                        "Muse uses your iPhone’s internet connection while your glasses are connected. To remove a paired device, disconnect it in the Muse app."
+                    )
                 }
-            } footer: {
-                Text(
-                    "Muse uses your iPhone’s internet connection while your glasses are connected. To remove a paired device, disconnect it in the Muse app."
-                )
             }
             if let issue = muse.issue { problem(issue) }
             if supported { pairing }

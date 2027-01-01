@@ -93,6 +93,7 @@ final class ReiNeoUITests: XCTestCase {
         let start = app.buttons["start-walk"]
         XCTAssertTrue(start.waitForExistence(timeout: 5))
         XCTAssertFalse(start.isEnabled)
+        XCTAssertTrue(app.staticTexts["Check that the path is safe to walk."].exists)
         XCTAssertEqual(app.alerts.count, 0)
         app.buttons["walk-actions"].tap()
         app.buttons["Edit Route"].tap()
@@ -127,15 +128,17 @@ final class ReiNeoUITests: XCTestCase {
         let choose = app.buttons["choose-events"]
         XCTAssertTrue(choose.exists)
         XCTAssertFalse(choose.isEnabled)
+        XCTAssertFalse(app.staticTexts["Connect your glasses to read the schedule."].exists)
         XCTAssertFalse(app.alerts.firstMatch.exists)
         XCTAssertFalse(app.buttons["replace-schedule"].exists)
     }
 
-    func testMuseShowsConnectionAndSignInOptionsOffline() {
+    func testMuseOffersSignInWithoutAConnectionPromptOffline() {
         let app = launchApp()
         app.openApp("Muse")
         XCTAssertTrue(app.navigationBars["Muse"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.staticTexts["Connect your glasses to set up Muse."].exists)
+        XCTAssertFalse(app.staticTexts["Connect your glasses to set up Muse."].exists)
+        XCTAssertFalse(app.staticTexts["Waiting for Muse support."].exists)
         XCTAssertTrue(app.buttons["Sign In to RayNeo"].isEnabled)
         XCTAssertEqual(app.secureTextFields.count, 0)
         app.buttons["Sign In to RayNeo"].tap()
@@ -383,6 +386,8 @@ final class ReiNeoUITests: XCTestCase {
         let app = launchApp()
         app.tabBars.buttons["Apps"].tap()
         XCTAssertTrue(app.navigationBars["Apps"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts["Connect your glasses to use live features."].exists)
+        XCTAssertFalse(app.staticTexts["Waiting for apps from your glasses."].exists)
         for title in [
             "Live Translation", "Live Captions", "Conversation Assist", "Recordings", "Life Log",
             "Teleprompter", "Navigation", "To-Dos", "Focus", "Muse",

@@ -107,15 +107,13 @@ struct WalkDetail: View {
         } label: {
             Label("Start Walk", systemImage: "location.fill").frame(maxWidth: .infinity)
         }
-        .controlSize(.large)
-        .buttonStyle(.glassProminent)
-        .disabled(!available)
+        .startButtonStyle(enabled: available)
         .accessibilityIdentifier("start-walk")
     }
 
     private var overviewText: String {
         if walk.id != nil { return "End your current walk before starting another." }
-        if !model.connected { return "Connect your glasses to start. Check that the path is safe to walk." }
+        if !model.connected { return "Check that the path is safe to walk." }
         if !model.info.supportsNavigation { return "Your glasses haven’t reported navigation support." }
         return
             "Your glasses receive this path and your location during the walk. Turns follow the points you chose. Check the path before setting out."

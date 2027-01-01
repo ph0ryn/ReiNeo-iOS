@@ -138,11 +138,7 @@ struct AppsView: View {
         return ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 14) {
-                    if !model.connected {
-                        Label("Connect your glasses to use live features.", systemImage: "eyeglasses")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    } else if model.info.apps.isEmpty {
+                    if model.connected && model.info.apps.isEmpty {
                         HStack {
                             Text("Waiting for apps from your glasses.").foregroundStyle(.secondary)
                             Spacer()

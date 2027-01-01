@@ -177,6 +177,20 @@ struct RowLabel: View {
     }
 }
 
+extension View {
+    func startButtonStyle(enabled: Bool) -> some View {
+        Group {
+            if enabled {
+                buttonStyle(.glassProminent)
+            } else {
+                buttonStyle(.glass).foregroundStyle(.secondary)
+            }
+        }
+        .controlSize(.large)
+        .disabled(!enabled)
+    }
+}
+
 struct RefreshButton: View {
     @Environment(GlassesModel.self) private var model
 

@@ -47,8 +47,13 @@ struct SessionControlsTests {
         #expect(await g.runtime.state.translationControls(captionsOnly: false) == .start)
         await g.runtime.handle(.closed(g.id, "Disconnected"))
         let offline = await g.runtime.state
-        #expect(offline.translationControls(captionsOnly: false).blocker != nil)
-        #expect(offline.scriptControls().blocker != nil)
+        for controls in [
+            offline.translationControls(captionsOnly: false), offline.translationControls(captionsOnly: true),
+            offline.answerControls, offline.recordingControls, offline.scriptControls(),
+        ] {
+            #expect(controls == .disconnected)
+            #expect(controls.blocker == nil)
+        }
     }
 
     @Test func conversationControlsFollowTheGlassesAndRespectPhonePause() async throws {

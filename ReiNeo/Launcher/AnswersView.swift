@@ -32,10 +32,8 @@ struct AnswersView: View {
                             .font(.headline)
                             .frame(maxWidth: .infinity)
                     }
-                    .controlSize(.large)
-                    .buttonStyle(.glassProminent)
+                    .startButtonStyle(enabled: model.state.answerControls == .start)
                     .accessibilityIdentifier("start-answers")
-                    .disabled(model.state.answerControls != .start)
                 } footer: {
                     if let reason = model.state.answerControls.blocker { Text(reason) }
                 }

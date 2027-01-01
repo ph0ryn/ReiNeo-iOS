@@ -40,14 +40,14 @@ struct NotificationsView: View {
             } header: {
                 Text("Notification Sharing")
             } footer: {
-                if !model.connected {
-                    Text("Connect your glasses to check notification sharing.")
-                } else if model.state.ancs != true {
-                    Text(
-                        "If iPhone doesn’t ask when you enable alerts, open Settings › Bluetooth, tap the info button next to your glasses, and turn on Share System Notifications."
-                    )
-                } else if channel.availability == false {
-                    Text("Sharing is allowed, but your glasses haven’t connected to the iPhone notification service.")
+                if model.connected {
+                    if model.state.ancs != true {
+                        Text(
+                            "If iPhone doesn’t ask when you enable alerts, open Settings › Bluetooth, tap the info button next to your glasses, and turn on Share System Notifications."
+                        )
+                    } else if channel.availability == false {
+                        Text("Sharing is allowed, but your glasses haven’t connected to the iPhone notification service.")
+                    }
                 }
             }
 

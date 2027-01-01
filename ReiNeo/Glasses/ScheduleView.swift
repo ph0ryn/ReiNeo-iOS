@@ -29,27 +29,26 @@ struct ScheduleView: View {
                 Label(count == 1 ? "1 event saved" : "\(count) events saved", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
             }
-            Section("On Your Glasses") {
-                if !model.connected {
-                    Label("Connect your glasses to read the schedule.", systemImage: "eyeglasses")
-                        .foregroundStyle(.secondary)
-                } else if schedule.busy {
-                    ProgressView("Checking your glasses…")
-                } else if !schedule.loaded {
-                    Button("Refresh Schedule") { refresh() }
-                } else if schedule.items.isEmpty {
-                    Text("No Events").foregroundStyle(.secondary)
-                } else {
-                    ForEach(schedule.items) { item in
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(item.title ?? "Event \(item.id)")
-                            if let start = item.start {
-                                Text(
-                                    start,
-                                    format: item.allDay == true
-                                        ? .dateTime.month().day() : .dateTime.month().day().hour().minute()
-                                )
-                                .font(.subheadline).foregroundStyle(.secondary)
+            if model.connected {
+                Section("On Your Glasses") {
+                    if schedule.busy {
+                        ProgressView("Checking your glasses…")
+                    } else if !schedule.loaded {
+                        Button("Refresh Schedule") { refresh() }
+                    } else if schedule.items.isEmpty {
+                        Text("No Events").foregroundStyle(.secondary)
+                    } else {
+                        ForEach(schedule.items) { item in
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(item.title ?? "Event \(item.id)")
+                                if let start = item.start {
+                                    Text(
+                                        start,
+                                        format: item.allDay == true
+                                            ? .dateTime.month().day() : .dateTime.month().day().hour().minute()
+                                    )
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                                }
                             }
                         }
                     }

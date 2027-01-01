@@ -67,10 +67,6 @@ struct SettingsView: View {
                     }
                 } header: {
                     if let title = group.title { Text(title) }
-                } footer: {
-                    if group == .glasses && !model.connected {
-                        Text("Connect your glasses to change these settings.")
-                    }
                 }
                 .disabled(group == .glasses && !model.connected)
             }

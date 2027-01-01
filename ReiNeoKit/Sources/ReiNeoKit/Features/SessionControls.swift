@@ -1,6 +1,6 @@
 /// Actions available for a single session in the current glasses snapshot.
 public enum SessionControls: Equatable, Sendable {
-    case blocked(String), busy(String), start, pauseAndEnd, resumeAndEnd, endOnly, ending
+    case disconnected, blocked(String), busy(String), start, pauseAndEnd, resumeAndEnd, endOnly, ending
 
     public var blocker: String? {
         switch self {
@@ -39,7 +39,7 @@ extension GlassesState {
 
         let title = captionsOnly ? "Live Captions" : "Live Translation"
         guard account.email != nil else { return .blocked("Sign in to RayNeo to use \(title).") }
-        guard connection.ready else { return .blocked("Connect your glasses to use \(title).") }
+        guard connection.ready else { return .disconnected }
         if captionsOnly && account.voice == nil { return .blocked("Choose a voice language.") }
         guard info.model != nil, info.supportsTranslation else {
             return .blocked("Waiting for \(title) support from your glasses.")
@@ -56,7 +56,7 @@ extension GlassesState {
         case .confirming, .waitingForGlasses, .connecting, .reconnecting, .checkingSession: return .endOnly
         }
         guard account.email != nil else { return .blocked("Sign in to RayNeo to get suggested answers.") }
-        guard connection.ready else { return .blocked("Connect your glasses to start a conversation.") }
+        guard connection.ready else { return .disconnected }
         guard info.model != nil, info.supportsAnswers else {
             return .blocked("Waiting for your glasses to confirm support.")
         }
@@ -72,7 +72,7 @@ extension GlassesState {
         case .preparing, .starting, .pausing, .resuming: return .endOnly
         case .stopping: return .ending
         }
-        guard connection.ready else { return .blocked("Connect your glasses to record.") }
+        guard connection.ready else { return .disconnected }
         if info.microphone == false { return .blocked("Turn on the glasses microphone in Settings to record.") }
         guard info.microphone == true, info.apps.contains(where: { $0.split(separator: ".").last == "recorder" }) else {
             return .blocked("Waiting for the recorder and microphone settings.")
@@ -83,7 +83,7 @@ extension GlassesState {
     public func scriptControls(for mode: PromptMode = .manual) -> SessionControls {
         switch prompt.phase {
         case .idle:
-            guard connection.ready else { return .blocked("Connect your glasses to send this script.") }
+            guard connection.ready else { return .disconnected }
             guard mode == .followSpeech else { return .start }
             if let reason = scriptVoiceRequirement { return .blocked(reason) }
             return microphoneControls(for: .teleprompter)
