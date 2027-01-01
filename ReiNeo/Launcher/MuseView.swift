@@ -63,9 +63,6 @@ struct MuseView: View {
             if let issue = muse.issue { problem(issue) }
             if supported { pairing }
             voice
-            Section {
-                Text("[Muse SDK Terms](https://gadgets.muse.ai/sdk-terms)")
-            }
         }
         .navigationTitle("Muse")
         .navigationBarTitleDisplayMode(.inline)
