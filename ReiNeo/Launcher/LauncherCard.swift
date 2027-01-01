@@ -126,14 +126,13 @@ struct LauncherCard: View {
             return "\(language(pair.source)) → \(language(pair.target))"
         case .captions: return state.account.voice.map(language) ?? "Voice Language"
         case .answers: return language(state.answers.settings.language)
-        case .recordings: return state.mac.logs ? "iPhone & Mac Link" : "Saved on iPhone"
+        case .recordings: return "Saved on iPhone"
         case .teleprompter: return "Scripts"
         case .navigation: return "Walking Routes"
         case .toDos:
             if state.toDos.busy { return "Checking…" }
-            guard state.toDos.loaded, !state.toDos.stale else { return "On your glasses" }
+            guard state.toDos.loaded, !state.toDos.stale else { return nil }
             return "\(state.toDos.items.count { !$0.completed }) open"
-        case .focus: return "On your glasses"
         case .muse: return state.muse.summary
         default: return nil
         }

@@ -395,6 +395,11 @@ final class ReiNeoUITests: XCTestCase {
             let card = app.buttons["app-open-" + title]
             app.reveal(card)
             XCTAssertTrue(card.isEnabled, title)
+            XCTAssertFalse(card.label.contains("On your glasses"), title)
+            if title == "Recordings" {
+                XCTAssertTrue(card.label.contains("Saved on iPhone"))
+                XCTAssertFalse(card.label.contains("iPhone & Mac Link"))
+            }
             let action = app.buttons["app-action-" + title]
             switch title {
             case "Life Log", "Navigation", "Muse":
