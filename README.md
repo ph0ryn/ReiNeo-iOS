@@ -2,6 +2,9 @@
 
 RayNeo iO 用の swift 製 [RayNeo AI](https://apps.apple.com/jp/app/rayneo-ai/id6757910500) 代替アプリ。
 
+> [!NOTE]
+> This is an unofficial project and is not affiliated with, endorsed by, or connected to RayNeo.
+
 ## Requirements
 
 - RayNeo iO
@@ -29,3 +32,7 @@ RayNeo AI と基本的に互換性があり、次の独自機能も備える。
 - [アプリ設計](docs/architecture.md)
 - [開発手順](docs/development.md)
 - [検証基準](docs/verification.md)
+
+## License
+
+[MIT](LICENSE)
