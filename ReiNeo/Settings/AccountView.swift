@@ -16,7 +16,6 @@ struct AccountView: View {
             if let address = model.state.account.email {
                 Section {
                     LabeledContent("Email", value: address)
-                    NavigationLink("Voice Language") { VoiceLanguageView() }
                 }
                 Section {
                     Button("Sign Out", role: .destructive) { confirmLogout = true }

@@ -49,7 +49,7 @@ xcodebuild -project ReiNeo.xcodeproj -scheme ReiNeo \
 ## iPhone の初期設定
 
 1. 「Glasses」→「Find Nearby Glasses」でグラスを選ぶ。iOS のペアリングが求められたら表示された機器を確認する。登録済みの場合はグラスを開いて「Connection Details」で接続を確認する。
-2. 「Settings」→「RayNeo Account」を開き、海外版アカウントのメールアドレスとパスワードでログインする。「Voice Language」で認識言語を選ぶ。
+2. 「Settings」→「RayNeo Account」を開き、海外版アカウントのメールアドレスとパスワードでログインする。「Settings」に戻り、「Voice Language」で認識言語を選ぶ。
 3. グラスのマイクをオンにして、使いたい機能を開始する。Life Log を使う場合は「Apps」→「Life Log」で「Life Log on Glasses」をオンにする。iPhone に保存する録音はログインせずに使える。
 4. 設定変更後はグラスからの読み戻しを待つ。確認できない場合は「Refresh」で状態を取得し直し、意図した値か確認する。
 
