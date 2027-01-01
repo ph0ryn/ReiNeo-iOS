@@ -30,7 +30,6 @@ extension LogArchive {
     }
 }
 
-/// Parse regular entries in memory. No file names from a device are ever used as paths.
 private struct LogInspection {
     let connection: UUID?
     let time = Date()

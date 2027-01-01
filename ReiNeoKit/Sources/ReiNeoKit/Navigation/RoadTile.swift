@@ -65,7 +65,6 @@ enum RoadTile {
     }
 }
 
-/// Build a path layer from the user's walk. No map image, search result or third-party tile leaves the phone.
 struct RouteTiles: Sendable {
     private struct Point: Sendable {
         var x: Double
@@ -107,7 +106,6 @@ struct RouteTiles: Sendable {
             if abs(first.x - second.x) <= 0.5 {
                 segment(first, second)
             } else {
-                // Split across the antimeridian on the two adjacent copies of the world.
                 var a = first
                 var b = second
                 if a.x < b.x { a.x += 1 } else { b.x += 1 }
@@ -119,7 +117,6 @@ struct RouteTiles: Sendable {
         return try RoadTile.encode(lines)
     }
 
-    /// Intersect the parametric segment with the two unit intervals before rounding.
     private static func clip(_ a: Point, _ b: Point) -> (TilePoint, TilePoint)? {
         var start = 0.0
         var end = 1.0

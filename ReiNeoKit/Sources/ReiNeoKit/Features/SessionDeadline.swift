@@ -1,6 +1,5 @@
 import Foundation
 
-/// One outstanding timeout per session. The callback also checks cancellation on the runtime actor.
 final class SessionDeadline {
     private var task: Task<Void, Never>?
     private(set) var end: ContinuousClock.Instant?
@@ -18,7 +17,6 @@ final class SessionDeadline {
         }
     }
 
-    /// The owner rechecks its current deadline on wake, so extensions can reuse an earlier alarm.
     func scheduleCheck(at instant: ContinuousClock.Instant, fire: @escaping @Sendable () async -> Void) {
         if let end, end <= instant { return }
         arm(at: instant, fire: fire)

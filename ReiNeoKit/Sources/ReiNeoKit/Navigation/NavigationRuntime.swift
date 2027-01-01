@@ -21,8 +21,6 @@ enum WalkLocationEvent: Sendable {
     case unavailable(String)
 }
 
-/// Owned by the runtime. The walk and its location subscription survive a short transport outage.
-/// Tile requests, on the other hand, are tied to exactly one authenticated transport session.
 final class WalkSession {
     let id = UUID()
     let peer: UUID

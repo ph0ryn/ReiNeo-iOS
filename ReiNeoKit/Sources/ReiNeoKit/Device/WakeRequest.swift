@@ -5,7 +5,6 @@ struct WakeRequest {
     let feature: AudioFeature
     private(set) var captionsOnly = false
     let id: String?
-    // A lost MFi path leaves only a match for a BLE retry until the original deadline.
     var link: Link?
     let frame: Frame
     let message: Message
@@ -88,7 +87,6 @@ extension GlassesRuntime {
         if link == .ble, retryWakeOnBLE(frame) { return true }
         wakes.removeAll { $0.link == nil && $0.feature == request.feature }
         guard needsReports(request) else { return false }
-        // One short-lived start per feature. Never enqueue audio or extend a deadline on a retransmission.
         if let existing = wakes.first(where: { $0.feature == request.feature }) {
             if existing.id != request.id { try declineWake(request) }
             return true

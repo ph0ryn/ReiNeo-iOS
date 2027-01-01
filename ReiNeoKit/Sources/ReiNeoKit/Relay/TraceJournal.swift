@@ -16,7 +16,6 @@ enum JournalRead: Equatable, Sendable {
     case invalid(String)
 }
 
-/// Owned by the relay service actor, never by the Bluetooth or view event loop.
 final class TraceJournal {
     private let db: OpaquePointer
     private let retentionBytes: Int64

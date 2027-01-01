@@ -20,7 +20,6 @@ enum MuseDestination: String, Sendable {
             if bytes.starts(with: [0, 0x64, 0xff, 0x9b] + [UInt8](repeating: 0, count: 8)) {
                 return isPublicIPv4(Data(bytes.suffix(4)))
             }
-            // Limit native IPv6 to global unicast, excluding special assignments and documentation.
             guard bytes[0] & 0xe0 == 0x20 else { return false }
             if bytes.starts(with: [0x20, 0x01]), bytes[2] < 2 || bytes[2...3].elementsEqual([0x0d, 0xb8]) {
                 return false

@@ -30,7 +30,6 @@ struct TraceJournalTests {
 
         let reopened = try TraceJournal(file: path)
 
-        // First page of 2 records
         guard case .page(let p1) = try reopened.read(after: .oldest, limit: 2) else {
             Issue.record("Expected first page")
             return
@@ -39,14 +38,12 @@ struct TraceJournalTests {
         #expect(p1.hasMore)
         #expect(p1.next == LogCursor(generation: generation, sequence: p1.records[1].seq))
 
-        // Re-reading from oldest returns the exact same records (no server-side consumption)
         guard case .page(let replay) = try reopened.read(after: .oldest, limit: 2) else {
             Issue.record("Expected replayed page")
             return
         }
         #expect(replay == p1)
 
-        // Second page continues from next cursor
         guard case .page(let p2) = try reopened.read(after: .cursor(p1.next), limit: 2) else {
             Issue.record("Expected second page")
             return
@@ -54,14 +51,12 @@ struct TraceJournalTests {
         #expect(p2.records.map(\.record) == [c])
         #expect(!p2.hasMore)
 
-        // Reading at tail returns empty page with same cursor
         guard case .page(let empty) = try reopened.read(after: .cursor(p2.next), limit: 10) else {
             Issue.record("Expected empty tail page")
             return
         }
         #expect(empty.records.isEmpty && !empty.hasMore && empty.next == p2.next)
 
-        // `now` returns tail cursor with empty records
         guard case .page(let now) = try reopened.read(after: .now) else {
             Issue.record("Expected now page")
             return
@@ -72,7 +67,6 @@ struct TraceJournalTests {
 
     @Test func retentionEvictsOldestRecordsAndFlagsExpiredCursors() throws {
         defer { try? FileManager.default.removeItem(at: root) }
-        // Retention of 4 KiB with 1 KiB maxRecordBytes for fast eviction testing
         let journal = try TraceJournal(file: path, retentionBytes: 4096, maxRecordBytes: 2048)
         guard case .page(let start) = try journal.read(after: .now) else {
             Issue.record("Expected start cursor")
@@ -93,14 +87,12 @@ struct TraceJournalTests {
         #expect(stats.evictedThrough > 0)
         #expect(stats.count < 10)
 
-        // Old cursor before eviction must report expired with a valid resume cursor
         guard case .expired(let resume) = try journal.read(after: .cursor(start.next)) else {
             Issue.record("Expected cursor_expired")
             return
         }
         #expect(resume.sequence == stats.evictedThrough)
 
-        // Resuming from the reported resume cursor succeeds and returns only retained newest records
         guard case .page(let resumed) = try journal.read(after: .cursor(resume), limit: 20) else {
             Issue.record("Expected resumed page")
             return

@@ -69,7 +69,6 @@ enum SLPLauncher {
         }
         guard try input.take(2) == Data([1, 1]) else { throw WireError.unsupported }
         if flags & 2 != 0 {
-            // Validate the lengths in the optional render profile without opening a drawing session.
             let groups = try input.little(UInt16.self)
             _ = try input.take(Int(groups) * 4 + 20)
             let formats = try input.little(UInt16.self)
@@ -78,7 +77,6 @@ enum SLPLauncher {
             _ = try input.take(Int(options))
         }
         guard input.isEmpty else { throw WireError.malformed }
-        // Never generate traffic faster or wait longer than the offer made by this phone.
         return Limits(
             recordSize: Int(limit),
             pingInterval: .milliseconds(max(interval, intervalMilliseconds)),

@@ -6,7 +6,6 @@ public struct MaintenanceInfo: Sendable, Equatable {
         case reported(HardwareProfile)
     }
 
-    // Values remain visible while waiting, but only replies to this read count toward completion.
     fileprivate enum Field { case version, battery, idle }
     fileprivate var pending: Set<Field> = []
     fileprivate var previousProfile: HardwareProfile?
@@ -56,7 +55,6 @@ extension GlassesRuntime {
     }
 
     func handleMaintenance(_ message: Message) throws {
-        // Successful dispatch verifies the MFi link even outside a maintenance read.
         let event = try FirmwareEvent(message)
         guard state.maintenance.checking else { return }
         switch event {

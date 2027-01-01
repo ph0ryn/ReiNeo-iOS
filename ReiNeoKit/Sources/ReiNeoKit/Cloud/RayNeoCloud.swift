@@ -172,7 +172,6 @@ actor RayNeoCloud {
         return try await task.value
     }
 
-    // Only metadata reads and route resolution may be replayed after a 401.
     private func metadata(
         _ url: URL, post: Data? = nil, user: inout CloudAccount, checkJSONUnauthorized: Bool = false
     ) async throws -> [String: Any] {

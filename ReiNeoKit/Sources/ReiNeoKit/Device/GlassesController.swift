@@ -2,7 +2,6 @@
 import Foundation
 import UIKit
 
-/// One ordered inbound queue for both control and audio. The app delegate owns this controller.
 @MainActor
 public final class GlassesController {
     public let runtime = GlassesRuntime()

@@ -64,7 +64,6 @@ extension GlassesRuntime {
     }
 }
 
-/// The display may skip stale packets. It never waits on or backpressures the recording sink.
 final class RecordingMeter {
     let id: UUID
     private let input: AsyncStream<OpusBatch>.Continuation

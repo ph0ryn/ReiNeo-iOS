@@ -1,7 +1,6 @@
 import MapKit
 import SwiftUI
 
-/// A selection moves the map camera. It never adds a coordinate to the user's walk.
 struct WalkMapSearch: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""

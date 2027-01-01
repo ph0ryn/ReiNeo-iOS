@@ -16,7 +16,6 @@ extension GlassesState {
     }
 }
 
-/// A request transcribes previously captured audio, so it never owns or shares a live microphone.
 final class RewindSession {
     let token = UUID()
     let id: String

@@ -79,7 +79,6 @@ enum LinkCommand: Sendable {
     case beginCompletion(SpeechCompletion), endCompletion(SpeechCompletion)
 }
 
-/// The first frame remains in the queue until the OS has accepted its final byte.
 struct WriteQueue {
     private var frames: [(bytes: Data, receipt: UInt16?)] = []
     private var count = 0

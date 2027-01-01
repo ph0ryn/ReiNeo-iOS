@@ -75,7 +75,6 @@ struct WakeTests {
         let wire = RewindTests()
         let count = packetSize == 1 ? 1025 : 513
         let bytes = Array(repeating: UInt8(7), count: packetSize)
-        // Construct the glasses' side of the exchange before the phone starts its handshake deadline.
         let burst = try (0..<count).map { number in
             let packet = try wire.packet(number, bytes, end: number == count - 1)
             return try Frame(number: UInt16(number), bus: 29, payload: packet.encoded).encode()

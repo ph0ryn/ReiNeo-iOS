@@ -1,8 +1,6 @@
 import Foundation
 
 extension GlassesRuntime {
-    /// MFi drains one chunk per stream through OutputStream. BLE shares eight unacknowledged
-    /// frames across every stream. A switch waits for the old path to drain first.
     func pumpMuseDownloads() {
         guard let museLink else { return }
         let link = preferredMuseLink

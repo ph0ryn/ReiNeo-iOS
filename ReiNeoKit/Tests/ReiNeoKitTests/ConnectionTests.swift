@@ -193,7 +193,6 @@ struct ConnectionTests {
     @Test func earlyMFiInputRemainsPendingUntilBLEProofAndRegistrationAreVerified() async throws {
         let g = ConnectedGlasses()
         try await g.open()
-        // Delimit the commands sent before the first GATT response.
         await g.runtime.request(.stopScan)
         var monitoring = false
         for await command in g.runtime.output {

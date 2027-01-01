@@ -156,7 +156,6 @@ struct VoiceSessionTests {
                 await output.write(bytes)
                 if bytes == wire.config() { input.continuation.yield(Data([8, 9, 50, 2, 8, 3])) }
                 if bytes == end {
-                    // Voice activity stopped, final "Hi" for round 1, then the end event.
                     input.continuation.yield(Data([8, 9, 50, 6, 8, 2, 26, 2, 32, 1]))
                     input.continuation.yield(Data([8, 9, 50, 13, 8, 1, 18, 9, 18, 2, 72, 105, 24, 1, 34, 1, 49]))
                     input.continuation.yield(Data([8, 9, 50, 6, 8, 2, 26, 2, 8, 1]))

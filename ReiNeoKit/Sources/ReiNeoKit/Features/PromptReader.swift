@@ -1,7 +1,5 @@
 import Foundation
 
-/// Match the recognized phrase near the current line. Keep original UTF-8 byte offsets
-/// even when punctuation, spaces or accents differ in the transcript.
 struct PromptReader {
     private var letters: [Character] = []
     private var positions: [PromptPosition] = []

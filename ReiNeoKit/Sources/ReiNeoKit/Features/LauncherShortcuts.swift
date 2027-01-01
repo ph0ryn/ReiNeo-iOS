@@ -6,7 +6,6 @@ public enum LauncherShortcuts: Equatable, Sendable {
     case failed(String)
 }
 
-/// This exchange ends with one listing. It never opens an app session or drawing scope.
 final class ShortcutRead {
     enum Stage: UInt16 {
         case hello = 1

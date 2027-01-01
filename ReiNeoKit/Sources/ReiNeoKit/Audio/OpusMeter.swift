@@ -1,7 +1,6 @@
 import AVFAudio
 import Foundation
 
-/// Decodes accepted Opus packets only for the visible level display.
 struct OpusMeter {
     private var decoder: Decoder?
 
@@ -72,7 +71,6 @@ struct OpusMeter {
             }
             let mean = energy / Float(count * Int(channels))
             guard mean.isFinite else { throw WireError.malformed }
-            // Map -60...0 dBFS to the visible range, keeping silence at zero.
             return min(1, max(0, 1 + log10(max(mean, 1e-6)) / 6))
         }
     }

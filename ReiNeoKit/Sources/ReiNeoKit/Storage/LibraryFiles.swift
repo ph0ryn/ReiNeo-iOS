@@ -1,6 +1,5 @@
 import Foundation
 
-/// One file per user document. A save replaces only the selected document.
 struct LibraryFiles {
     let directory: URL
     private func url(_ id: UUID) -> URL { directory.appending(path: id.compact + ".json") }

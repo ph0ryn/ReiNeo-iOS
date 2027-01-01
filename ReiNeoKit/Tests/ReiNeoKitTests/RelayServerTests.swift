@@ -338,7 +338,6 @@ struct RelayServerTests {
             return
         }
 
-        // Keep the new configuration out of the service stream to simulate a recorder backlog.
         await runtime.applyMac(try RelaySettings(key: key, control: true, logs: !revoke))
         let reply = try await clientSend(port: port, key: key, request: request)
         guard case .error(.stale, _, nil) = reply.result else {
@@ -538,7 +537,6 @@ struct RelayServerTests {
                 request: RelayRequest(op: .logs(after: .now, limit: nil)))
         }
 
-        // Get initial cursor via `now`
         let nowReply = try await clientSend(
             port: port, key: key, request: RelayRequest(op: .logs(after: .now, limit: nil)))
         guard case .logs(let initialPage) = nowReply.result else {
@@ -547,12 +545,10 @@ struct RelayServerTests {
         }
         #expect(initialPage.records.isEmpty)
 
-        // Record a diagnostic & a valid frame
         await runtime.recordDiagnostic("Authorization: Bearer test")
         let frame = try Frame(number: 4, bus: 15, payload: GlassesSettingsTests().status.encoded).encode()
         await glasses.input(.bytes(.ble, frame))
 
-        // Poll until the 2 records are persisted and fetchable via `logs`
         var fetched: LogsPage?
         for _ in 0..<40 {
             let reply = try await clientSend(
@@ -568,7 +564,6 @@ struct RelayServerTests {
         #expect(page.records.contains { $0.record.kind == .diagnostic && $0.record.text == "Authorization: Bearer test" })
         #expect(page.records.contains { $0.record.kind == .received && $0.record.bytes == frame })
 
-        // Execute a low-level send and confirm real queue acknowledgement
         let sendReq = RelayRequest(op: .send(link: .ble, bytes: Data([0x01, 0x02, 0x03])))
         let responder = Task {
             for await command in runtime.output {
@@ -582,7 +577,6 @@ struct RelayServerTests {
         await responder.value
         #expect(sendReply.result == .queued(connection: glasses.id, link: .ble, bytes: 3))
 
-        // Clearing logs rotates generation and causes cursor_reset for old cursor
         await runtime.clearAllLogs()
         var sawReset = false
         for _ in 0..<40 {
@@ -624,7 +618,6 @@ struct RelayServerTests {
             return
         }
 
-        // Send without connected glasses returns no_glasses (not disabled)
         let sendReply = try await clientSend(
             port: port, key: key, request: RelayRequest(op: .send(link: .ble, bytes: Data([1]))))
         guard case .error(.noGlasses, _, _) = sendReply.result else {
@@ -723,7 +716,6 @@ struct RelayServerTests {
             await task.value
         }
 
-        // Simulate app restart loading the same key from Keychain
         let restarted = GlassesRuntime()
         let (stream, writer) = AsyncStream<RelayInput>.makeStream()
         await restarted.captureRelayInputs(writer)

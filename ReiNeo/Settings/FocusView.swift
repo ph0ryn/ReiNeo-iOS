@@ -113,7 +113,6 @@ private struct FocusEditor: View {
         draft = schedule
     }
 
-    // Store wall time as minutes. A fixed reference day avoids daylight saving adjustments.
     private func clock(_ minutes: Binding<Int>) -> Binding<Date> {
         Binding(
             get: { Date(timeIntervalSinceReferenceDate: Double(minutes.wrappedValue * 60)) },

@@ -1,4 +1,3 @@
-/// Actions available for a single session in the current glasses snapshot.
 public enum SessionControls: Equatable, Sendable {
     case disconnected, blocked(String), busy(String), start, pauseAndEnd, resumeAndEnd, endOnly, ending
 
@@ -17,7 +16,6 @@ extension GlassesState {
                 feature, owner: microphoneOwner, sharing: nil, available: false, approved: nil)
             return .start
         } catch .confirm {
-            // Starting Conversation Assist presents the existing switch confirmation.
             return .start
         } catch {
             return .busy("The glasses microphone is in use.")

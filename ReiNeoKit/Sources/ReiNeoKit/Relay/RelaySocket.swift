@@ -3,7 +3,6 @@ import Network
 import Security
 import Synchronization
 
-/// Length-prefixed TLS-PSK JSON transport for single request/response exchanges.
 package final class RelaySocket: Sendable {
     private let connection: NWConnection
     private static let maximum = RelayProtocol.maxFrameBytes

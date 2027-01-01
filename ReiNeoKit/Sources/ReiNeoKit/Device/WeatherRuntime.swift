@@ -119,7 +119,6 @@ extension GlassesRuntime {
             return
         }
         if weatherCache.location?.isCurrent(at: .now) != true { weatherCache.location = nil }
-        // Check iOS authorization even when we can reuse a recent fix.
         request(.weatherLocation(operation.id, weatherCache.location, deadline: deadline))
     }
 

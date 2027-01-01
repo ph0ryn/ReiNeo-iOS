@@ -72,7 +72,6 @@ public struct GlassesInfo: Sendable, Equatable {
     var hasCapabilities = false
     private(set) var hasApps = false
 
-    // A partial general report is useful to its recipients but cannot replace the first full read.
     var hasInitialStatus: Bool {
         hasStatus && battery != nil && charging != nil && brightness != nil && automatic != nil
             && microphoneActive != nil && canSetFocus && focusSchedule != nil

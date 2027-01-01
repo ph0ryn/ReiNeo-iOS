@@ -121,8 +121,6 @@ extension GlassesRuntime {
     ) {
         guard let registeredPeer else { return }
         if state.systemSetup.requiresSelection {
-            // iOS can finish its part before the app persists the authorization.
-            // Only offer a fresh selection. Never reconnect just because the list changed.
             if authorized.contains(registeredPeer), let name = state.connection.name {
                 let next = SystemSetup.verificationRequired(Peer(id: registeredPeer, name: name))
                 if state.systemSetup != next {

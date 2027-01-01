@@ -1,6 +1,5 @@
 import Foundation
 
-/// One service connection. Only the runtime handles events and advances its retry policy.
 final class VoiceJob {
     enum Attempt {
         case initial, firstRetry, lastRetry
@@ -56,7 +55,6 @@ final class VoiceJob {
             return true
         }
         guard ready else { return false }
-        // A configuration reply alone is not recovery. A pong also covers a quiet room.
         switch event {
         case .pong, .caption, .transcript, .hint:
             attempt = .initial

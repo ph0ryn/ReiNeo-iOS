@@ -22,7 +22,6 @@ enum RecordingError: LocalizedError {
     }
 }
 
-/// Bounded, in-order disk writes. Closing the stream drains accepted audio even after disconnection.
 final class RecordingSink: Sendable {
     enum Event: Sendable {
         case batch(OpusBatch)
@@ -49,7 +48,6 @@ final class RecordingSink: Sendable {
     }
 
     func finish(complete: Bool) {
-        // Termination cannot be dropped, even when the last packet filled the buffer.
         input.finish(throwing: complete ? nil : Interrupted())
     }
 }
@@ -142,7 +140,6 @@ public actor RecordingLibrary {
             entry.complete = true
             try write(entry)
         } catch is RecordingSink.Interrupted {
-            // The spool contains all accepted packets. Keep the original incomplete status.
         }
         try file.close()
     }

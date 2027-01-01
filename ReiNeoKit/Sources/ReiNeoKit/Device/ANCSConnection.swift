@@ -69,7 +69,6 @@ final class ANCSConnection: NSObject, @preconcurrency CBCentralManagerDelegate {
             fail("Couldn’t reach your glasses to check notification sharing.")
             return
         }
-        // Only an explicit Enable can ask for access that hasn't been granted.
         guard requestingPermission || item.ancsAuthorized else {
             stop()
             events.yield(.ancs(connection, false))

@@ -97,8 +97,6 @@ struct WalkingGuidance {
         let near =
             onPath && remaining <= 12 && fix.accuracy <= 15
             && geometry.destination.distance(from: fix.point) <= 12
-        // The destination icon is also the next maneuver throughout the final leg.
-        // Require separate, recent, accurate fixes near the end before closing a walk.
         if !near {
             approaching = nil
         } else if let approaching, (1...5).contains(fix.time.timeIntervalSince(approaching)) {

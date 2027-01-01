@@ -1,6 +1,5 @@
 import Foundation
 
-/// One finite operation that can outlive the last Bluetooth audio callback.
 enum SpeechCompletion: Hashable, Sendable {
     enum Progress {
         case processing
@@ -48,7 +47,6 @@ extension GlassesRuntime {
     }
 
     func completionExpired(_ job: SpeechCompletion) {
-        // UIKit already released this task. Foreground work and sent replies can continue normally.
         guard let progress = completions.removeValue(forKey: job), !active, case .processing = progress else {
             return
         }

@@ -179,7 +179,6 @@ public actor GlassesRuntime {
             if let pairingLoadIssue, state.issue == pairingLoadIssue { state.issue = nil }
             pairingLoadIssue = nil
         } catch WireError.malformed, is DecodingError {
-            // Only explicit selection and a verified handshake can replace the saved registration.
             pairingClient = client?.count == 6 ? client : nil
             pairingLoadIssue = nil
             report("The saved pairing is invalid or outdated. Use Find Nearby Glasses to pair again.")
@@ -609,7 +608,6 @@ public actor GlassesRuntime {
                 request(.cancel(id))
                 return
             }
-            // An explicit selection and its iOS authorization belong to one physical link.
             if device != nil, selected != nil {
                 request(.cancel(id))
                 fail("The connection changed during pairing. Select the glasses again.")
@@ -651,7 +649,6 @@ public actor GlassesRuntime {
                 record(.bytes(id, link, .received, bytes, .now))
             }
             do {
-                // Verification releases the backlog now, even if the status event itself was queued.
                 let timestamp: ContinuousClock.Instant
                 if case .bytes = input { timestamp = receivedAt } else { timestamp = .now }
                 for action in try device.accept(input, now: timestamp) { try apply(action, to: device) }
@@ -761,7 +758,6 @@ public actor GlassesRuntime {
         case .rewindOverflow(let link, let frame):
             rejectEarlyRewind(frame, on: link)
         case .alsoReceivedOnBLE(let frame):
-            // Only redirect work still waiting for device reports. Never execute a duplicate.
             retryWakeOnBLE(frame)
         case .invalid(let link, let error):
             log("Dropped invalid \(link.rawValue) frame (\(error))")

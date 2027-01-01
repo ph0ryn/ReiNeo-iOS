@@ -185,8 +185,6 @@ extension GlassesRuntime {
         if pipe.socket != nil { state.muse.openStreams -= 1 }
         if let error { sendMuse(.error(pipe.key.id, error)) }
         if pipe.pending.values.contains(where: { $0.link == .ble }) {
-            // This stream no longer owns any slots. A sibling may be waiting without
-            // an outstanding read or receipt of its own to restart it.
             pumpMuseDownloads()
         }
         publish()

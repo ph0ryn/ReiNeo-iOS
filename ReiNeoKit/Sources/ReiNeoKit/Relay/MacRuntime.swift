@@ -12,7 +12,6 @@ struct MacStore: Sendable {
         delete: { try Keychain().delete(.relay) })
 }
 
-/// Cancellation and transport enqueue consume the same continuation under one lock.
 final class PendingRemoteWrite: Sendable {
     let link: Link
     let deadline = ContinuousClock.now + .seconds(5)
@@ -100,7 +99,6 @@ enum RelayInput: Sendable {
     case resetLogs(CheckedContinuation<Void, any Error>)
 }
 
-/// Synchronous side of Mac Link, confined to GlassesRuntime. RelayService drains its stream independently.
 final class MacRelay {
     private(set) var settings: RelaySettings?
     private(set) var generation = UUID()
@@ -136,7 +134,6 @@ final class MacRelay {
 
     func record(_ item: RelayInput) {
         guard let recorder else { return }
-        // Never discard a permission change or connection boundary under load.
         if case .bytes = item {
             guard queued < 4096 else {
                 dropped += 1
@@ -163,7 +160,6 @@ final class MacRelay {
 
     func consumed(_ count: Int) {
         queued = max(0, queued - count)
-        // A saturated burst may end without another event to report its last gap.
         flushGap()
     }
 }
@@ -224,7 +220,6 @@ extension GlassesRuntime {
         disabled?.logs = false
         applyMac(disabled, keyError: state.mac.keyError)
         do {
-            // Queue behind prior writes and the revocation on the same recorder stream.
             try await withCheckedThrowingContinuation { macRelay.resetLogs($0) }
             try macStore.delete()
         } catch {

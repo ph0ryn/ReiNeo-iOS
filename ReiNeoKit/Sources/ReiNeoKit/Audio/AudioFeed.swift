@@ -81,7 +81,6 @@ final class AudioFeed: AsyncSequence, Sendable {
         }
     }
 
-    /// The glasses ended input normally. Preserve the bounded queue until read or revoked.
     func finishInput() {
         status.withLock {
             if case .open = $0 { $0 = .draining }

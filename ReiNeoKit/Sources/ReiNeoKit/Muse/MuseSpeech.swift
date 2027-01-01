@@ -1,6 +1,5 @@
 import Foundation
 
-/// A single turn can outlive the microphone reservation while ASR finalizes its last line.
 final class MuseSpeech {
     struct Source: Equatable {
         let turn: UInt32

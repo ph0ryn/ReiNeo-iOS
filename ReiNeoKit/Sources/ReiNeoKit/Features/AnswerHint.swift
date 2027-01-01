@@ -56,7 +56,6 @@ struct HintBuffer {
             guard !hint.question.isEmpty || !hint.answer.isEmpty else { return [] }
             return [AnswerPart(question: hint.question, answer: hint.answer, segment: nil, final: hint.final)]
         }
-        // Expire the previous turn before a late delta can extend its lifetime.
         var parts: [AnswerPart] = []
         if let deadline, now >= deadline { parts = drain(now: now) }
         guard hint.id.isEmpty || !completed.contains(hint.id) else { return parts }

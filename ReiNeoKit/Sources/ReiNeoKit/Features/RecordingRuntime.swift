@@ -117,7 +117,6 @@ extension GlassesRuntime {
         do {
             let allocation = try audio.start(.recording)
             guard !allocation.duplicate else { return }
-            // Write to the local spool directly. Only an active assistant needs a live feed.
             audio.stopListening(allocation.session)
             audio.pause(allocation.session)
             session = RecordingSession(
@@ -194,7 +193,6 @@ extension GlassesRuntime {
         guard !Task.isCancelled, let recording, recording.audio == id, state.recording.phase == phase else {
             return
         }
-        // Recheck relative to the last packet, without starting a new timer per packet.
         if now < recording.deadline {
             recording.scheduleCheck(phase, in: self)
             return

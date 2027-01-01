@@ -78,7 +78,6 @@ extension GlassesRuntime {
     private func dashboardTimedOut() {
         guard !Task.isCancelled, let dashboardRequest else { return }
         if case .writing(let draft) = dashboardRequest.step {
-            // A missing response is ambiguous. Only re-read, never retransmit a write.
             requestDashboard(.verifying(draft))
         } else {
             completeDashboard("Your glasses didn’t confirm the dashboard. Refresh to check the current layout.")

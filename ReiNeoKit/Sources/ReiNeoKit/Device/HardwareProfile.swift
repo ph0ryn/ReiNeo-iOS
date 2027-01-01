@@ -1,6 +1,5 @@
 import Foundation
 
-/// Hardware properties are distinct from the glasses' installed apps and their capabilities.
 public struct HardwareProfile: Sendable, Equatable {
     public enum Feature: String, CaseIterable, Sendable {
         case display

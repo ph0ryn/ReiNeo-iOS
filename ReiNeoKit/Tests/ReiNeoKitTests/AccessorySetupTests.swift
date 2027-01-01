@@ -158,7 +158,7 @@ struct AccessorySetupTests {
         switch failure {
         case .owner:
             await g.input(.status(Data(count: 6) + [2] + Data(count: 6)))
-            setup.cancel() // Picker dismissal must not mask an already recorded ownership failure.
+            setup.cancel()
         case .timeout:
             await g.runtime.expire(g.id)
             let timeout = "Connection timed out during checking pairing status"

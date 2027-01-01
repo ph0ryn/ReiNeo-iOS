@@ -146,7 +146,6 @@ struct NavigationRuntimeTests {
         #expect(updates.map(\.type) == [0x3c, 0x34, 0x3f, 0x33])
         #expect(try updates[1].object()["guidance_seq"] as? Int == 2)
         #expect(try updates[2].object()["latitude_e6"] as? Int == fix.point.latitudeE6)
-        // The old request is still waiting for an ACK. Its number is free on the new connection.
         let fresh = try await requestTile(next, tiles)
         #expect(fresh.data == pending.data)
         await next.runtime.stopWalk()

@@ -6,7 +6,6 @@ extension GeoPoint {
     }
 }
 
-/// Use the destination latitude for each projection, including the position of a GPS fix.
 struct WalkingPosition: Equatable, Sendable {
     private static let radians = Double.pi / 180
     private static let radius = 6_371_000.0
@@ -121,7 +120,6 @@ struct WalkingGeometry {
         points = route.points
         destination = p[p.count - 1]
         distances = cumulative
-        // Use a short baseline on both sides of a bend so dense GPX samples do not create a turn per point.
         var steps: [Step] = []
         var before = 0
         var after = 1
@@ -159,8 +157,6 @@ struct WalkingGeometry {
             candidates.append((i, along, distance))
         }
 
-        // Allow for a missed turn by up to five metres on each leg. Poorer
-        // position accuracy must not give the heading more weight.
         let headingWeight = 5.0
         var best = Match(distance: nearest, along: 0)
         var bestScore = Double.infinity
@@ -171,7 +167,6 @@ struct WalkingGeometry {
                 let bearing = segments[i].bearing
                 score -= headingWeight * cos((bearing - course) * .pi / 180)
             } else if change < 0 {
-                // Opposite projections can differ slightly even on the same path.
                 score += tolerance
             }
             if score < bestScore {

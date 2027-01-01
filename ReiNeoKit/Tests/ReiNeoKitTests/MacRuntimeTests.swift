@@ -187,7 +187,6 @@ struct MacRuntimeTests {
             return
         }
 
-        // Simulate controller receiving `.remoteWrite` and confirming `.queued`
         let reqID = UUID()
         let responder = Task {
             for await command in runtime.output {

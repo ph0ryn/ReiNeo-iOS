@@ -1,6 +1,5 @@
 import Foundation
 
-/// The walk can reconnect, but in-flight requests and acknowledgements belong to one connection.
 final class TileSession {
     let connection: UUID
     private let walk: UUID

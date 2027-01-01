@@ -85,7 +85,6 @@ public struct ToDoDraft: Sendable, Identifiable {
 
     mutating func reconcile(with list: [ToDo]) {
         if let sent, let current = list.first(where: sent.item.matchesSavedFields) {
-            // Retain this confirmed version if the next edit also loses its reply.
             item = current
         }
     }

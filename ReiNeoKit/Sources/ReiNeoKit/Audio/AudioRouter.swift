@@ -1,6 +1,5 @@
 import Foundation
 
-/// One glasses microphone per connection. All mutations happen within GlassesRuntime.
 final class AudioRouter {
     struct Start {
         let session: AudioSession
@@ -29,7 +28,6 @@ final class AudioRouter {
 
     func current(_ feature: AudioFeature) -> AudioSession? { consumers[feature]?.session }
 
-    /// The dependency survives stopListening while the assistant waits for a reply.
     func sharedInput(of feature: AudioFeature) -> AudioSession? {
         guard let consumer = current(feature), consumer != owner else { return nil }
         return owner
@@ -91,8 +89,6 @@ final class AudioRouter {
         owner = nil
     }
 
-    /// The last sample has arrived. Only the sole consumer may keep the queue
-    /// open to drain pending samples and wait for a final transcript.
     func releaseInput(_ key: AudioSession) -> Bool {
         guard owner == key, consumers.count == 1, feed(key) != nil else { return false }
         consumers[key.feature] = nil

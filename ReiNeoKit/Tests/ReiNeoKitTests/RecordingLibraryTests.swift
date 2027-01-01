@@ -8,7 +8,6 @@ import Testing
 let opusSilence = Data([0xfb, 0x41, 235, 0xff, 0xfe]) + Data(repeating: 0, count: 235)
 
 private extension RecordingLibrary {
-    // Stay on the library actor until the last packet and the stop have both arrived.
     func fillQueueAndFinish(complete: Bool) throws -> RecordingSink {
         let sink = try begin()
         let batch = try OpusBatch(opusSilence)

@@ -31,7 +31,6 @@ final class GlassesLogJob {
 
     init(forwarding: Bool) { self.forwarding = forwarding }
 
-    // Re-enabling logs only applies to future downloads.
     func revokeForwarding() { forwarding = false }
 
     deinit { inspection?.cancel() }
@@ -82,7 +81,6 @@ extension GlassesRuntime {
         guard let job = logJob, job.link == .mfi else { return }
         job.link = .ble
         guard let receiver = job.receiver else { return }
-        // Request the same unreceived range. Never start a second compression job.
         guard sendTransfer(receiver.next, on: .ble) else {
             finishGlassesLogs(.failed("Couldn’t continue the download over Bluetooth LE."))
             return
@@ -123,7 +121,6 @@ extension GlassesRuntime {
             finishGlassesLogs(.failed("The glasses didn’t finish sending diagnostics in time."))
             return
         }
-        // Retry only the outstanding read. A wake after a long suspension must not replay missed timers.
         guard sendTransfer(receiver.next, on: job.link) else {
             finishGlassesLogs(.failed("Couldn’t request the missing diagnostic data."))
             return

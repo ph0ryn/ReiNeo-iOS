@@ -2,7 +2,6 @@ import EventKit
 import Foundation
 import ReiNeoKit
 
-/// Use a fresh store for an explicit selection. Do not retain event or calendar identifiers.
 enum CalendarEvents {
     enum Failure: Error { case access, interval }
 

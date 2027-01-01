@@ -4,7 +4,6 @@ import Testing
 
 @testable import ReiNeoKit
 
-/// Exercise the same handshake and dispatch path as a registered peripheral.
 struct ConnectedGlasses {
     let runtime: GlassesRuntime
     init(runtime: GlassesRuntime = GlassesRuntime(), peer: Peer = Peer(id: UUID(), name: "RayNeo")) {
@@ -83,7 +82,6 @@ struct ConnectedGlasses {
     func frames(
         on bus: UInt8, link: Link = .ble, until received: ((Frame) throws -> Bool)? = nil
     ) async throws -> [Frame] {
-        // A real stopScan can precede the first pairing frame.
         let marker = UUID()
         if received == nil { await runtime.request(.stopLocation(marker)) }
         var decoder = FrameDecoder()

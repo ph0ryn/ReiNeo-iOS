@@ -29,7 +29,6 @@ public enum CompanionApp: Hashable, Sendable {
 
     static func catalog(including packages: [String]) -> [CompanionApp] {
         standard.map(\.app) + packages.compactMap { package in
-            // Calendar sync belongs to Settings even when the inventory includes it.
             guard package.split(separator: ".").last != "calendar" else { return nil }
             let app = CompanionApp(package: package)
             if case .other = app { return app }

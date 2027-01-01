@@ -73,7 +73,6 @@ public struct ChargingCase: Equatable, Sendable {
                     invalid.insert(id)
                 }
             }
-            // Do not allocate by offsets or a claimed record count.
             guard entries.count + invalid.count <= 4096 else { throw WireError.tooLarge }
         }
     }

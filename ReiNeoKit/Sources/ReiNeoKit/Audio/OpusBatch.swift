@@ -1,7 +1,6 @@
 import AudioToolbox
 import Foundation
 
-/// One or more complete packets from a glasses audio message.
 struct OpusBatch: Sendable {
     static let size = 240
     static let rate = 16_000

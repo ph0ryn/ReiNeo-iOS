@@ -162,7 +162,6 @@ struct VoiceSocket: Sendable {
                     }
                     try Task.checkCancellation()
                     if let end = wire.finish() { try await send(end) }
-                    // The microphone can close before the answer arrives.
                     return false
                 }
                 tasks.addTask {

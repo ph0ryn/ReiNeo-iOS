@@ -24,7 +24,6 @@ struct RelayNetworkEnvironment: Sendable {
         usePathMonitor: true)
 }
 
-/// Owns the iPhone Mac Link listener and the SQLite trace journal off the Bluetooth/UI event loop.
 actor RelayService {
     private struct CaptureKey: Hashable {
         let connection: UUID
@@ -109,7 +108,6 @@ actor RelayService {
                 ])
             case .deviceLogs(let records):
                 guard settings?.logs == true else { continue }
-                // A completed diagnostic archive is already a batch.
                 pending.append(contentsOf: records)
                 flush()
             case .bytes(let connection, let link, let direction, let data, let time):
@@ -121,7 +119,6 @@ actor RelayService {
                 append(records)
             case .gap(let count):
                 guard settings?.logs == true else { continue }
-                // A gap has no link or direction, so every partial frame is suspect.
                 finishCaptures(dropped: count)
                 await reportStatus()
             case .visibility(let visible):
@@ -299,7 +296,6 @@ actor RelayService {
                 try await socket.send(response)
             }
         } catch {
-            // Connection closed, timed out, or failed TLS-PSK handshake.
         }
     }
 
@@ -371,7 +367,6 @@ actor RelayService {
             }
             let epoch = journalEpoch
             guard await isLogsAuthorized(expectedGeneration), expectedGeneration == generation else { return stale }
-            // A clear can rotate the journal while the runtime checks permission.
             if epoch != journalEpoch, case .logs(let page) = response.result {
                 return readLogs(id: request.id, after: .cursor(page.next), limit: limit, flushPending: false)
             }

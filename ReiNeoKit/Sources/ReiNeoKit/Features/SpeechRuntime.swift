@@ -156,7 +156,6 @@ extension GlassesRuntime {
             return
         }
         if let attempt = job.retry(after: error) {
-            // Discard the previous service's queue without disturbing another subscriber.
             audio.stopListening(session)
             audio.listen(session)
             if session.feature == .teleprompter {
@@ -193,7 +192,6 @@ extension GlassesRuntime {
         switch session.feature {
         case .captions:
             if audio?.sharedInput(of: .assistant) == session {
-                // The glasses are still streaming. Keep the input until the assistant has finished.
                 audio?.stopListening(session)
                 cancelVoice(.captions)
                 captions?.loseService()
@@ -262,8 +260,6 @@ extension GlassesRuntime {
     func disconnectSpeech(on link: Link? = nil) {
         func lost(_ route: Link?) -> Bool { link == nil || route == link }
 
-        // Revoke every input first on a full disconnect. With one link left, the
-        // owner can still need to close an assistant on that surviving link.
         if link == nil { audio?.close() }
         if lost(museVoice?.source.link) { endMuseVoice() }
         if lost(rewind?.link) { endRewind() }

@@ -30,7 +30,6 @@ extension GlassesRuntime {
         if let kind = try await store.delete(id) { historyUpdated(kind) }
     }
 
-    /// Preserve the runtime's event order without making Bluetooth wait for SwiftData.
     func archive(_ kind: Conversation.Kind, _ write: @escaping @Sendable (SpeechHistory) async throws -> Bool) {
         let store = openHistory()
         let preceding = historyWrite
@@ -53,7 +52,6 @@ extension GlassesRuntime {
     }
 
     private func isLiveConversation(_ id: UUID) -> Bool {
-        // A Life Log entry can still receive final text after releasing its microphone.
         lifeLog?.audio.id == id || AudioFeature.allCases.contains { audio?.current($0)?.id == id }
     }
 }

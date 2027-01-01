@@ -491,7 +491,6 @@ private extension XCUIApplication {
     }
 
     func reveal(_ row: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        // One full swipe can carry a row from behind the tab bar to behind Search.
         let upper = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.36))
         let lower = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
         for _ in 0..<8 {

@@ -32,7 +32,6 @@ public struct LocalStorage: Equatable, Sendable {
             do {
                 snapshot.sizes[area] = try size(of: area.folder(in: parent))
             } catch let error as CocoaError where error.isFileError {
-                // Keep the other categories visible. This area and the total are unknown.
                 continue
             }
         }

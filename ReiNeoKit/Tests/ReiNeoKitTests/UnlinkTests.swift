@@ -180,7 +180,6 @@ struct UnlinkTests {
     }
 
     @Test func findingGlassesStillPairedAfterOfflineRemovalExplainsHowToRecover() async throws {
-        // Previous versions could delete the local registration while offline.
         let retry = ConnectedGlasses()
         let runtime = retry.runtime
         let setup = Task {
