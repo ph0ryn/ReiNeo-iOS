@@ -381,4 +381,42 @@ struct LifeLogRuntimeTests {
         #expect(try await g.messages(on: 13) == [LifeLogWire.viewing(true)])
         await g.runtime.stopLifeLog()
     }
+
+    @Test func failedLifeLogStartDoesNotBeginTranscription() async throws {
+        defer { clean() }
+        let g = try await speech.setup(runtime: makeRuntime())
+        try await g.receive(13, wake.encoded)
+        let call = try await speech.service.call(0)
+        try await g.runtime.fillDeliveryWindow()
+        await call.emit(.ready)
+        let state = await g.runtime.state
+        #expect(state.lifeLog.phase == .idle)
+        #expect(state.lifeLog.issue != nil)
+        #expect(state.microphoneOwner == nil)
+        #expect(!call.feed.isOpen)
+        #expect(!state.diagnostics.contains { $0.message == "Life Log transcription started" })
+    }
+
+    @Test(arguments: [true, false])
+    func declinedBackgroundTimeLeavesNoClaimAndAllowsFinalText(foreground: Bool) async throws {
+        defer {
+            clean()
+            try? FileManager.default.removeItem(at: speech.folder)
+        }
+        let g = try await speech.setup(runtime: makeRuntime())
+        await g.runtime.setForeground(foreground)
+        try await g.receive(13, wake.encoded)
+        let call = try await speech.service.call(0)
+        await call.emit(.ready)
+        try await g.receive(13, Message(type: 165, text: #"{"rc":1}"#).encoded)
+        let job = try #require(await g.completionChanges().began.first)
+        await g.runtime.handle(.completionDeclined(job))
+        #expect(await g.runtime.completions.isEmpty)
+        #expect(await g.runtime.state.lifeLog.phase == .finishing)
+        await call.emit(.dictation(round: "1", text: "Saved", final: true))
+        await call.emit(.finished)
+        #expect(try await g.runtime.conversations().first?.entries.map(\.input) == ["Saved"])
+        #expect(await g.runtime.state.lifeLog.phase == .idle)
+        #expect(await g.completionChanges().isEmpty)
+    }
 }

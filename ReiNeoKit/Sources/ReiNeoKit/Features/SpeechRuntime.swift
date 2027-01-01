@@ -151,11 +151,13 @@ extension GlassesRuntime {
 
     func voiceFailed(_ error: Error, _ session: AudioSession, _ id: UUID) {
         guard let job = currentVoice(session, id), let audio else { return }
+        let failure = VoiceFailure(error)
         if session.feature == .muse {
-            endMuseVoice(MuseVoiceStatus(error))
+            state.muse.voiceIssue = failure.localizedDescription
+            endMuseVoice(MuseVoiceStatus(failure))
             return
         }
-        if let attempt = job.retry(after: error) {
+        if let attempt = job.retry(after: failure) {
             audio.stopListening(session)
             audio.listen(session)
             if session.feature == .teleprompter {
@@ -173,12 +175,7 @@ extension GlassesRuntime {
             publish()
             return
         }
-        let message =
-            (error as? VoiceFailure)?.localizedDescription ?? (error as? CloudError)?.localizedDescription
-            ?? (error is AudioFeed.FeedError
-                ? "The voice service couldn’t keep up with the microphone."
-                : VoiceFailure.badReply.localizedDescription)
-        failVoice(session, message)
+        failVoice(session, failure.localizedDescription)
     }
 
     func forwardAudio(_ bytes: Data, from source: AudioSession, activity: VoiceActivity? = nil) {

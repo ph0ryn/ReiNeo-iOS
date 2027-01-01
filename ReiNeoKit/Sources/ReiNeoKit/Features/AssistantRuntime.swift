@@ -139,8 +139,15 @@ extension GlassesRuntime {
     private func startQuestion(_ session: AssistantSession) {
         state.speech.issue = nil
         state.speech.assistant = session.live
-        sendSpeech(13, on: session.link, try AssistantWire.control(53, 1))
+        guard sendSpeech(13, on: session.link, try AssistantWire.control(53, 1)) != nil else {
+            return assistantStartFailed()
+        }
         startVoice(.assistant(session.live.language), for: session.audio)
+    }
+
+    private func assistantStartFailed() {
+        endAssistant(reason: nil)
+        speechIssue("Couldn’t start the assistant on your glasses.")
     }
 
     private func expireAssistant(_ round: String) {
@@ -190,11 +197,10 @@ extension GlassesRuntime {
         let link = session.link
         switch event {
         case .ready:
+            guard session.live.shared || sendSpeech(13, on: link, try AssistantWire.control(2, 1)) != nil,
+                sendSpeech(13, on: link, try AssistantWire.control(9, 4)) != nil
+            else { return assistantStartFailed() }
             session.listen()
-            if session.recording {
-                sendSpeech(13, on: link, try AssistantWire.control(2, 1))
-            }
-            sendSpeech(13, on: link, try AssistantWire.control(9, 4))
         case .speechBegan: heardSpeech(session)
         case .speechEnded, .thinking: finishQuestion(session)
         case .transcript(let text, let final):

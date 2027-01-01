@@ -15,11 +15,11 @@ final class AudioRouter {
     }
 
     let connection: UUID
-    private let capacity: Int
+    private let capacity: Int?
     private var consumers: [AudioFeature: Consumer] = [:]
     private(set) var owner: AudioSession?
 
-    init(connection: UUID, capacity: Int = 100) {
+    init(connection: UUID, capacity: Int? = nil) {
         self.connection = connection
         self.capacity = capacity
     }
@@ -68,7 +68,7 @@ final class AudioRouter {
         case .acquire: owner = key
         case .share: break
         }
-        consumers[feature] = Consumer(session: key, feed: AudioFeed(capacity: capacity))
+        consumers[feature] = Consumer(session: key, feed: makeFeed(for: feature))
         return Start(session: key, ended: removed, duplicate: false)
     }
 
@@ -120,12 +120,17 @@ final class AudioRouter {
         refresh()
     }
 
+    private func makeFeed(for feature: AudioFeature) -> AudioFeed {
+        // Life Log delivers about 20 seconds of 60 ms frames in one burst.
+        AudioFeed(capacity: capacity ?? (feature == .lifeLog ? 400 : 100))
+    }
+
     private func refresh() {
         guard let owner else { return }
         let active = consumers[owner.feature]?.paused == false
         for (feature, consumer) in consumers {
             if active && !consumer.paused && consumer.listening {
-                if consumer.feed == nil { consumers[feature]?.feed = AudioFeed(capacity: capacity) }
+                if consumer.feed == nil { consumers[feature]?.feed = makeFeed(for: feature) }
             } else {
                 consumer.feed?.close()
                 consumers[feature]?.feed = nil

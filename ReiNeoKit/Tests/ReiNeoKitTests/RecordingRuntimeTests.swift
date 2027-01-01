@@ -440,4 +440,21 @@ struct RecordingRuntimeTests {
         try await g.receive(14, idle.encoded)
         #expect(await g.runtime.state.recording.inventory?.total == 0)
     }
+
+    @Test(arguments: [true, false])
+    func failedRecordingStartReleasesTheRecorder(fromPhone: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let g = try await setup()
+        try await g.runtime.fillDeliveryWindow()
+        if fromPhone { await g.runtime.startRecording() } else { try await g.receive(14, begin.encoded) }
+        for await state in await g.runtime.updates() where state.recording.phase != .preparing {
+            #expect(state.recording.phase == .idle)
+            #expect(state.recording.issue != nil)
+            #expect(state.microphoneOwner == nil)
+            break
+        }
+        await g.runtime.stopRecording()
+        await g.runtime.interruptRecording()
+        try await wait(g, for: .idle)
+    }
 }

@@ -61,7 +61,6 @@ extension GlassesRuntime {
         if !wakes.isEmpty {
             switch (frame.bus, message.type) {
             case (13, 8): cancelWake(.assistant)
-            case (13, 165): cancelWake(.lifeLog)
             case (14, 4), (14, 8):
                 if let id = try message.object()["uuid"] as? String { cancelWake(.recording, id: id) }
             case (19, 3), (19, 11):

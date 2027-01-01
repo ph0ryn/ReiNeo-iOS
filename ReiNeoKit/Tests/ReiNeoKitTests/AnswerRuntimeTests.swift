@@ -228,4 +228,21 @@ struct AnswerRuntimeTests {
         #expect(await fixture.service.calls.count == 1)
         #expect(await other.runtime.state.answers.phase == .idle)
     }
+
+    @Test(arguments: [true, false])
+    func failedAnswerStartDoesNotEnterListening(fromPhone: Bool) async throws {
+        let g = try await setup()
+        try await g.runtime.fillDeliveryWindow()
+        if fromPhone {
+            await g.runtime.startAnswers()
+        } else {
+            try await g.receive(23, start.encoded)
+            let call = try await fixture.service.call(0)
+            await call.emit(.ready)
+            #expect(!call.feed.isOpen)
+        }
+        #expect(await g.runtime.state.answers.phase == .idle)
+        #expect(await g.runtime.state.answers.issue != nil)
+        #expect(await g.runtime.state.microphoneOwner == nil)
+    }
 }

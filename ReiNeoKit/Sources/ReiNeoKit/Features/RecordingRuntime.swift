@@ -149,12 +149,11 @@ extension GlassesRuntime {
             }
             current.sink = sink
             state.recording.pendingSaves += 1
-            if fromGlasses {
-                sendSpeech(14, on: link, try request.message(result: 1))
-                setRecordingPhase(.recording)
+            if sendSpeech(14, on: link, try request.message(result: fromGlasses ? 1 : nil)) != nil {
+                setRecordingPhase(fromGlasses ? .recording : .starting)
             } else {
-                sendSpeech(14, on: link, try request.message())
-                setRecordingPhase(.starting)
+                recordingIssue("Couldn’t start Voice Memo on your glasses.")
+                finishRecording(complete: false)
             }
             let result = await sink.result.result
             state.recording.pendingSaves -= 1

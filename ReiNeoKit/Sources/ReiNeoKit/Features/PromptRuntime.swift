@@ -61,7 +61,9 @@ extension GlassesRuntime {
             let session = try PromptSession(script, mode: mode, link: link, reader: reader, file: script.file())
             prompter = session
             state.prompt = PromptState(phase: .checking, script: script, mode: mode)
-            send(20, try PromptWire.query().encoded, on: link)
+            guard send(20, try PromptWire.query().encoded, on: link) != nil else {
+                return finishPrompt("Couldn’t check the teleprompter.")
+            }
             watchPrompt(session, seconds: 8)
             publish()
         } catch { finishPrompt("Couldn’t prepare this script for the glasses.") }
@@ -172,8 +174,10 @@ extension GlassesRuntime {
                 return
             }
             let start = try PromptWire.start(session.upload.sender.info, mode: session.mode, layout: report.layout)
+            guard send(20, start.encoded, on: session.link) != nil else {
+                return finishPrompt("Couldn’t send the script to your glasses.")
+            }
             state.prompt.phase = .opening
-            send(20, start.encoded, on: session.link)
             watchPrompt(session, seconds: 10)
             return
         }
@@ -196,8 +200,10 @@ extension GlassesRuntime {
         switch report.state {
         case .previewing where phase == .starting && !session.cueSent:
             let cue = try PromptWire.cue(session.upload.sender.info, mode: session.mode, layout: report.layout)
+            guard send(20, cue.encoded, on: session.link) != nil else {
+                return finishPrompt("Couldn’t start the teleprompter.")
+            }
             session.cueSent = true
-            send(20, cue.encoded, on: session.link)
             watchPrompt(session, seconds: 10, readBack: true)
         case .playing where phase != .pausing:
             session.stopWatching()

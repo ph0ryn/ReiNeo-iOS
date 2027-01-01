@@ -23,12 +23,14 @@ enum MuseVoiceStatus: UInt8, Error {
     case empty = 11
 
     init(_ error: Error) {
-        switch error {
-        case VoiceFailure.timedOut: self = .timeout
-        case VoiceFailure.disconnected, CloudError.serviceUnavailable, is URLError: self = .network
-        case VoiceFailure.rejected, CloudError.signInRequired, CloudError.notProvisioned: self = .service
-        case let status as MuseVoiceStatus: self = status
-        default: self = .invalid
+        if let status = error as? MuseVoiceStatus {
+            self = status
+            return
+        }
+        switch VoiceFailure(error) {
+        case .timedOut: self = .timeout
+        case .disconnected, .cloud(.serviceUnavailable): self = .network
+        default: self = .service
         }
     }
 

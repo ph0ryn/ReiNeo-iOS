@@ -135,16 +135,17 @@ extension GlassesRuntime {
         let plan = VoicePlan.rewind(language: language, task: session.id)
         state.rewind.phase = .connecting
         log("Live Rewind started")
+        let trace = VoiceTrace(self)
         session.task = Task { [weak self, voice] in
             do {
                 try Task.checkCancellation()
-                try await voice.run(plan, model, feed, nil) { [weak self] event in
+                try await voice.run(plan, model, feed, nil, trace) { [weak self] event in
                     await self?.rewindEvent(event, token)
                 }
                 await self?.rewindFailed(token, .network)
             } catch {
                 if await self?.handleAccountExpiry(error) == true { return }
-                await self?.rewindFailed(token, error as? VoiceFailure == .timedOut ? .timeout : .network)
+                await self?.rewindFailed(token, RewindFailure(error))
             }
         }
     }
@@ -167,7 +168,7 @@ extension GlassesRuntime {
                 state.rewind.text = session.replies.lastText
             case .finished:
                 guard session.ready, session.window.finished else {
-                    endRewind(.network)
+                    endRewind(.service(.badReply))
                     return
                 }
                 var receipt: UInt16?
@@ -178,7 +179,7 @@ extension GlassesRuntime {
             default: return
             }
             publish()
-        } catch { endRewind(.network) }
+        } catch { endRewind(RewindFailure(error)) }
     }
 
     private func rememberRewind(_ id: String) {
@@ -211,6 +212,7 @@ extension GlassesRuntime {
                 switch failure {
                 case .overflow: "Too many audio packets arrived out of order."
                 case .timeout: "Live Rewind timed out."
+                case .service(let failure): failure.localizedDescription
                 case .network: "Couldn’t transcribe the recent conversation."
                 case .unavailable: nil
                 }

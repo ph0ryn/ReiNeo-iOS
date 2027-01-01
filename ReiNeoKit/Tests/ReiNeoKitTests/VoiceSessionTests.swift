@@ -288,4 +288,86 @@ struct VoiceSessionTests {
         _ = try await connect(.init(transcribing: "ja-JP"), next)
         #expect(reads.withLock { $0 } == 6)
     }
+
+    @Test(.timeLimit(.minutes(1)), arguments: ["config", "receive", "send", "ping", "close"])
+    func socketFailureReportsOnlySafeMetadata(phase: String) async throws {
+        let wire = VoiceWire(service: .lifeLog("private-task"), language: "en-US", account: "private-user")
+        let input = AsyncStream<Data>.makeStream()
+        let closed = Mutex(false)
+        let error = NSError(
+            domain: NSPOSIXErrorDomain, code: Int(ECONNRESET),
+            userInfo: [NSLocalizedDescriptionKey: "secret", NSURLErrorFailingURLErrorKey: URL(string: "https://private")!])
+        let client = VoiceClient { _, _, feed, _, trace, event in
+            let socket = VoiceSocket(
+                send: { bytes in
+                    if phase == "config" || bytes != wire.config() { throw error }
+                    input.continuation.yield(Data([8, 9, 50, 2, 8, 3]))
+                    if phase == "receive" || phase == "close" { input.continuation.finish() }
+                    if phase == "send" { #expect(feed.send(opusSilence, at: .now)) }
+                },
+                receive: {
+                    for await bytes in input.stream { return bytes }
+                    throw error
+                },
+                close: {
+                    closed.withLock { $0 = true }
+                    input.continuation.finish()
+                },
+                ping: { throw error },
+                status: { (closed.withLock { $0 } || phase == "close" ? .goingAway : .invalid, 101) })
+            try await socket.run(wire, feed: feed, pingInterval: .milliseconds(50), trace: trace, receiveEvent: event)
+        }
+        let g = try await SpeechRuntimeTests().setup(runtime: GlassesRuntime(voice: client))
+        try await g.receive(13, Message(type: 161).encoded)
+        for await state in await g.runtime.updates() where state.lifeLog.issue != nil {
+            #expect(state.lifeLog.issue == VoiceFailure.disconnected.localizedDescription)
+            let incidents = state.diagnostics.filter { $0.message.hasPrefix("Voice failure ") }
+            try #require(incidents.count == 1)
+            let entry = incidents[0]
+            #expect(entry.connection == nil)
+            let message = entry.message
+            #expect(message.contains("phase=\(phase) "))
+            #expect(message.contains("elapsedMs="))
+            #expect(message.contains("domain=NSPOSIXErrorDomain code=\(ECONNRESET)"))
+            #expect(message.contains("http=101"))
+            #expect(message.contains("close=1001") == (phase == "close"))
+            #expect(!message.contains("private") && !message.contains("secret"))
+            break
+        }
+    }
+
+    @Test func diagnosticsDistinguishNonBinaryRepliesAndOmitUntrustedDomains() async throws {
+        let runtime = GlassesRuntime()
+        let trace = VoiceTrace(runtime)
+        await trace.failure(VoiceFailure.nonBinary, during: .receive)
+        await trace.failure(URLError(.badServerResponse), during: .config, http: 403)
+        await trace.failure(NSError(domain: "https://private", code: 42), during: .send)
+        let messages = await runtime.state.diagnostics.map(\.message)
+        try #require(messages.count == 3)
+        #expect(messages[0].contains("reply=nonBinary"))
+        #expect(messages[1].contains("domain=NSURLErrorDomain code=-1011 http=403"))
+        #expect(messages[2].contains("domain=other code=42"))
+    }
+
+    @Test func cancellingTheSocketLocallyDoesNotReportAPeerClose() async throws {
+        let runtime = GlassesRuntime()
+        let wire = VoiceWire(service: .recognition, language: "en-US", account: "demo")
+        let input = AsyncStream<Data>.makeStream()
+        let output = VoiceInbox()
+        let socket = VoiceSocket(
+            send: { await output.write($0) },
+            receive: {
+                for await bytes in input.stream { return bytes }
+                throw URLError(.cancelled)
+            }, close: { input.continuation.finish() },
+            status: { (.goingAway, 101) })
+        let task = Task {
+            try await socket.run(wire, feed: AudioFeed(capacity: 1), trace: VoiceTrace(runtime)) { _ in }
+        }
+        var sent = output.frames.stream.makeAsyncIterator()
+        #expect(await sent.next() == wire.config())
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(await runtime.state.diagnostics.isEmpty)
+    }
 }

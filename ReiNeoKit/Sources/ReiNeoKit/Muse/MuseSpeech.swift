@@ -233,7 +233,6 @@ extension GlassesRuntime {
             }
             switch status {
             case .network: state.muse.voiceIssue = "The voice connection was interrupted."
-            case .service: state.muse.voiceIssue = "RayNeo couldn’t start voice recognition."
             case .timeout: state.muse.voiceIssue = "Voice recognition timed out."
             case .tooLong: state.muse.voiceIssue = "Try a shorter voice message."
             default: break

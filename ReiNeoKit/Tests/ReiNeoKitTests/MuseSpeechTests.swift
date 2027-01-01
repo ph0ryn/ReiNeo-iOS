@@ -284,4 +284,19 @@ struct MuseSpeechTests {
         #expect(await other.runtime.state.muse.ready)
         #expect(await other.runtime.state.muse.voice == .idle)
     }
+
+    @Test func malformedServiceReplyIsDistinctFromInvalidMuseAudio() async throws {
+        defer { setup.cleanup() }
+        let g = try await paired()
+        try await g.muse(sample(0))
+        let call = try await cloud.call(0)
+        await call.emit(.ready)
+        try await g.muse(end(1))
+        await cloud.fail(0, with: .badReply)
+        for await state in await g.runtime.updates() where state.muse.voice == .idle {
+            #expect(state.muse.voiceIssue == VoiceFailure.badReply.localizedDescription)
+            break
+        }
+        #expect(try await g.outgoingMuse().map(\.packet) == [.voiceText(42, 5, part: 0, count: 1, text: "")])
+    }
 }

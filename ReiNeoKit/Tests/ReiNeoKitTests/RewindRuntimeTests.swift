@@ -188,4 +188,18 @@ struct RewindRuntimeTests {
         #expect(await g.runtime.state.rewind.text.isEmpty)
         #expect(await g.runtime.state.rewind.phase == .idle)
     }
+
+    @Test(.timeLimit(.minutes(1))) func malformedRewindRepliesAreNotNetworkFailures() async throws {
+        let g = try await setup()
+        try await g.receive(29, wire.packet(0, [1], end: true).encoded)
+        let call = try await speech.service.call(0)
+        await call.emit(.ready)
+        await speech.service.fail(0, with: .badReply)
+        for await state in await g.runtime.updates() where state.rewind.phase == .idle {
+            #expect(state.rewind.issue == VoiceFailure.badReply.localizedDescription)
+            break
+        }
+        let result = try #require(try await g.messages(on: 29).last)
+        #expect(try result.object()["text"] as? String == "Service error")
+    }
 }

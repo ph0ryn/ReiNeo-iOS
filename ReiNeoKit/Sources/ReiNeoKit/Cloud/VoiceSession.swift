@@ -63,29 +63,58 @@ struct VoiceEndpoint: Sendable {
 
 typealias VoiceReceiver = @Sendable (VoiceEvent) async -> Void
 
+struct VoiceTrace: Sendable {
+    enum Phase: String { case config, send, receive, ping, close }
+
+    private let start = ContinuousClock.now
+    private weak var runtime: GlassesRuntime?
+
+    init(_ runtime: GlassesRuntime) { self.runtime = runtime }
+
+    func failure(
+        _ error: Error, during phase: Phase, close: URLSessionWebSocketTask.CloseCode = .invalid, http: Int? = nil
+    ) async {
+        guard !Task.isCancelled else { return }
+        let elapsed = start.duration(to: .now).components
+        let ms = elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000
+        let ns = error as NSError
+        // NSError can contain arbitrary domains, descriptions, failing URLs and credentials.
+        let domain: String
+        switch ns.domain {
+        case NSURLErrorDomain, NSPOSIXErrorDomain, NSCocoaErrorDomain, NSOSStatusErrorDomain: domain = ns.domain
+        default:
+            switch error {
+            case is VoiceFailure: domain = "VoiceFailure"
+            case is CloudError: domain = "CloudError"
+            case is WireError: domain = "WireError"
+            case is AudioFeed.FeedError: domain = "AudioFeed"
+            case is NWError: domain = "NWError"
+            default: domain = "other"
+            }
+        }
+        let stage = close == .invalid ? phase : .close
+        var text = "Voice failure phase=\(stage.rawValue) elapsedMs=\(ms) domain=\(domain) code=\(ns.code)"
+        if error as? VoiceFailure == .nonBinary { text += " reply=nonBinary" }
+        if close != .invalid { text += " operation=\(phase.rawValue) close=\(close.rawValue)" }
+        if let http { text += " http=\(http)" }
+        await runtime?.log(text, includeConnection: false)
+    }
+}
+
 struct VoiceClient: Sendable {
-    var run: @Sendable (VoicePlan, String, AudioFeed, UUID?, @escaping VoiceReceiver) async throws -> Void
+    var run: @Sendable (VoicePlan, String, AudioFeed, UUID?, VoiceTrace, @escaping VoiceReceiver) async throws -> Void
 
     static func live(_ cloud: RayNeoCloud) -> Self {
-        Self { plan, model, feed, retryGroup, receive in
-            var network: String?
-            if case .translation = plan {
-                let monitor = NWPathMonitor()
-                defer { monitor.cancel() }
-                var paths = monitor.makeAsyncIterator()
-                guard let path = await paths.next(), path.status == .satisfied else {
-                    throw CloudError.serviceUnavailable
-                }
-                if path.usesInterfaceType(.wifi) {
-                    network = "WIFI"
-                } else if path.usesInterfaceType(.cellular) {
-                    network = "CELLULAR"
-                } else {
-                    network = "OTHER"
-                }
+        Self { plan, model, feed, retryGroup, trace, receive in
+            let endpoint: VoiceEndpoint
+            do {
+                let network = try await networkType(for: plan)
+                try Task.checkCancellation()
+                endpoint = try await cloud.prepareVoice(plan, model: model, network: network, retryGroup: retryGroup)
+            } catch {
+                await trace.failure(error, during: .config)
+                throw error
             }
-            try Task.checkCancellation()
-            let endpoint = try await cloud.prepareVoice(plan, model: model, network: network, retryGroup: retryGroup)
             try Task.checkCancellation()
             guard feed.isOpen else { throw CancellationError() }
             let task = RejectRedirects.session.webSocketTask(with: endpoint.request)
@@ -93,35 +122,44 @@ struct VoiceClient: Sendable {
             let socket = VoiceSocket(
                 send: { try await task.send(.data($0)) },
                 receive: {
-                    guard case .data(let bytes) = try await task.receive() else { throw VoiceFailure.badReply }
+                    guard case .data(let bytes) = try await task.receive() else { throw VoiceFailure.nonBinary }
                     return bytes
                 }, close: { task.cancel(with: .goingAway, reason: nil) },
-                ping: {
-                    let pong = AsyncStream<Bool>.makeStream()
-                    task.sendPing { error in
-                        pong.continuation.yield(error == nil)
-                        pong.continuation.finish()
-                    }
-                    try await withThrowingTaskGroup(of: Void.self) { group in
-                        group.addTask {
-                            var replies = pong.stream.makeAsyncIterator()
-                            guard await replies.next() == true else { throw VoiceFailure.disconnected }
-                        }
-                        group.addTask {
-                            try await Task.sleep(for: .seconds(10))
-                            throw VoiceFailure.timedOut
-                        }
-                        try await group.next()
-                        group.cancelAll()
-                    }
-                })
+                ping: { try await ping(task) },
+                status: { (task.closeCode, (task.response as? HTTPURLResponse)?.statusCode) })
             task.resume()
-            do {
-                try await socket.run(endpoint.wire, feed: feed, receiveEvent: receive)
-            } catch is URLError {
-                if Task.isCancelled { throw CancellationError() }
-                throw VoiceFailure.disconnected
+            try await socket.run(endpoint.wire, feed: feed, trace: trace, receiveEvent: receive)
+        }
+    }
+
+    private static func networkType(for plan: VoicePlan) async throws -> String? {
+        guard case .translation = plan else { return nil }
+        let monitor = NWPathMonitor()
+        defer { monitor.cancel() }
+        var paths = monitor.makeAsyncIterator()
+        guard let path = await paths.next(), path.status == .satisfied else {
+            throw CloudError.serviceUnavailable
+        }
+        if path.usesInterfaceType(.wifi) { return "WIFI" }
+        if path.usesInterfaceType(.cellular) { return "CELLULAR" }
+        return "OTHER"
+    }
+
+    private static func ping(_ task: URLSessionWebSocketTask) async throws {
+        let pong = AsyncThrowingStream<Void, Error>.makeStream()
+        task.sendPing { error in pong.continuation.finish(throwing: error) }
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask {
+                var replies = pong.stream.makeAsyncIterator()
+                _ = try await replies.next()
+                try Task.checkCancellation()
             }
+            group.addTask {
+                try await Task.sleep(for: .seconds(10))
+                throw VoiceFailure.timedOut
+            }
+            try await group.next()
+            group.cancelAll()
         }
     }
 }
@@ -131,26 +169,56 @@ struct VoiceSocket: Sendable {
     var receive: @Sendable () async throws -> Data
     var close: @Sendable () -> Void
     var ping: (@Sendable () async throws -> Void)?
+    var status: @Sendable () -> (URLSessionWebSocketTask.CloseCode, Int?) = { (.invalid, nil) }
+
+    private struct FailedOperation: Error {
+        let phase: VoiceTrace.Phase
+        let cause: Error
+        let close: URLSessionWebSocketTask.CloseCode
+        let http: Int?
+    }
+
+    private func failure(_ error: Error, during phase: VoiceTrace.Phase) -> FailedOperation {
+        // Snapshot before cancelling sibling operations or sending our own goingAway.
+        let (code, http) = status()
+        return FailedOperation(phase: phase, cause: error, close: code, http: http)
+    }
 
     func run(
         _ wire: VoiceWire, feed: AudioFeed, handshakeTimeout: Duration = .seconds(8),
-        pingInterval: Duration = .seconds(15), receiveEvent: @escaping VoiceReceiver
+        pingInterval: Duration = .seconds(15), trace: VoiceTrace? = nil, receiveEvent: @escaping VoiceReceiver
     ) async throws {
-        try await withTaskCancellationHandler {
-            try Task.checkCancellation()
-            try await exchangeConfiguration(wire, timeout: handshakeTimeout)
-            guard !Task.isCancelled, feed.isOpen else {
-                close()
-                throw CancellationError()
-            }
-            await receiveEvent(.ready)
-            try await withThrowingTaskGroup(of: Bool.self) { tasks in
-                // Close the socket before waiting for cancellation of an outstanding receive.
-                defer {
-                    tasks.cancelAll()
+        do {
+            try await withTaskCancellationHandler {
+                try Task.checkCancellation()
+                try await exchangeConfiguration(wire, timeout: handshakeTimeout)
+                guard !Task.isCancelled, feed.isOpen else {
                     close()
+                    throw CancellationError()
                 }
-                tasks.addTask {
+                await receiveEvent(.ready)
+                try await stream(wire, feed: feed, pingInterval: pingInterval, receiveEvent: receiveEvent)
+            } onCancel: {
+                close()
+            }
+        } catch let failure as FailedOperation {
+            try Task.checkCancellation()
+            await trace?.failure(failure.cause, during: failure.phase, close: failure.close, http: failure.http)
+            throw failure.cause
+        }
+    }
+
+    private func stream(
+        _ wire: VoiceWire, feed: AudioFeed, pingInterval: Duration, receiveEvent: @escaping VoiceReceiver
+    ) async throws {
+        try await withThrowingTaskGroup(of: Bool.self) { tasks in
+            // Close the socket before waiting for cancellation of an outstanding receive.
+            defer {
+                tasks.cancelAll()
+                close()
+            }
+            tasks.addTask {
+                do {
                     var index = 0
                     var samples = feed.makeAsyncIterator()
                     while let sample = try await samples.next() {
@@ -163,8 +231,10 @@ struct VoiceSocket: Sendable {
                     try Task.checkCancellation()
                     if let end = wire.finish() { try await send(end) }
                     return false
-                }
-                tasks.addTask {
+                } catch { throw failure(error, during: .send) }
+            }
+            tasks.addTask {
+                do {
                     while !Task.isCancelled {
                         let events = try wire.events(await receive())
                         for event in events where event != .ready {
@@ -174,9 +244,11 @@ struct VoiceSocket: Sendable {
                         }
                     }
                     throw CancellationError()
-                }
-                if let ping {
-                    tasks.addTask {
+                } catch { throw failure(error, during: .receive) }
+            }
+            if let ping {
+                tasks.addTask {
+                    do {
                         while !Task.isCancelled {
                             try await Task.sleep(for: pingInterval)
                             try await ping()
@@ -184,14 +256,12 @@ struct VoiceSocket: Sendable {
                             await receiveEvent(.pong)
                         }
                         throw CancellationError()
-                    }
-                }
-                while let finished = try await tasks.next() {
-                    if finished { return }
+                    } catch { throw failure(error, during: .ping) }
                 }
             }
-        } onCancel: {
-            close()
+            while let finished = try await tasks.next() {
+                if finished { return }
+            }
         }
     }
 
@@ -213,8 +283,9 @@ struct VoiceSocket: Sendable {
                 throw VoiceFailure.timedOut
             }
             do { try await tasks.next() } catch {
+                let problem = failure(error, during: .config)
                 close()
-                throw error
+                throw problem
             }
             tasks.cancelAll()
         }

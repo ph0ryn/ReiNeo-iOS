@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 extension Data {
     fileprivate mutating func channels(_ field: UInt64, stereo: Bool) {
@@ -59,13 +60,31 @@ enum VoiceEvent: Sendable, Equatable {
 }
 
 enum VoiceFailure: LocalizedError, Equatable {
-    case rejected, timedOut, disconnected, badReply, unsupportedAction
+    case rejected, timedOut, disconnected, badReply, nonBinary, unsupportedAction, audioBacklog, unexpected
+    case cloud(CloudError)
+
+    init(_ error: Error) {
+        switch error {
+        case let failure as VoiceFailure: self = failure
+        case let cloud as CloudError: self = .cloud(cloud)
+        case is AudioFeed.FeedError: self = .audioBacklog
+        case is WireError: self = .badReply
+        case let url as URLError: self = url.code == .timedOut ? .timedOut : .disconnected
+        case let posix as POSIXError: self = posix.code == .ETIMEDOUT ? .timedOut : .disconnected
+        case is NWError: self = .disconnected
+        default: self = .unexpected
+        }
+    }
+
     var errorDescription: String? {
         switch self {
+        case .cloud(let error): error.localizedDescription
+        case .audioBacklog: "The voice service couldn’t keep up with the microphone."
+        case .unexpected: "The voice session failed unexpectedly."
         case .rejected: "The RayNeo service declined the session. Check your account and language settings."
         case .timedOut: "The RayNeo service didn’t respond in time."
         case .disconnected: "The voice connection was interrupted."
-        case .badReply: "The voice service sent an unsupported response."
+        case .badReply, .nonBinary: "The voice service sent an unsupported response."
         case .unsupportedAction: "ReiNeo can answer questions, but it can’t perform this action."
         }
     }

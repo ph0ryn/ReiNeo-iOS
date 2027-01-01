@@ -452,4 +452,21 @@ struct WakeTests {
         #expect(try await reader.next()?.bytes == Data([2]))
         await g.runtime.stopTranslation()
     }
+
+    @Test(arguments: ["current", "tagged", "otherLink", "malformed"])
+    func onlyAnUntaggedStopCanCancelAPendingLifeLogWake(kind: String) async throws {
+        let g = try await begin()
+        try await g.authenticate()
+        await g.runtime.handle(.accessory(g.id, .connected("fixture")))
+        try await g.receive(13, Message(type: 161).encoded)
+        let stop = switch kind {
+        case "tagged": #"{"taskId":"old","rc":1}"#
+        case "malformed": #"{"rc":true}"#
+        default: #"{"rc":1}"#
+        }
+        try await g.receive(13, Message(type: 165, text: stop).encoded, on: kind == "otherLink" ? .mfi : .ble)
+        try await g.receive(15, speech.settings.encoded)
+        #expect(await g.runtime.state.lifeLog.phase == (kind == "current" ? .idle : .connecting))
+        await g.runtime.stopLifeLog()
+    }
 }

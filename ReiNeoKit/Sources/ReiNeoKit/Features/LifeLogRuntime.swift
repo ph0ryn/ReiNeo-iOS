@@ -95,11 +95,15 @@ extension GlassesRuntime {
             // The device may also send cached packets from an earlier task.
             return
         case 165:
-            guard let lifeLog, lifeLog.link == link, lifeLog.phase != .finishing else { return }
             let body = try message.object()
-            guard body["rc"] is Int, body["taskId"] == nil || body["taskId"] as? String == lifeLog.task else {
-                return
+            guard body.integer("rc") != nil else { throw WireError.malformed }
+            // A pending wake has not yet been assigned a task ID.
+            if body["taskId"] == nil, wakes.contains(where: { $0.feature == .lifeLog && $0.link == link }) {
+                cancelWake(.lifeLog)
             }
+            guard let lifeLog, lifeLog.link == link, lifeLog.phase != .finishing,
+                body["taskId"] == nil || body["taskId"] as? String == lifeLog.task
+            else { return }
             guard lifeLog.started else {
                 endLifeLog(notify: false)
                 return
@@ -136,9 +140,13 @@ extension GlassesRuntime {
                 lifeLogIssue(reason)
                 return
             }
+            guard sendSpeech(13, on: lifeLog.link, try LifeLogWire.start(lifeLog.task)) != nil else {
+                endLifeLog(notify: false)
+                lifeLogIssue("Couldn’t start Life Log on your glasses.")
+                return
+            }
             lifeLog.beginTranscription()
             state.lifeLog.phase = lifeLog.phase
-            sendSpeech(13, on: lifeLog.link, try LifeLogWire.start(lifeLog.task))
             updateLifeLogPage()
             log("Life Log transcription started")
             publish()

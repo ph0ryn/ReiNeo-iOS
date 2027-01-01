@@ -114,7 +114,7 @@ public final class GlassesController {
             self.events.continuation.yield(.completionExpired(job))
         }
         guard id != .invalid else {
-            events.continuation.yield(.diagnostic("iOS declined extra time for “\(job.name)”"))
+            events.continuation.yield(.completionDeclined(job))
             return
         }
         completions[job] = id

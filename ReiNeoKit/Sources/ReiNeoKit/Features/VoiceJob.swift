@@ -33,7 +33,8 @@ final class VoiceJob {
             do {
                 if let delay = attempt.delay { try await Task.sleep(for: delay) }
                 try Task.checkCancellation()
-                try await voice.run(plan, model, feed, retryGroup) { [weak runtime] event in
+                guard let trace = runtime.map(VoiceTrace.init) else { return }
+                try await voice.run(plan, model, feed, retryGroup, trace) { [weak runtime] event in
                     await runtime?.receiveVoice(event, for: session, job: id)
                 }
                 throw VoiceFailure.disconnected
@@ -65,9 +66,8 @@ final class VoiceJob {
         return true
     }
 
-    func retry(after error: Error) -> Attempt? {
-        let failure = error as? VoiceFailure
-        guard failure == .disconnected || failure == .timedOut || error as? CloudError == .serviceUnavailable
+    func retry(after failure: VoiceFailure) -> Attempt? {
+        guard failure == .disconnected || failure == .timedOut || failure == .cloud(.serviceUnavailable)
         else { return nil }
         switch session.feature {
         case .captions, .teleprompter, .answers: break

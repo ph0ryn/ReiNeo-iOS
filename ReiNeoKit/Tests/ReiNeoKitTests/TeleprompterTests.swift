@@ -421,4 +421,14 @@ struct TeleprompterTests {
         reader.seek(0)
         #expect(reader.hear("aa")?.highlight == 2)
     }
+
+    @Test func failedScriptStartDoesNotWaitForAReply() async throws {
+        let g = ConnectedGlasses()
+        try await g.connect()
+        await g.runtime.presentScript(script, mode: .manual)
+        try await g.runtime.fillDeliveryWindow()
+        try await g.receive(20, idle.encoded)
+        #expect(await g.runtime.state.prompt.phase == .idle)
+        #expect(await g.runtime.state.prompt.issue != nil)
+    }
 }

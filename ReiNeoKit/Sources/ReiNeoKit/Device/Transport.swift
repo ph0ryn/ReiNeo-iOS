@@ -55,6 +55,7 @@ enum LinkEvent: Sendable {
     case weatherLocation(UUID, WeatherLocationEvent)
     case network(Bool)
     case completionExpired(SpeechCompletion)
+    case completionDeclined(SpeechCompletion)
     case clockChanged
     case diagnostic(String)
 }

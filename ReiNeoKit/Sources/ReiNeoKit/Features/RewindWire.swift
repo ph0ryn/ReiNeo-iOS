@@ -85,10 +85,20 @@ struct RewindWindow {
 
 enum RewindFailure: Error, Equatable {
     case overflow, unavailable, network, timeout
+    case service(VoiceFailure)
+
+    init(_ error: Error) {
+        switch VoiceFailure(error) {
+        case .timedOut: self = .timeout
+        case .disconnected, .cloud(.serviceUnavailable): self = .network
+        case let failure: self = .service(failure)
+        }
+    }
 
     func message(_ id: String) throws -> Message {
         let details: (String, String, String) =
             switch self {
+            case .service: ("1000", "", "Service error")
             case .overflow: ("1000", "buffer_overflow", "Service error")
             case .unavailable: ("10001", "", "App initialization error")
             case .network: ("1003", "", "Network error")

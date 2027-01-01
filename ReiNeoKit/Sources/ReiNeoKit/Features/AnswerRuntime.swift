@@ -51,7 +51,8 @@ extension GlassesRuntime {
         if audio?.owner?.feature == .captions || Self.answerConfirmations.contains(code) {
             let reason = Self.answerConfirmations.contains(code) ? code : 33
             if origin == .glasses {
-                sendSpeech(23, on: link, try AnswerWire.result(id, code: reason, settings: state.answers.settings))
+                guard sendAnswerStart(session, try AnswerWire.result(id, code: reason, settings: state.answers.settings))
+                else { return }
                 session.start = .confirm
             }
             promptAnswerSwitch(session)
@@ -70,9 +71,20 @@ extension GlassesRuntime {
         expireAnswers(session, after: .seconds(20))
     }
 
+    private func sendAnswerStart(_ session: AnswerSession, _ message: @autoclosure () throws -> Message) -> Bool {
+        guard sendSpeech(23, on: session.link, try message()) != nil else {
+            endAnswers(reason: nil)
+            answerIssue("Couldn’t start Conversation Assist on your glasses.")
+            return false
+        }
+        return true
+    }
+
     private func requestAnswers(_ session: AnswerSession) {
+        guard sendAnswerStart(session, try AnswerWire.start(session.id, settings: state.answers.settings)) else {
+            return
+        }
         state.answers.phase = .waitingForGlasses
-        sendSpeech(23, on: session.link, try AnswerWire.start(session.id, settings: state.answers.settings))
         expireAnswers(session, after: .seconds(10))
     }
 
@@ -222,14 +234,16 @@ extension GlassesRuntime {
             session.segment = nil
             let settings = state.answers.settings
             if !session.started && session.start == .confirm {
-                sendSpeech(23, on: session.link, try AnswerWire.confirm(session.id, accepted: true))
+                guard sendAnswerStart(session, try AnswerWire.confirm(session.id, accepted: true)) else { return }
             }
             if session.started || session.start == .glasses {
-                sendSpeech(23, on: session.link, try AnswerWire.result(session.id, code: 1, settings: settings))
+                guard sendAnswerStart(session, try AnswerWire.result(session.id, code: 1, settings: settings))
+                else { return }
             }
-            sendSpeech(23, on: session.link, try AnswerWire.display(session.id, seconds: settings.timeout))
+            guard sendAnswerStart(session, try AnswerWire.display(session.id, seconds: settings.timeout))
+            else { return }
             if session.sendResume {
-                sendSpeech(23, on: session.link, try CaptionWire.control(session.id, reason: 9))
+                guard sendAnswerStart(session, try CaptionWire.control(session.id, reason: 9)) else { return }
             }
             session.sendResume = false
             session.started = true

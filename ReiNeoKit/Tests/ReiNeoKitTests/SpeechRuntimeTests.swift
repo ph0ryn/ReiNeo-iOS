@@ -23,10 +23,10 @@ actor SpeechService {
         }
     }
     var calls: [Call] = []
-    var failures: [Int: VoiceFailure] = [:]
+    var failures: [Int: Error] = [:]
 
     nonisolated var client: VoiceClient {
-        VoiceClient { plan, _, feed, retryGroup, event in
+        VoiceClient { plan, _, feed, retryGroup, _, event in
             let index = await self.begin(.init(plan: plan, retryGroup: retryGroup, feed: feed, emit: event))
             while !Task.isCancelled {
                 if let failure = await self.failures[index] { throw failure }
@@ -39,6 +39,7 @@ actor SpeechService {
         calls.append(item)
         return calls.count - 1
     }
+    func fail(_ index: Int, error: Error) { failures[index] = error }
     func fail(_ index: Int, with issue: VoiceFailure) { failures[index] = issue }
     func call(_ index: Int) async throws -> Call {
         let until = ContinuousClock.now.advanced(by: .seconds(3))
@@ -57,6 +58,13 @@ extension GlassesRuntime {
 
     func advanceDeliveryTimeout() {
         _ = device?.expireRequests(at: .now.advanced(by: .seconds(6)))
+    }
+
+    func fillDeliveryWindow() throws {
+        let device = try #require(device)
+        while device.delivery.pending < 32767 {
+            _ = try device.packet(bus: 13, payload: Data())
+        }
     }
 }
 
@@ -611,5 +619,53 @@ struct SpeechRuntimeTests {
         #expect(try await ask.next()?.bytes == Data([4]))
         await g.runtime.stopTranslation()
         #expect(!ai.feed.isOpen && !renewed.feed.isOpen)
+    }
+
+    @Test(arguments: [true, false])
+    func failedAssistantStartReleasesTheMicrophone(beforeReady: Bool) async throws {
+        let g = try await setup()
+        if beforeReady { try await g.runtime.fillDeliveryWindow() }
+        try await g.receive(13, solo.encoded)
+        if !beforeReady {
+            let call = try await service.call(0)
+            try await g.runtime.fillDeliveryWindow()
+            await call.emit(.ready)
+            #expect(!call.feed.isOpen)
+        }
+        #expect(await g.runtime.state.speech.assistant == nil)
+        #expect(await g.runtime.state.speech.issue != nil)
+        #expect(await g.runtime.state.microphoneOwner == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func failedTranslationStartDoesNotWaitForTheGlasses(fromPhone: Bool) async throws {
+        let g = try await setup()
+        try await g.runtime.fillDeliveryWindow()
+        if fromPhone { await g.runtime.startTranslation() } else { try await g.receive(19, start.encoded) }
+        #expect(await g.runtime.state.speech.translation == nil)
+        #expect(await g.runtime.state.speech.issue != nil)
+        #expect(await g.runtime.state.microphoneOwner == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func voiceFailuresSeparateTransportParsingAndUnexpectedErrors() async throws {
+        let g = try await setup()
+        let failures: [(Error, String)] = [
+            (POSIXError(.ECONNRESET), VoiceFailure.disconnected.localizedDescription),
+            (URLError(.timedOut), VoiceFailure.timedOut.localizedDescription),
+            (WireError.truncated, VoiceFailure.badReply.localizedDescription),
+            (NSError(domain: "private", code: 7), "The voice session failed unexpectedly."),
+        ]
+        for (index, failure) in failures.enumerated() {
+            try await g.receive(13, Message(type: 161).encoded)
+            let call = try await service.call(index)
+            await call.emit(.ready)
+            await service.fail(index, error: failure.0)
+            for await state in await g.runtime.updates() where state.lifeLog.issue != nil {
+                #expect(state.lifeLog.phase == .idle)
+                #expect(state.lifeLog.issue == failure.1)
+                break
+            }
+        }
+        #expect(await service.calls.count == failures.count)
     }
 }

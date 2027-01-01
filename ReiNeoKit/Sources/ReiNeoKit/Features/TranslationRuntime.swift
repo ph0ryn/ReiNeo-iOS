@@ -175,8 +175,14 @@ extension GlassesRuntime {
     }
 
     private func requestTranslation(_ session: TranslationSession) {
-        sendSpeech(19, on: session.link, try CaptionWire.start(session.id, settings: session.settings))
+        guard sendSpeech(19, on: session.link, try CaptionWire.start(session.id, settings: session.settings)) != nil
+        else { return translationStartFailed() }
         session.waitForGlasses(in: self)
+    }
+
+    private func translationStartFailed() {
+        endTranslation(reason: nil)
+        speechIssue("Couldn’t start translation or captions on your glasses.")
     }
 
     fileprivate func translationStartExpired(_ id: String) {
@@ -221,7 +227,8 @@ extension GlassesRuntime {
                 sendSpeech(19, on: link, try CaptionWire.startResponse(id, code: 49, settings: settings))
                 return
             }
-            sendSpeech(19, on: link, try CaptionWire.startResponse(id, code: 1, settings: settings))
+            guard sendSpeech(19, on: link, try CaptionWire.startResponse(id, code: 1, settings: settings)) != nil
+            else { return translationStartFailed() }
         case .result(let id, let code):
             guard let session = captions, session.audio == nil, session.id == id else { return }
             if session.shouldRefreshCapabilities(code) {
@@ -314,7 +321,9 @@ extension GlassesRuntime {
         guard let captions, let session = captions.resume(fromPhone: fromPhone) else { return }
         audio?.resume(session)
         state.speech.translation = captions.live
-        if fromPhone { sendSpeech(19, on: captions.link, try CaptionWire.control(captions.id, reason: 9)) }
+        if fromPhone, sendSpeech(19, on: captions.link, try CaptionWire.control(captions.id, reason: 9)) == nil {
+            return translationStartFailed()
+        }
         startVoice(.translation(captions.settings), for: session)
         publish()
     }

@@ -224,9 +224,10 @@ public actor GlassesRuntime {
 
     func request(_ command: LinkCommand) { commands.continuation.yield(command) }
 
-    func log(_ text: String) {
+    func log(_ text: String, includeConnection: Bool = true) {
         logger.info("\(text, privacy: .private)")
-        let entry = Diagnostic(id: UUID(), date: .now, connection: device?.id, message: text)
+        let entry = Diagnostic(
+            id: UUID(), date: .now, connection: includeConnection ? device?.id : nil, message: text)
         if state.mac.logs { record(.diagnostic(entry)) }
         state.diagnostics.append(entry)
         if state.diagnostics.count > 80 { state.diagnostics.removeFirst() }
@@ -548,6 +549,9 @@ public actor GlassesRuntime {
         switch event {
         case .clockChanged:
             updateClock()
+        case .completionDeclined(let job):
+            completions.removeValue(forKey: job)
+            log("iOS declined extra time for “\(job.name)”")
         case .completionExpired(let job):
             completionExpired(job)
         case .location(let id, let update):

@@ -88,4 +88,10 @@ struct MuseVoiceTests {
         #expect(throws: WireError.malformed) { try extra.encoded() }
         #expect(throws: WireError.malformed) { try Muse(Data([15, 9, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0])) }
     }
+
+    @Test func voiceTransportFailuresAreNotInvalidAudio() {
+        #expect(MuseVoiceStatus(POSIXError(.ECONNRESET)) == .network)
+        #expect(MuseVoiceStatus(URLError(.timedOut)) == .timeout)
+        #expect(MuseVoiceStatus(VoiceFailure.badReply) == .service)
+    }
 }

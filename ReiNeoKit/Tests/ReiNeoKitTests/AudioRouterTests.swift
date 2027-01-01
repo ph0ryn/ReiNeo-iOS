@@ -134,4 +134,16 @@ struct AudioRouterTests {
         router.feed(ai)?.close()
         #expect(!router.hasSubscriber(to: source))
     }
+
+    @Test func lifeLogBuffersAFullBurstButNotAStalledStream() async throws {
+        let router = AudioRouter(connection: id)
+        let key = try router.start(.lifeLog).session
+        let feed = try #require(router.feed(key))
+        for _ in 0..<364 { try #require(router.forward(opusSilence, from: key).isEmpty) }
+        var samples = feed.makeAsyncIterator()
+        for _ in 0..<364 { #expect(try await samples.next()?.bytes == opusSilence) }
+        for _ in 0..<400 { try #require(router.forward(opusSilence, from: key).isEmpty) }
+        #expect(router.forward(opusSilence, from: key) == [key])
+        await #expect(throws: AudioFeed.FeedError.overrun) { try await samples.next() }
+    }
 }
