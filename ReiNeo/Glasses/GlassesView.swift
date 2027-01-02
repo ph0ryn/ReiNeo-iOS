@@ -87,6 +87,23 @@ struct GlassesView: View {
                 .accessibilityIdentifier("dashboard")
                 .disabled(!model.connected)
                 NavigationLink {
+                    FirmwareUpdateView()
+                } label: {
+                    LabeledContent {
+                        switch model.state.firmwareUpdate.phase {
+                        case .available: Text("Available")
+                        case .transferring(let percent?): Text("\(percent)%").monospacedDigit()
+                        case .installed: Text("Updated")
+                        default:
+                            if model.state.firmwareUpdate.busy { ProgressView() }
+                        }
+                    } label: {
+                        RowLabel("Firmware Update", "arrow.down.circle.fill", .blue)
+                    }
+                }
+                .accessibilityIdentifier("firmware-update")
+                .disabled(!model.connected && !model.state.firmwareUpdate.busy)
+                NavigationLink {
                     StorageView()
                 } label: {
                     RowLabel("Storage & Logs", "internaldrive.fill", .indigo)

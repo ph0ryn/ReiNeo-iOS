@@ -227,15 +227,20 @@ struct MaintenanceTests {
         try await g.connect()
         await g.runtime.readMaintenanceInfo()
         let pending = await g.runtime.state.maintenance
-        let updates = try [
-            Message(type: 3, object: ["Result": true]), Message(type: 4, object: ["Result": "0"]),
-            Message(type: 5), Message(type: 6, object: ["OtaVersion": "1.0.9.0"]),
-            Message(type: 7, object: ["Name": "image", "Start": 0, "Size": 10]),
-            Message(type: 8, object: ["Progress": 100]), Message(type: 9),
-            Message(type: 10, object: ["errcode": -3]),
+        let updates: [(Message, FirmwareEvent)] = try [
+            (Message(type: 3, object: ["Result": true]), .storage(true)),
+            (Message(type: 4, object: ["Result": "0"]), .started(false)),
+            (Message(type: 5), .requestVersion),
+            (Message(type: 6, object: ["OtaVersion": "1.0.9.0"]), .requestPackage("1.0.9.0")),
+            (Message(type: 7, object: ["Name": "image", "Start": 0, "Size": 10]), .slice("image", 0, 10)),
+            (Message(type: 8, object: ["Progress": 100]), .progress(100)),
+            (Message(type: 9), .installing),
+            (Message(type: 10, object: ["errcode": -3]), .failed("-3")),
+            (Message(type: 10, object: ["errcode": "E1"]), .failed("E1")),
+            (Message(type: 10), .failed(nil)),
         ]
-        for message in updates {
-            #expect(try FirmwareEvent(message) == .update)
+        for (message, event) in updates {
+            #expect(try FirmwareEvent(message) == event)
             try await g.receive(9, message.encoded)
         }
         #expect(await g.runtime.state.maintenance == pending)

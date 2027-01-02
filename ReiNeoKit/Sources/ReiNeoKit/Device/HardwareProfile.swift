@@ -22,18 +22,8 @@ public struct HardwareProfile: Sendable, Equatable {
     static let request = Message(type: 97, text: "{}")
 
     static func canQuery(_ os: String) -> Bool {
-        var value = os.trimmingCharacters(in: .whitespacesAndNewlines)
-        if value.hasPrefix("Strix OS") {
-            value.removeFirst("Strix OS".count)
-            value = value.trimmingCharacters(in: .whitespaces)
-        }
-        let parts = value.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 4,
-            parts.allSatisfy({ part in
-                (1...9).contains(part.utf8.count) && part.utf8.allSatisfy { (48...57).contains($0) }
-            })
-        else { return false }
-        return !parts.compactMap { UInt32($0) }.lexicographicallyPrecedes([1, 0, 8, 0])
+        guard let parts = StrixVersion.components(os) else { return false }
+        return !parts.lexicographicallyPrecedes([1, 0, 8, 0])
     }
 
     init(_ message: Message) throws {

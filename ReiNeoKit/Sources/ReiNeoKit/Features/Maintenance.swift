@@ -25,7 +25,7 @@ public struct MaintenanceInfo: Sendable, Equatable {
 
 extension GlassesRuntime {
     public func readMaintenanceInfo() {
-        guard let device, device.isReady, !state.maintenance.busy else { return }
+        guard let device, device.isReady, !state.maintenance.busy, !state.firmwareUpdate.busy else { return }
         let id = device.id
         state.maintenance.pending = [.version, .battery, .idle]
         state.maintenance.timedOut = false
@@ -54,11 +54,15 @@ extension GlassesRuntime {
         publish()
     }
 
-    func handleMaintenance(_ message: Message) throws {
+    func handleMaintenance(_ message: Message, on link: Link, receivedAt: ContinuousClock.Instant) throws {
         let event = try FirmwareEvent(message)
+        if state.firmwareUpdate.busy {
+            receiveFirmware(event, on: link, receivedAt: receivedAt)
+            return
+        }
         guard state.maintenance.checking else { return }
         switch event {
-        case .version(let value):
+        case .version(let value, _):
             guard state.maintenance.pending.remove(.version) != nil else { return }
             state.maintenance.version = value
             if HardwareProfile.canQuery(value), let id = device?.id {
@@ -78,7 +82,7 @@ extension GlassesRuntime {
         case .idle(let idle):
             state.maintenance.pending.remove(.idle)
             state.maintenance.idle = idle
-        case .update: return
+        default: return
         }
         if !state.maintenance.checking {
             maintenanceTimer?.cancel()

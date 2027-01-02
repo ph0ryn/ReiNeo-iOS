@@ -29,6 +29,7 @@ public struct GlassesInfo: Sendable, Equatable {
     public private(set) var microphoneActive: Bool?
     public private(set) var firmware: String?
     public private(set) var model: String?
+    private(set) var productCode: String?
     public private(set) var chargingCase = ChargingCase()
     public private(set) var storage: Storage?
     public private(set) var language: String?
@@ -191,6 +192,7 @@ public struct GlassesInfo: Sendable, Equatable {
         firmware = settings["firmwareVersion"] as? String
         if let version = settings["boxVersion"] as? String, !version.isEmpty { chargingCase.firmware = version }
         model = settings["productModel"] as? String
+        productCode = settings["productCode"] as? String
         language = settings["language"] as? String
         languages = settings["supportedLanguages"] as? [String] ?? []
         autoLock = settings.integer("autoLockTime")

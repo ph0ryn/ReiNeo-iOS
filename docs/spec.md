@@ -8,7 +8,7 @@ ReiNeo は RayNeo iO 用の iPhone アプリである。グラスの登録、各
 
 | タブ | 主な操作 |
 | --- | --- |
-| Glasses（グラス） | ペアリングと再接続、接続状態・電池残量・充電状態・実行中の機能の確認、ダッシュボードの編集、ストレージとログの管理 |
+| Glasses（グラス） | ペアリングと再接続、接続状態・電池残量・充電状態・実行中の機能の確認、ダッシュボードの編集、ファームウェアの更新、ストレージとログの管理 |
 | Apps（アプリ） | グラスのアプリを設定・操作する。保存した録音、原稿、徒歩ルートを開く。グラスに表示するアプリを選ぶ |
 | Settings（設定） | 会話履歴を開く。自動同期するカレンダーを選ぶ。音声言語、マイクと音声起動、明るさや表示位置、クラウン、通知、アカウント、[Mac 連携](#開発用の-mac-連携)を設定する |
 
@@ -18,13 +18,23 @@ ReiNeo は RayNeo iO 用の iPhone アプリである。グラスの登録、各
 
 ### グラスの接続と待機画面
 
-「Connection Details」「Dashboard」「Storage & Logs」は「Glasses」からのみ開く。ペアリング前から3項目を表示し、未接続の間は「Dashboard」を無効にする。接続履歴は「Connection Details」→「Connection Activity」で確認できる。
+「Connection Details」「Dashboard」「Firmware Update」「Storage & Logs」は「Glasses」からのみ開く。ペアリング前から4項目を表示する。未接続の間は「Dashboard」と「Firmware Update」を無効にするが、更新に伴う再起動中は進み具合を確認できる。接続履歴は「Connection Details」→「Connection Activity」で確認できる。
 
 | 状態 | 「グラス」タブでできること |
 | --- | --- |
 | 未ペアリング | 「Find Nearby Glasses」から機器を選び、ペアリングと登録を済ませる |
 | 登録済み・未接続 | 「Waiting for glasses」が表示されたら、つるを開いて iPhone に近づける。「Reconnect」で接続をやり直せる |
 | 接続中 | その場で待機画面に切り替わる。機器名、接続状態、電池残量、充電状態、実行中の機能を表示する。グラスのアプリは「Apps」から操作する |
+
+### ファームウェアの更新
+
+「Glasses」→「Firmware Update」の機器情報は「Glasses」「Installed」の2行、操作欄は状態、「Check for Updates」「Download & Install」の3行とする。どちらも確認前から更新完了まで行数と並びを変えない。状態欄では読み込み中のインジケーターと説明を横一列に並べる。
+
+「Check for Updates」を押すと、接続中の RayNeo iO から Strix OS の版を読み、配信中の更新を調べる。更新があれば状態欄に新しい版とダウンロード容量を示し、「Download & Install」を有効にする。配信元から変更内容が届いたら、操作欄の下に独立した「What’s New」セクションを表示する。照会に失敗した場合は「No update available」と区別して理由を示す。
+
+「Download & Install」を押し、対象の版を確認して「Install」を選ぶとダウンロードが始まる。転送前にファイルを検証し、同じグラスで OS の版が変わっていないこと、電池残量が 50% 以上あること、空き容量が足りていてグラスが待機中であることを確かめる。条件を満たさなければ転送を開始しない。
+
+更新中は ReiNeo を開いたまま、グラスを iPhone の近くに置く。転送の進捗と再起動待ちを分けて表示する。再接続した同じグラスが更新先の版を報告し、検証中の通知もなければ「Update installed」と表示する。途中で切断しても転送は自動でやり直さない。
 
 ### ToDo とストレージ
 

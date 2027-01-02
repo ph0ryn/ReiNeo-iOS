@@ -134,7 +134,10 @@ extension GlassesRuntime {
             endAssistant(reason: 1)
         }
         resumeVerifiedAnswers()
-        if message.type == 4 { drainWakes() }
+        if message.type == 4 {
+            checkFirmwareModel()
+            drainWakes()
+        }
         if let change = state.pendingChange {
             if change.confirmed(by: message, values: updated) {
                 finishVerification()
@@ -166,11 +169,12 @@ extension GlassesRuntime {
         checkAccessory()
         send(6, CapabilityPacket.queryBytes)
         query(1)
-        query(4)
+        requestGeneralSettings()
         query(99)
     }
 
-    public func refreshStorage() { query(4) }
+    public func refreshStorage() { requestGeneralSettings() }
+    func requestGeneralSettings() { query(4) }
     public func refreshFocus() { query(1) }
 
     private func query(_ type: UInt32) {
@@ -211,7 +215,7 @@ extension GlassesRuntime {
         let info = state.info
         if !info.hasCapabilities { send(6, CapabilityPacket.queryBytes) }
         if !info.hasInitialStatus { query(1) }
-        if !info.hasInitialSettings { query(4) }
+        if !info.hasInitialSettings { requestGeneralSettings() }
         if !info.hasApps { query(99) }
         guard !receivedReports else { return }
         initialSync = Task { [weak self] in
@@ -264,7 +268,7 @@ extension GlassesRuntime {
     private func requestMissingReports() {
         let info = state.info
         if needsStatus { query(1) }
-        if !info.hasSettings { query(4) }
+        if !info.hasSettings { requestGeneralSettings() }
         if !info.hasCapabilities { send(6, CapabilityPacket.queryBytes) }
         if !info.hasApps { query(99) }
     }

@@ -103,6 +103,7 @@ public actor GlassesRuntime {
     var historyWrite: Task<Void, Never>?
     var maintenanceTimer: Task<Void, Never>?
     var hardwareTimer: Task<Void, Never>?
+    var firmwareJob: FirmwareJob?
     var shortcutRead: ShortcutRead?
     var shortcutSequence: UInt32 = 0
     let proxySession: URLSession
@@ -490,7 +491,7 @@ public actor GlassesRuntime {
         else { return }
         if case .waiting = state.connection { request(.cancelSelection(registration.id)) }
         if let device {
-            guard device.isReady else { return }
+            guard device.isReady, !state.firmwareUpdate.protectsConnection else { return }
             request(.cancel(device.id))
             endConnection()
         }
@@ -772,6 +773,7 @@ public actor GlassesRuntime {
             reconnectWalk(to: session.peer.id)
             scheduleCapabilityAnnouncement(id)
         case .sync:
+            verifyFirmwareAfterRestart(session)
             startInitialSync(id)
             syncNotificationSettings()
             startWeatherSync()
@@ -911,6 +913,7 @@ public actor GlassesRuntime {
         disconnectDashboard()
         lastClockUpdate = nil
         disconnectGlassesLogs()
+        disconnectFirmware()
         maintenanceTimer?.cancel()
         hardwareTimer?.cancel()
         state.maintenance = MaintenanceInfo()
@@ -992,7 +995,7 @@ public actor GlassesRuntime {
             case .message(11, let message):
                 acceptLogStatus(message)
             case .message(9, let message):
-                try handleMaintenance(message)
+                try handleMaintenance(message, on: link, receivedAt: receivedAt)
             case .transfer(17, let packet):
                 if packet.id == state.prompt.transferID {
                     receiveScriptTransfer(packet, on: link)

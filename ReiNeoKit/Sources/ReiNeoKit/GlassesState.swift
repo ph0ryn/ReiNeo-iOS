@@ -67,6 +67,7 @@ public struct GlassesState: Sendable, Equatable {
     public internal(set) var notificationDisplayMode = NotificationChannel.DisplayMode.fixed
     public internal(set) var notificationFixedDuration = NotificationChannel.FixedDuration.five
     public internal(set) var maintenance = MaintenanceInfo()
+    public internal(set) var firmwareUpdate = FirmwareUpdate()
     public internal(set) var network = GlassesNetwork()
     public internal(set) var historyRevision: [Conversation.Kind: Int] = [:]
     public internal(set) var toDos = ToDoList()
@@ -91,6 +92,7 @@ public struct GlassesState: Sendable, Equatable {
 
     public var canReconnect: Bool {
         guard allowsAutomaticConnection, discovery == .idle, pendingChange == nil else { return false }
+        if connection.ready && firmwareUpdate.protectsConnection { return false }
         switch connection {
         case .waiting, .disconnected, .connected: return true
         default: return false

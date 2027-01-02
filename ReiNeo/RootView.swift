@@ -68,6 +68,9 @@ struct RootView: View {
             }
         }
         .task { await model.observe() }
+        .onChange(of: model.state.firmwareUpdate.protectsConnection) { _, updating in
+            UIApplication.shared.isIdleTimerDisabled = updating
+        }
         .onChange(of: activeSetup, initial: true) { _, setup in
             if let setup { model.setup.activateIfNeeded(setup) }
         }

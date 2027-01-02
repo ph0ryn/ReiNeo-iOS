@@ -79,7 +79,7 @@ struct ConnectionView: View {
             Button(details.busy ? "Checking glasses…" : "Read System Status", systemImage: "cpu") {
                 Task { await model.runtime.readMaintenanceInfo() }
             }
-            .disabled(details.busy)
+            .disabled(details.busy || model.state.firmwareUpdate.busy)
             .accessibilityIdentifier("system-status")
         }
     }

@@ -270,6 +270,8 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertTrue(app.buttons["storage"].isEnabled)
         XCTAssertTrue(app.buttons["dashboard"].exists)
         XCTAssertFalse(app.buttons["dashboard"].isEnabled)
+        XCTAssertTrue(app.buttons["firmware-update"].exists)
+        XCTAssertFalse(app.buttons["firmware-update"].isEnabled)
         let details = app.buttons["connection"]
         app.reveal(details)
         details.tap()
@@ -284,7 +286,7 @@ final class ReiNeoUITests: XCTestCase {
         XCTAssertTrue(app.buttons["account"].waitForExistence(timeout: 3))
         XCTAssertFalse(app.staticTexts["Connections"].exists)
         XCTAssertFalse(app.buttons["Find Nearby Glasses"].exists)
-        for id in ["connection", "dashboard", "storage", "activity"] {
+        for id in ["connection", "dashboard", "firmware-update", "storage", "activity"] {
             XCTAssertFalse(app.buttons[id].exists, id)
         }
         XCTAssertTrue(app.buttons["display"].exists)

@@ -196,6 +196,27 @@ actor RayNeoCloud {
         throw CloudError.rejectedRequest
     }
 
+    func firmwareRelease(for current: StrixVersion) async throws -> FirmwareRelease? {
+        let id = generation
+        // The public international catalog also supports checks without a user token.
+        let origin = try APIOrigin(account?.domain ?? "https://xr-api-eu-p.rayneo.com")
+        let request = try signer(region: account?.region ?? origin.region).request(
+            url: current.updateURL(at: origin), accountID: account?.accountID)
+        let data = try await transport(request)
+        try Task.checkCancellation()
+        guard id == generation else { throw CloudError.cancelled }
+        return try FirmwareRelease.response(data, current: current)
+    }
+
+    func firmwareArchive(_ release: FirmwareRelease) async throws -> Data {
+        let id = generation
+        let request = URLRequest(url: release.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 120)
+        let data = try await transport(request)
+        try Task.checkCancellation()
+        guard id == generation else { throw CloudError.cancelled }
+        return data
+    }
+
     func weather(at point: GeoPoint, language: String) async throws -> WeatherForecast {
         let id = generation
         var user = try await current()
