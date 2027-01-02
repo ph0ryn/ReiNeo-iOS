@@ -10,6 +10,11 @@ public enum DeviceChange: Sendable, Equatable {
     case focusSchedule(FocusSchedule, replacing: FocusSchedule)
     case indicator(Int, automatic: Bool)
 
+    public static let brightnessRange = 1...17
+    public static let displayHeightRange = 1...6
+    public static let displayDistanceRange = 1...3
+    public static let autoLockSeconds = [5, 10, 15, 25, 40, 60, 120]
+    public static let wakeAngleRange = 0...70
     public static let doubleTapActions = [0,1,2,3,5,6,7,8,9,11,12,13,14]
     public static let longPressActions = [0,2,3,5,7,8,9,11,12,13,14]
 
@@ -48,7 +53,7 @@ public enum DeviceChange: Sendable, Equatable {
     func message(for info: GlassesInfo) throws -> Message {
         switch self {
         case .brightness(let level, let automatic):
-            guard (0...34).contains(level) else { throw Issue.unsupported }
+            guard Self.brightnessRange.contains(level) else { throw Issue.unsupported }
             // A write uses 1 for automatic and 2 for manual. Verify with generalStatus.
             return try .command(2, "brightness_change", value: level, mode: automatic ? 1 : 2)
         case .language(let code):
@@ -56,11 +61,17 @@ public enum DeviceChange: Sendable, Equatable {
             return try .command(5, "language_change", data: Message.json(["currentLang": code]))
         case .displayHeight, .displayDistance:
             guard var height = info.height, var distance = info.distance else { throw Issue.missing }
-            if case .displayHeight(let value) = self { height = value }
-            if case .displayDistance(let value) = self { distance = value }
+            if case .displayHeight(let value) = self {
+                guard Self.displayHeightRange.contains(value) else { throw Issue.unsupported }
+                height = value
+            }
+            if case .displayDistance(let value) = self {
+                guard Self.displayDistanceRange.contains(value) else { throw Issue.unsupported }
+                distance = value
+            }
             return try .command(5, "display_config", data: Message.json(["height":height, "distance":distance]))
         case .autoLock(let seconds):
-            guard seconds > 0 else { throw Issue.unsupported }
+            guard Self.autoLockSeconds.contains(seconds) else { throw Issue.unsupported }
             return try .command(5, "auto_lock_time", value: seconds)
         case .doubleTap, .longPress, .naturalScroll:
             guard var tap = info.doubleTap, var press = info.longPress, var natural = info.naturalScroll else {
@@ -82,7 +93,10 @@ public enum DeviceChange: Sendable, Equatable {
                 throw Issue.missing
             }
             if case .raiseToWake(let value) = self { lift = value }
-            if case .wakeAngle(let value) = self { angle = value }
+            if case .wakeAngle(let value) = self {
+                guard Self.wakeAngleRange.contains(value) else { throw Issue.unsupported }
+                angle = value
+            }
             if case .crownWake(let value) = self {
                 guard Self.crownWakeActions(for: info).contains(value) else { throw Issue.unsupported }
                 crown = value

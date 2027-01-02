@@ -164,12 +164,29 @@ struct SettingsRuntimeTests {
         #expect(try request.object().nested("payload")?.integer("value") == 0)
     }
 
-    @Test func aHeightEditKeepsTheLatestDistanceFromTheGlasses() async throws {
+    @Test(arguments: [
+        DeviceChange.displayHeight(7), .displayDistance(0), .autoLock(30), .wakeAngle(71),
+        .brightness(0, automatic: true),
+    ])
+    func invalidSettingsDoNotStartVerificationOrSendMessages(_ change: DeviceChange) async throws {
+        try await glasses.connect()
+        try await glasses.receive(15, samples.status.encoded)
+        try await glasses.receive(15, samples.settings.encoded)
+        _ = try await glasses.messages(on: 15)
+        await glasses.runtime.change(change)
+        #expect(await glasses.runtime.state.issue == DeviceChange.Issue.unsupported.errorDescription)
+        #expect(await glasses.runtime.state.pendingChange == nil)
+        #expect(try await glasses.messages(on: 15).isEmpty)
+    }
+
+    @Test(arguments: [DeviceChange.displayHeight(2), .displayDistance(3)])
+    func aDisplayEditKeepsTheLatestOtherValueFromTheGlasses(_ change: DeviceChange) async throws {
         try await glasses.connect()
         try await glasses.receive(15, samples.settings.encoded)
         _ = try await glasses.messages(on: 15)
-        await glasses.runtime.change(.displayHeight(2))
-        let newest = Message(type: 4, text: #"{"generalSettings":{"displayConfig":{"height":1,"distance":3}}}"#)
+        await glasses.runtime.change(change)
+        let display = change == .displayHeight(2) ? ["height": 1, "distance": 3] : ["height": 2, "distance": 2]
+        let newest = try Message(type: 4, object: ["generalSettings": ["displayConfig": display]])
         try await glasses.receive(15, newest.encoded)
         let writes = try await glasses.messages(on: 15).filter { $0.type == 5 }
         try #require(writes.count == 1)
@@ -303,14 +320,14 @@ struct SettingsRuntimeTests {
         try await glasses.connect()
         try await glasses.receive(15, samples.settings.encoded)
         #expect(await runtime.state.info.autoLock == 15)
-        await runtime.change(.autoLock(30))
+        await runtime.change(.autoLock(25))
         #expect(await runtime.state.info.autoLock == 15)
-        #expect(await runtime.state.pendingChange == .autoLock(30))
+        #expect(await runtime.state.pendingChange == .autoLock(25))
         try await glasses.receive(15, samples.settings.encoded)
-        #expect(await runtime.state.pendingChange == .autoLock(30))
-        let reply = Message(type: 4, text: #"{"generalSettings":{"autoLockTime":30}}"#)
+        #expect(await runtime.state.pendingChange == .autoLock(25))
+        let reply = Message(type: 4, text: #"{"generalSettings":{"autoLockTime":25}}"#)
         try await glasses.receive(15, reply.encoded)
-        #expect(await runtime.state.info.autoLock == 30)
+        #expect(await runtime.state.info.autoLock == 25)
         #expect(await runtime.state.pendingChange == nil)
         await runtime.change(.autoLock(15))
         await runtime.handle(.closed(glasses.id, "Interrupted"))

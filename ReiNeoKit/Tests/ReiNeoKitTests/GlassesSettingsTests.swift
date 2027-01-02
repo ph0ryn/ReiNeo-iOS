@@ -92,12 +92,64 @@ struct GlassesSettingsTests {
         #expect(!change.confirmed(by: update, values: info))
     }
 
-    @Test func outgoingBrightnessModesAreDifferentFromIncomingReports() throws {
-        let state = GlassesInfo()
-        let automatic = try DeviceChange.brightness(1, automatic:true).message(for:state)
-        let manual = try DeviceChange.brightness(2, automatic:false).message(for:state)
-        #expect(try automatic.object().nested("payload")?["mode"] as? Int == 1)
-        #expect(try manual.object().nested("payload")?["mode"] as? Int == 2)
+    @Test(arguments: [1, 17], [true, false])
+    func outgoingBrightnessModesAreDifferentFromIncomingReports(level: Int, automatic: Bool) throws {
+        let request = try DeviceChange.brightness(level, automatic: automatic).message(for: GlassesInfo())
+        let payload = try #require(try request.object().nested("payload"))
+        #expect(payload.integer("value") == level)
+        #expect(payload.integer("mode") == (automatic ? 1 : 2))
+    }
+
+    @Test func displayAndWakeSettingsAcceptTheirEndpointsAndSingleSteps() throws {
+        var info = GlassesInfo()
+        try info.apply(settings)
+        for height in 1...6 {
+            let request = try DeviceChange.displayHeight(height).message(for: info)
+            #expect(try request.object().nested("payload")?.nested("data")?.integer("height") == height)
+        }
+        for distance in 1...3 {
+            let request = try DeviceChange.displayDistance(distance).message(for: info)
+            #expect(try request.object().nested("payload")?.nested("data")?.integer("distance") == distance)
+        }
+        for angle in [0, 1, 69, 70] {
+            let request = try DeviceChange.wakeAngle(angle).message(for: info)
+            #expect(try request.object().nested("payload")?.nested("data")?.integer("headup_degree") == angle)
+        }
+        for seconds in [5, 10, 15, 25, 40, 60, 120] {
+            let request = try DeviceChange.autoLock(seconds).message(for: info)
+            #expect(try request.object().nested("payload")?.integer("value") == seconds)
+        }
+    }
+
+    @Test(arguments: [
+        DeviceChange.displayHeight(0), .displayHeight(7), .displayDistance(0), .displayDistance(4),
+        .autoLock(-1), .autoLock(0), .autoLock(6), .autoLock(30), .autoLock(121),
+        .wakeAngle(-1), .wakeAngle(71), .wakeAngle(90),
+        .brightness(0, automatic: false), .brightness(18, automatic: false), .brightness(34, automatic: true),
+    ])
+    func unsupportedValuesCannotBeWritten(_ change: DeviceChange) throws {
+        var info = GlassesInfo()
+        try info.apply(settings)
+        #expect(throws: DeviceChange.Issue.unsupported) { try change.message(for: info) }
+    }
+
+    @Test func reportedValuesOutsideTheInputRangesRemainReadableAndUnedited() throws {
+        var info = GlassesInfo()
+        try info.apply(Message(type: 4, text: """
+            {"generalSettings":{"autoLockTime":30,"displayConfig":{"height":7,"distance":0},
+             "wakeupConfig":{"headupDegree":85,"headupSwitch":1,"crownSwitch":0}}}
+            """))
+        #expect(info.autoLock == 30)
+        #expect(info.height == 7 && info.distance == 0)
+        #expect(info.wakeAngle == 85)
+        for change in [DeviceChange.raiseToWake(false), .crownWake(2)] {
+            let request = try change.message(for: info)
+            #expect(try request.object().nested("payload")?.nested("data")?.integer("headup_degree") == 85)
+        }
+        for level in [0, 34] {
+            try info.apply(Message(type: 1, object: ["generalStatus": ["brightness": level]]))
+            #expect(info.brightness == level)
+        }
     }
 
     let status = Message(type: 1, text: """

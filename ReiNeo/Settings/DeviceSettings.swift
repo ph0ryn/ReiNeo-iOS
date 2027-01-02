@@ -1,6 +1,23 @@
 import ReiNeoKit
 import SwiftUI
 
+private struct SettingStepper: View {
+    let title: String
+    @Binding var value: Int
+    let range: ClosedRange<Int>
+    var suffix = ""
+
+    var body: some View {
+        // Keep the reported value visible. The first step back enters at the nearest limit.
+        Stepper(
+            onIncrement: value < range.upperBound ? { value = max(range.lowerBound, value + 1) } : nil,
+            onDecrement: value > range.lowerBound ? { value = min(range.upperBound, value - 1) } : nil
+        ) {
+            LabeledContent(title, value: "\(value)\(suffix)")
+        }
+    }
+}
+
 struct DisplayView: View {
     @Environment(GlassesModel.self) private var model
     @State private var draft: Double?
@@ -9,14 +26,19 @@ struct DisplayView: View {
     var body: some View {
         VerifiedSettings("Display & Brightness") {
             Section {
-                if let auto = info.automatic, let level = info.brightness {
+                if let auto = info.automatic, let reported = info.brightness {
+                    let range = DeviceChange.brightnessRange
+                    let level = min(max(reported, range.lowerBound), range.upperBound)
                     Toggle("Auto-Brightness", isOn: model.deviceSetting(auto) { .brightness(level, automatic: $0) })
                     VStack(alignment: .leading, spacing: 12) {
-                        LabeledContent("Brightness", value: "\(Int(draft ?? Double(level))) / 34")
+                        LabeledContent("Brightness", value: "\(Int(draft ?? Double(level))) / \(range.upperBound)")
                             .monospacedDigit()
+                        if level != reported {
+                            Text("Glasses report a level of \(reported).").font(.footnote).foregroundStyle(.secondary)
+                        }
                         Slider(
                             value: Binding(get: { draft ?? Double(level) }, set: { draft = $0 }),
-                            in: 0...34, step: 1
+                            in: Double(range.lowerBound)...Double(range.upperBound), step: 1
                         ) {
                             Text("Brightness")
                         } minimumValueLabel: {
@@ -26,12 +48,13 @@ struct DisplayView: View {
                         } onEditingChanged: { editing in
                             if !editing, let target = draft {
                                 draft = nil
-                                if Int(target) != level { model.apply(.brightness(Int(target), automatic: false)) }
+                                if Int(target) != reported { model.apply(.brightness(Int(target), automatic: false)) }
                             }
                         }
                         .accessibilityAdjustableAction { direction in
-                            let value = direction == .increment ? min(level + 1, 34) : max(0, level - 1)
-                            model.apply(.brightness(value, automatic: false))
+                            let next = reported + (direction == .increment ? 1 : -1)
+                            let value = min(max(next, range.lowerBound), range.upperBound)
+                            if value != reported { model.apply(.brightness(value, automatic: false)) }
                         }
                         .disabled(auto)
                     }
@@ -44,18 +67,21 @@ struct DisplayView: View {
             }
             if let height = info.height, let distance = info.distance {
                 Section("Display Position") {
-                    Stepper(value: model.deviceSetting(height, DeviceChange.displayHeight)) {
-                        LabeledContent("Height", value: "\(height)")
-                    }
-                    Stepper(value: model.deviceSetting(distance, DeviceChange.displayDistance)) {
-                        LabeledContent("Distance", value: "\(distance)")
-                    }
+                    SettingStepper(
+                        title: "Height", value: model.deviceSetting(height, DeviceChange.displayHeight),
+                        range: DeviceChange.displayHeightRange)
+                    SettingStepper(
+                        title: "Distance", value: model.deviceSetting(distance, DeviceChange.displayDistance),
+                        range: DeviceChange.displayDistanceRange)
                 }
             }
             if let seconds = info.autoLock {
                 Section {
                     Picker("Auto-Lock", selection: model.deviceSetting(seconds, DeviceChange.autoLock)) {
-                        ForEach(Set([10, 15, 30, 60, 120, seconds]).sorted(), id: \.self) { value in
+                        if !DeviceChange.autoLockSeconds.contains(seconds) {
+                            Text("Current (\(seconds) seconds)").tag(seconds).disabled(true)
+                        }
+                        ForEach(DeviceChange.autoLockSeconds, id: \.self) { value in
                             Text("\(value) seconds").tag(value)
                         }
                     }
@@ -101,9 +127,9 @@ struct MotionView: View {
                 Section {
                     Toggle("Raise to Wake", isOn: model.deviceSetting(enabled, DeviceChange.raiseToWake))
                     if enabled {
-                        Stepper(value: model.deviceSetting(angle, DeviceChange.wakeAngle), in: 0...90, step: 5) {
-                            LabeledContent("Head Angle", value: "\(angle)°")
-                        }
+                        SettingStepper(
+                            title: "Head Angle", value: model.deviceSetting(angle, DeviceChange.wakeAngle),
+                            range: DeviceChange.wakeAngleRange, suffix: "°")
                     }
                     actionPicker(
                         "Crown Wake", current: wake, options: DeviceChange.crownWakeActions(for: info),
