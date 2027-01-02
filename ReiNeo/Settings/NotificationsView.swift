@@ -29,6 +29,40 @@ struct NotificationsView: View {
             .disabled(!model.connected)
 
             Section {
+                Picker(
+                    "Display Mode",
+                    selection: Binding(
+                        get: { model.state.notificationDisplayMode },
+                        set: { mode in Task { await model.runtime.setNotificationDisplayMode(mode) } })
+                ) {
+                    Text("Fixed").tag(NotificationChannel.DisplayMode.fixed)
+                    Text("Dynamic").tag(NotificationChannel.DisplayMode.dynamic)
+                }
+                if model.state.notificationDisplayMode == .fixed {
+                    Picker(
+                        "Fixed Duration",
+                        selection: Binding(
+                            get: { model.state.notificationFixedDuration },
+                            set: { duration in Task { await model.runtime.setNotificationFixedDuration(duration) } })
+                    ) {
+                        ForEach(NotificationChannel.FixedDuration.allCases, id: \.self) { duration in
+                            Text("\(duration.rawValue)s").tag(duration)
+                        }
+                    }
+                }
+            } header: {
+                Text("Notification Display Duration")
+            } footer: {
+                if model.state.notificationDisplayMode == .fixed {
+                    Text("All notifications stay on the display for the same amount of time.")
+                } else {
+                    Text("Your glasses adjust the display time based on the length of each notification.")
+                }
+            }
+            .pickerStyle(.segmented)
+            .disabled(!model.connected)
+
+            Section {
                 LabeledContent("iPhone Permission", value: label(model.state.ancs))
                 LabeledContent("iPhone Alert Forwarding") {
                     if channel.pending != nil { ProgressView() } else { Text(availability) }

@@ -64,6 +64,8 @@ public struct GlassesState: Sendable, Equatable {
     public internal(set) var glassesLogs: GlassesLogs = .idle
     public internal(set) var notifications = NotificationChannel()
     public internal(set) var notificationDisplayEnabled = false
+    public internal(set) var notificationDisplayMode = NotificationChannel.DisplayMode.fixed
+    public internal(set) var notificationFixedDuration = NotificationChannel.FixedDuration.five
     public internal(set) var maintenance = MaintenanceInfo()
     public internal(set) var network = GlassesNetwork()
     public internal(set) var historyRevision: [Conversation.Kind: Int] = [:]

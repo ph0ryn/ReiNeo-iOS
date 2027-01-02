@@ -4,6 +4,13 @@ import Testing
 @testable import ReiNeoKit
 
 struct TraceTests {
+    @Test func notificationSettingsAreRecordedWithoutOmittingTheFrame() throws {
+        var stream = TraceCapture(connection: id, link: .ble, direction: .written)
+        let settings = try Message(type: 0x11, object: ["displayTime": 8])
+        let frame = try Frame(number: 1, bus: 21, payload: settings.encoded).encode()
+        #expect(stream.append(frame).first?.bytes == frame)
+    }
+
     @Test func navigationMessagesKeepTheirIdentifiersAndNestedAccountFields() throws {
         var stream = TraceCapture(connection: id, link: .ble, direction: .written)
         var fields = try RouteIdentity().json

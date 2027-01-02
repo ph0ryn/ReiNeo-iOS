@@ -13,12 +13,25 @@ struct NotificationTests {
 
     private func clean() { UserDefaults.standard.removePersistentDomain(forName: suite) }
 
-    @Test func displayChoiceSurvivesReconnectionWithoutResendingIt() async throws {
+    private func settings(_ enabled: Bool, mode: Int = 0, seconds: Int = 5) throws -> Message {
+        try Message(
+            type: 0x11,
+            object: [
+                "notification": enabled, "callNotification": false, "avoidDuplicate": false,
+                "displayTimeMode": mode, "displayTime": seconds, "intervalTime": 2, "filterUID": [String](),
+            ])
+    }
+
+    @Test func displayChoiceSyncsOncePerAuthenticatedConnection() async throws {
         defer { clean() }
         let runtime = try makeRuntime()
         let glasses = ConnectedGlasses(runtime: runtime)
-        try await glasses.connect()
+        try await glasses.open()
+        #expect(try await glasses.messages(on: 21).isEmpty)
+        try await glasses.authenticate()
         #expect(await !runtime.state.notificationDisplayEnabled)
+        #expect(try await glasses.messages(on: 21) == [settings(false)])
+        await runtime.refresh()
         #expect(try await glasses.messages(on: 21).isEmpty)
 
         await runtime.requestNotificationDisplay(true)
@@ -31,10 +44,88 @@ struct NotificationTests {
         let next = ConnectedGlasses(runtime: runtime, peer: glasses.peer)
         try await next.connect()
         #expect(await runtime.state.notificationDisplayEnabled)
-        #expect(try await next.messages(on: 21).isEmpty)
+        #expect(try await next.messages(on: 21) == [settings(true)])
         await runtime.requestNotificationDisplay(false)
         #expect(await !runtime.state.notificationDisplayEnabled)
         #expect(try await !makeRuntime().state.notificationDisplayEnabled)
+    }
+
+    @Test func initialSyncIncludesDisplayReportsQueuedBeforeAuthentication() async throws {
+        defer { clean() }
+        let glasses = try ConnectedGlasses(runtime: makeRuntime())
+        try await glasses.open()
+        try await glasses.receive(21, NotificationChannel.display(true).encoded)
+        try await glasses.authenticate()
+        #expect(try await glasses.messages(on: 21) == [settings(true)])
+    }
+
+    @Test func durationChangesSyncOnlyNewValuesAndKeepTheFixedTimeAcrossModes() async throws {
+        defer { clean() }
+        let runtime = try makeRuntime()
+        let glasses = ConnectedGlasses(runtime: runtime)
+        try await glasses.connect()
+        #expect(try await glasses.messages(on: 21) == [settings(false)])
+        try await glasses.receive(21, NotificationChannel.display(true).encoded)
+        await runtime.setNotificationFixedDuration(.eight)
+        await runtime.setNotificationFixedDuration(.eight)
+        #expect(try await glasses.messages(on: 21) == [settings(true, seconds: 8)])
+        await runtime.setNotificationDisplayMode(.dynamic)
+        await runtime.setNotificationDisplayMode(.dynamic)
+        #expect(try await glasses.messages(on: 21) == [settings(true, mode: 1, seconds: 8)])
+        let saved = try await makeRuntime().state
+        #expect(saved.notificationDisplayMode == .dynamic)
+        #expect(saved.notificationFixedDuration == .eight)
+
+        await runtime.setNotificationDisplayMode(.fixed)
+        #expect(try await glasses.messages(on: 21) == [settings(true, seconds: 8)])
+        try await glasses.receive(21, NotificationChannel.display(false).encoded)
+        await runtime.handle(.closed(glasses.id, "Disconnected"))
+        let next = ConnectedGlasses(runtime: runtime, peer: glasses.peer)
+        try await next.connect()
+        #expect(try await next.messages(on: 21) == [settings(false, seconds: 8)])
+    }
+
+    @Test func incomingSettingsDoNotChangeTheSavedDisplayOrDuration() async throws {
+        defer { clean() }
+        let runtime = try makeRuntime()
+        let glasses = ConnectedGlasses(runtime: runtime)
+        try await glasses.connect()
+        _ = try await glasses.messages(on: 21)
+        try await glasses.receive(21, settings(true, mode: 1, seconds: 10).encoded)
+        #expect(await !runtime.state.notificationDisplayEnabled)
+        #expect(await runtime.state.notificationDisplayMode == .fixed)
+        #expect(await runtime.state.notificationFixedDuration == .five)
+        #expect(try await glasses.messages(on: 21).isEmpty)
+    }
+
+    @Test func disconnectedDurationChangesAreIgnored() async throws {
+        defer { clean() }
+        let runtime = try makeRuntime()
+        let glasses = ConnectedGlasses(runtime: runtime)
+        try await glasses.connect()
+        await runtime.setNotificationFixedDuration(.ten)
+        await runtime.setNotificationDisplayMode(.dynamic)
+        _ = try await glasses.messages(on: 21)
+        await runtime.handle(.closed(glasses.id, "Disconnected"))
+        await runtime.setNotificationDisplayMode(.fixed)
+        await runtime.setNotificationFixedDuration(.five)
+        #expect(try await glasses.messages(on: 21).isEmpty)
+        #expect(await runtime.state.notificationDisplayMode == .dynamic)
+        #expect(await runtime.state.notificationFixedDuration == .ten)
+        let next = try ConnectedGlasses(runtime: makeRuntime())
+        try await next.connect()
+        #expect(try await next.messages(on: 21) == [settings(false, mode: 1, seconds: 10)])
+    }
+
+    @Test func invalidSavedDurationUsesFiveSecondsEvenInDynamicMode() async throws {
+        defer { clean() }
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.set(1, forKey: GlassesRuntime.notificationDisplayModeKey)
+        defaults.set(7, forKey: GlassesRuntime.notificationFixedDurationKey)
+        let glasses = try ConnectedGlasses(runtime: makeRuntime())
+        #expect(await glasses.runtime.state.notificationFixedDuration == .five)
+        try await glasses.connect()
+        #expect(try await glasses.messages(on: 21) == [settings(false, mode: 1)])
     }
 
     @Test func glassesCanChangeTheSavedDisplayChoiceWithoutAskingForPermission() async throws {
@@ -142,6 +233,7 @@ struct NotificationTests {
         let current = try #require(state.notifications.pending)
         #expect(current != previous)
         let messages = try await glasses.messages(on: 21)
+        #expect(messages.count == 2)
         #expect(try messages.contains(NotificationChannel.display(enabled)))
         #expect(try messages.contains(Message(type: 0x14, object: ["requestId": current])))
         try await glasses.receive(21, Message(type: 0x15, object: ["requestId": current, "available": true]).encoded)

@@ -70,7 +70,7 @@ struct TraceCapture {
         guard let payload = try? Payload(bus: frame.bus, bytes: frame.payload) else { return "Invalid payload" }
         switch payload {
         case .message(21, let message):
-            return [3, 4, 0x12, 0x14, 0x15, 0x16, 0x17].contains(message.type) ? nil : "Notification content"
+            return [3, 4, 0x11, 0x12, 0x14, 0x15, 0x16, 0x17].contains(message.type) ? nil : "Notification content"
         case .message(22, let message):
             if [1, 5].contains(message.type) { return "Calendar event data" }
             if message.type == 16 {

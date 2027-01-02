@@ -2,7 +2,34 @@ import Foundation
 
 extension GlassesRuntime {
     static let notificationDisplayKey = "notifications.display"
+    static let notificationDisplayModeKey = "notifications.displayMode"
+    static let notificationFixedDurationKey = "notifications.fixedDuration"
     private static let museNotificationsKey = "muse.notifications"
+
+    public func setNotificationDisplayMode(_ mode: NotificationChannel.DisplayMode) {
+        guard state.connection.ready, state.notificationDisplayMode != mode else { return }
+        defaults.set(mode.rawValue, forKey: Self.notificationDisplayModeKey)
+        state.notificationDisplayMode = mode
+        syncNotificationSettings()
+        publish()
+    }
+
+    public func setNotificationFixedDuration(_ duration: NotificationChannel.FixedDuration) {
+        guard state.connection.ready, state.notificationFixedDuration != duration else { return }
+        defaults.set(duration.rawValue, forKey: Self.notificationFixedDurationKey)
+        state.notificationFixedDuration = duration
+        syncNotificationSettings()
+        publish()
+    }
+
+    func syncNotificationSettings() {
+        do {
+            let message = try NotificationChannel.settings(
+                enabled: state.notificationDisplayEnabled, mode: state.notificationDisplayMode,
+                duration: state.notificationFixedDuration)
+            send(21, message.encoded)
+        } catch { report("Couldn’t send notification settings.") }
+    }
 
     public func setMuseNotifications(_ enabled: Bool) {
         guard active, state.connection.ready, state.info.supportsMuse else { return }

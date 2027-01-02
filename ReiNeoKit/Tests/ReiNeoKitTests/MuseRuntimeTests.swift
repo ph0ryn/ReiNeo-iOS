@@ -236,6 +236,7 @@ struct MuseRuntimeTests {
 
         let other = try ConnectedGlasses(runtime: runtime())
         try await other.connect()
+        #expect(try await other.messages(on: 21).map(\.type) == [0x11])
         try await other.receive(6, CapabilityPacket.update(caps).encoded())
         #expect(try await other.messages(on: 21) == [off])
         await other.runtime.setForeground(true)
@@ -254,6 +255,7 @@ struct MuseRuntimeTests {
         defer { cleanup() }
         let g = try ConnectedGlasses(runtime: runtime())
         try await g.connect()
+        #expect(try await g.messages(on: 21).map(\.type) == [0x11])
         await g.runtime.setForeground(true)
         try await g.receive(6, CapabilityPacket.update(["small.navigation.main": "1.0.0.0"]).encoded())
         #expect(try await g.messages(on: 21).isEmpty)

@@ -1,6 +1,17 @@
 import Foundation
 
 public struct NotificationChannel: Sendable, Equatable {
+    public enum DisplayMode: Int, Sendable {
+        case fixed = 0
+        case dynamic = 1
+    }
+
+    public enum FixedDuration: Int, CaseIterable, Sendable {
+        case five = 5
+        case eight = 8
+        case ten = 10
+    }
+
     public enum Delivery: Int, Sendable {
         case idle = 0
         case showing = 1
@@ -38,6 +49,16 @@ public struct NotificationChannel: Sendable, Equatable {
     mutating func timeout(_ id: String) {
         guard pending == id else { return }
         pending = nil
+    }
+
+    static func settings(enabled: Bool, mode: DisplayMode, duration: FixedDuration) throws -> Message {
+        try Message(
+            type: 0x11,
+            object: [
+                "notification": enabled, "callNotification": false, "avoidDuplicate": false,
+                "displayTimeMode": mode.rawValue, "displayTime": duration.rawValue,
+                "intervalTime": 2, "filterUID": [String](),
+            ])
     }
 
     static func display(_ enabled: Bool) throws -> Message {

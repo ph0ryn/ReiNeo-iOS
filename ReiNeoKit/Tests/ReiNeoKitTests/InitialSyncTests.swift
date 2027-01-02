@@ -103,7 +103,7 @@ struct InitialSyncTests {
         try await g.receive(15, Message(type: 100, text: #"{"cmd":"other"}"#).encoded)
         try await g.receive(6, CapabilityPacket.update(["app.test.main": "1.0.0.0"]).encoded())
         try await g.authenticate()
-        #expect(await g.runtime.state.delivery.pending == 4)
+        #expect(await g.runtime.state.delivery.pending == 5)
         #expect(try await g.messages(on: 15).map(\.type) == [1, 4, 99])
         try await g.receive(15, status.encoded)
         try await g.receive(15, settings.encoded)

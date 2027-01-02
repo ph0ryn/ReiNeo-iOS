@@ -135,6 +135,10 @@ public actor GlassesRuntime {
         self.proxySession = proxySession
         self.cloud = cloud
         state.notificationDisplayEnabled = defaults.bool(forKey: Self.notificationDisplayKey)
+        state.notificationDisplayMode =
+            NotificationChannel.DisplayMode(rawValue: defaults.integer(forKey: Self.notificationDisplayModeKey)) ?? .fixed
+        state.notificationFixedDuration =
+            NotificationChannel.FixedDuration(rawValue: defaults.integer(forKey: Self.notificationFixedDurationKey)) ?? .five
         state.lifeLog.lastReportedEnabled = defaults.bool(forKey: Self.lifeLogSwitchKey)
         self.defaults = defaults
         self.voice = voice
@@ -299,7 +303,11 @@ public actor GlassesRuntime {
         }
         registration = nil
         defaults.removeObject(forKey: Self.notificationDisplayKey)
+        defaults.removeObject(forKey: Self.notificationDisplayModeKey)
+        defaults.removeObject(forKey: Self.notificationFixedDurationKey)
         state.notificationDisplayEnabled = false
+        state.notificationDisplayMode = .fixed
+        state.notificationFixedDuration = .five
         defaults.removeObject(forKey: Self.lifeLogSwitchKey)
         state.lifeLog.lastReportedEnabled = false
         let managed = state.systemSetup.hasAuthorizedAccessory
@@ -753,6 +761,7 @@ public actor GlassesRuntime {
         case .sync:
             checkAccessory()
             startInitialSync(id)
+            syncNotificationSettings()
             startWeatherSync()
         case .write(let link, let data):
             request(.write(id, link, data, receipt: receipt))
