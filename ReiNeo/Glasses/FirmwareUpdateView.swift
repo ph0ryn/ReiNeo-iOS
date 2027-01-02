@@ -76,7 +76,7 @@ struct FirmwareUpdateView: View {
         case .available:
             LabeledContent("Update available") {
                 if let release = update.release {
-                    let size = ByteCountFormatter.string(fromByteCount: Int64(release.size), countStyle: .file)
+                    let size = TransferProgressView.size(release.size)
                     Text("\(release.version) · \(size)")
                 }
             }
@@ -87,19 +87,9 @@ struct FirmwareUpdateView: View {
         case .checkingIdle: loading("Checking glasses activity…")
         case .starting: loading(model.connected ? "Starting update…" : "Reconnecting to glasses…")
         case .transferring(let percent):
-            if !model.connected {
-                loading("Reconnecting to glasses…")
-            } else if let percent {
-                HStack {
-                    Text("Transferring")
-                    ProgressView(value: Double(percent), total: 100)
-                        .accessibilityLabel("Transferring to glasses")
-                    Text("\(percent)%").monospacedDigit()
-                }
-                .lineLimit(1)
-            } else {
-                loading("Transferring to glasses…")
-            }
+            TransferProgressView(
+                title: model.connected ? "Transferring to glasses" : "Reconnecting to glasses…",
+                completed: update.sentBytes, total: update.totalBytes, glassesPercent: percent)
         case .recovering: loading("Checking update status…")
         case .installing: loading("Waiting for restart…")
         case .verifying: loading("Verifying installed version…")

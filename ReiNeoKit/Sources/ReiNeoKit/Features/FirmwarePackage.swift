@@ -5,6 +5,7 @@ import zlib
 struct FirmwarePackage: Sendable {
     let manifest: String
     private let files: [String: Data]
+    var payloadSize: Int { files.values.reduce(0) { $0 + $1.count } }
 
     init(_ bytes: Data, release: FirmwareRelease) throws {
         guard bytes.count == release.size, bytes.fileChecksum == release.checksum else { throw WireError.checksum }

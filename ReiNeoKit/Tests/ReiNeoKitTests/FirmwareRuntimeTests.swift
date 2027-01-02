@@ -63,7 +63,7 @@ struct FirmwareRuntimeTests {
         #expect(try await g.messages(on: 9) == [Message(type: 4, text: #"{"Mode":2}"#)])
     }
 
-    private func prepare(_ g: ConnectedGlasses) async throws {
+    private func prepare(_ g: ConnectedGlasses, manifest: Data? = nil) async throws {
         try await startTransfer(g)
         try await reply(g, 4, ["Result": true])
         try await reply(g, 5)
@@ -73,7 +73,7 @@ struct FirmwareRuntimeTests {
         try await reply(g, 6, ["OtaVersion": "Strix OS 1.0.9.8"])
         let metadata = try #require(try await g.messages(on: 9).only)
         #expect(metadata.type == 6)
-        #expect(Data(metadata.text.utf8) == (try FirmwareFixture.manifest()))
+        #expect(Data(metadata.text.utf8) == (try manifest ?? FirmwareFixture.manifest()))
     }
 
     @Test func checkImmediatelyAfterConnectingWaitsForTheReportedModel() async throws {
@@ -200,6 +200,36 @@ struct FirmwareRuntimeTests {
         #expect(await g.runtime.state.firmwareUpdate.phase == .available)
     }
 
+    @Test func transferCountsOnlyUniquePayloadBytesAcrossFilesAndReconnects() async throws {
+        let files = ["nuttx_ap.bin", "second.bin"]
+        let manifest = try JSONSerialization.data(withJSONObject: files.map {
+            ["Name": $0, "Size": FirmwareFixture.image.count, "Md5": FirmwareFixture.image.fileChecksum] as [String: Any]
+        })
+        let g = try await connect(archive: FirmwareFixture.archive(manifest, extra: files[1]))
+        try await prepare(g, manifest: manifest)
+        let initial = await g.runtime.state.firmwareUpdate
+        #expect(initial.sentBytes == 0)
+        #expect(initial.totalBytes == 10)
+
+        try await reply(g, 7, ["Name": files[0], "Start": 3, "Size": 4096])
+        #expect(await g.runtime.state.firmwareUpdate.sentBytes == 2)
+        try await reply(g, 7, ["Name": files[0], "Start": 1, "Size": 3])
+        #expect(await g.runtime.state.firmwareUpdate.sentBytes == 4)
+        let next = try await reconnect(g)
+        #expect(await next.runtime.state.firmwareUpdate.sentBytes == 4)
+        try await reply(next, 7, ["Name": files[0], "Start": 1, "Size": 3])
+        #expect(await next.runtime.state.firmwareUpdate.sentBytes == 4)
+        try await reply(next, 7, ["Name": files[1], "Start": 0, "Size": 5])
+        #expect(await next.runtime.state.firmwareUpdate.sentBytes == 9)
+        try await reply(next, 7, ["Name": files[0], "Start": 0, "Size": 1])
+        let sent = await next.runtime.state.firmwareUpdate
+        #expect(sent.sentBytes == sent.totalBytes)
+        #expect(sent.phase == .transferring(nil))
+        try await reply(next, 8, ["Progress": 99])
+        #expect(await next.runtime.state.firmwareUpdate.phase == .transferring(99))
+        #expect(await next.runtime.state.firmwareUpdate.sentBytes == 10)
+    }
+
     @Test func repeatSlicesUseVerifiedMFiThenBLEAndKeepTheRequestedRange() async throws {
         let g = try await connect()
         try await prepare(g)
@@ -209,19 +239,25 @@ struct FirmwareRuntimeTests {
         let request: [String: Any] = ["Name": "nuttx_ap.bin", "Start": 0, "Size": 4]
         try await reply(g, 7, request)
         let fast = try #require(try await g.messages(on: 9, link: .mfi).only)
+        #expect(await g.runtime.state.firmwareUpdate.sentBytes == 4)
         #expect(fast == (try Message(type: 7, object: request, data: Data("hell".utf8))))
         await g.runtime.handle(.accessory(g.id, .disconnected))
         try await reply(g, 7, request)
         #expect(try await g.messages(on: 9) == [fast])
+        #expect(await g.runtime.state.firmwareUpdate.sentBytes == 4)
         try await reply(g, 8, ["Progress": 54])
         try await reply(g, 8, ["Progress": 15])
         #expect(await g.runtime.state.firmwareUpdate.phase == .transferring(54))
+        #expect(await g.runtime.state.firmwareUpdate.sentBytes == 4)
         try await reply(g, 10, ["errcode": -3])
         #expect(await g.runtime.state.firmwareUpdate.phase == .failed("The glasses couldn’t process the update (code -3)."))
         try await reply(g, 7, request)
         try await reply(g, 9)
         #expect(try await g.messages(on: 9).isEmpty)
         #expect(await g.runtime.state.firmwareUpdate.failed)
+        _ = try await offer(g)
+        #expect(await g.runtime.state.firmwareUpdate.sentBytes == 0)
+        #expect(await g.runtime.state.firmwareUpdate.totalBytes == 0)
     }
 
     @Test(arguments: [true, false])

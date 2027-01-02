@@ -12,6 +12,8 @@ public struct FirmwareUpdate: Equatable, Sendable {
     public internal(set) var phase = Phase.idle
     public internal(set) var currentVersion: String?
     public internal(set) var release: FirmwareRelease?
+    public internal(set) var sentBytes = 0
+    public internal(set) var totalBytes = 0
 
     public var busy: Bool {
         switch phase {
@@ -52,6 +54,7 @@ final class FirmwareJob {
     var inDisconnectGrace = false
     var sentVersion = false
     var sentManifest = false
+    private var sentRanges: [String: RangeSet<Int>] = [:]
     var pendingSlices: Set<UInt16> = []
     var sliceFailures = 0
 
@@ -66,6 +69,12 @@ final class FirmwareJob {
     init(_ session: DeviceSession) {
         peer = session.peer.id
         connection = session.id
+    }
+
+    // The glasses can repeat or overlap requests, including after a reconnect.
+    func recordSlice(_ range: Range<Int>, in name: String) -> Int {
+        sentRanges[name, default: RangeSet()].insert(contentsOf: range)
+        return sentRanges.values.lazy.flatMap(\.ranges).reduce(0) { $0 + $1.count }
     }
 
     func cancelProbe() {
@@ -158,6 +167,7 @@ extension GlassesRuntime {
         guard let job = firmwareJob, job.id == id, state.firmwareUpdate.phase == .downloading else { return }
         job.work = nil
         job.package = package
+        state.firmwareUpdate.totalBytes = package.payloadSize
         requestFirmware(.confirmingVersion, Message(type: 1))
         publish()
     }
@@ -278,7 +288,10 @@ extension GlassesRuntime {
             if slice { failedFirmwareSlices(1, job: job) } else { recoverFirmwareTransfer(job) }
             return
         }
-        if slice { job.pendingSlices.insert(number) }
+        if case .slice(let name, let start, _) = event {
+            job.pendingSlices.insert(number)
+            state.firmwareUpdate.sentBytes = job.recordSlice(start..<(start + reply.data.count), in: name)
+        }
     }
 
     func confirmFirmwareSlice(_ number: UInt16) {

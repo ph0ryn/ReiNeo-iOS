@@ -11,15 +11,10 @@ struct DeviceLogControls: View {
             case .idle: EmptyView()
             case .preparing: ProgressView("Preparing on glasses…")
             case .receiving(let received, let total):
-                ProgressView(value: Double(received), total: Double(total)) {
-                    Text("Downloading")
-                } currentValueLabel: {
-                    Text("\(formatted(received)) of \(formatted(total))")
-                }
-                .monospacedDigit()
+                TransferProgressView(title: "Downloading", completed: received, total: total)
             case .inspecting: ProgressView("Checking diagnostics…")
             case .verified(let bytes, let included, let excluded):
-                LabeledContent("Verified", value: formatted(bytes))
+                LabeledContent("Verified", value: TransferProgressView.size(bytes))
                 if included > 0 { LabeledContent("Log Fragments", value: included.formatted()) }
                 if excluded > 0 { LabeledContent("Excluded Ranges", value: excluded.formatted()) }
                 if included == 0 {
@@ -54,9 +49,5 @@ struct DeviceLogControls: View {
                 )
             }
         }
-    }
-
-    private func formatted(_ bytes: Int) -> String {
-        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }
 }
