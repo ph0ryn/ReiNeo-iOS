@@ -1,5 +1,5 @@
 enum FirmwareEvent: Equatable, Sendable {
-    case version(String, confirmed: Bool?)
+    case version(String)
     case battery(Int)
     case idle(Bool)
     case storage(Bool)
@@ -17,9 +17,7 @@ enum FirmwareEvent: Equatable, Sendable {
         switch message.type {
         case 1:
             guard let value = body["OsVersion"] as? String, !value.isEmpty else { throw WireError.malformed }
-            let confirmed = body.flag("OtaValidationConfirmed")
-            guard body["OtaValidationConfirmed"] == nil || confirmed != nil else { throw WireError.malformed }
-            self = .version(value, confirmed: confirmed)
+            self = .version(value)
         case 2, 8:
             guard let value = body.integer(message.type == 2 ? "BatteryLevel" : "Progress"),
                 (0...100).contains(value)

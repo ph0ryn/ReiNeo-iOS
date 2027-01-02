@@ -62,7 +62,7 @@ extension GlassesRuntime {
         }
         guard state.maintenance.checking else { return }
         switch event {
-        case .version(let value, _):
+        case .version(let value):
             guard state.maintenance.pending.remove(.version) != nil else { return }
             state.maintenance.version = value
             if HardwareProfile.canQuery(value), let id = device?.id {

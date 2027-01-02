@@ -5,7 +5,7 @@ public struct FirmwareUpdate: Equatable, Sendable {
         case idle, readingModel, readingVersion, checking, current, available
         case downloading, confirmingVersion, checkingBattery, checkingStorage, checkingIdle, starting
         case transferring(Int?)
-        case installing, verifying, installed
+        case recovering, installing, verifying, installed, unconfirmed
         case failed(String)
     }
 
@@ -15,7 +15,7 @@ public struct FirmwareUpdate: Equatable, Sendable {
 
     public var busy: Bool {
         switch phase {
-        case .idle, .current, .available, .installed, .failed: false
+        case .idle, .current, .available, .installed, .unconfirmed, .failed: false
         default: true
         }
     }
@@ -38,7 +38,7 @@ extension GlassesInfo {
     }
 }
 
-/// An update can span two authenticated connections. The second can only read the installed version.
+/// The same glasses can reconnect during a transfer or restart into a new OS.
 final class FirmwareJob {
     static func verificationKey(_ peer: UUID) -> String { "firmware.verify." + peer.uuidString }
 
@@ -49,14 +49,28 @@ final class FirmwareJob {
     let timeout = SessionDeadline()
     var work: Task<Void, Never>?
     var package: FirmwarePackage?
-    var versionPrefix = ""
+    var inDisconnectGrace = false
     var sentVersion = false
     var sentManifest = false
+    var pendingSlices: Set<UInt16> = []
+    var sliceFailures = 0
+
+    let probeTimer = SessionDeadline()
+    var probe: FirmwareProbe?
+    var readDeadline = ContinuousClock.now
+    var recoveryRetries = 0
     var expectedVersion: StrixVersion?
+    var lastMismatch: StrixVersion?
+    var mismatchCount = 0
 
     init(_ session: DeviceSession) {
         peer = session.peer.id
         connection = session.id
+    }
+
+    func cancelProbe() {
+        probeTimer.cancel()
+        probe = nil
     }
 
     deinit { work?.cancel() }
@@ -158,20 +172,17 @@ extension GlassesRuntime {
         }
         let update = state.firmwareUpdate
         switch (update.phase, event) {
-        case (.readingVersion, .version(_, false)), (.confirmingVersion, .version(_, false)):
-            failFirmware("The glasses are still validating the installed firmware. Check again later.")
-        case (.readingVersion, .version(let raw, _)):
+        case (.readingVersion, .version(let raw)):
             guard let version = StrixVersion(raw) else {
                 failFirmware("The glasses reported an unrecognized system version.")
                 return
             }
             checkRelease(version, job: job)
-        case (.confirmingVersion, .version(let raw, _)):
+        case (.confirmingVersion, .version(let raw)):
             guard let version = StrixVersion(raw), version.display == update.currentVersion else {
                 failFirmware("The system version changed. Check for updates again.")
                 return
             }
-            job.versionPrefix = raw.trimmingCharacters(in: .whitespaces).hasPrefix("Strix OS") ? "Strix OS " : ""
             requestFirmware(.checkingBattery, Message(type: 2))
         case (.checkingBattery, .battery(let percent)):
             guard percent >= 50 else {
@@ -196,33 +207,29 @@ extension GlassesRuntime {
                 return
             }
             requestFirmware(.starting, Message(type: 4, text: #"{"Mode":2}"#))
-        case (.starting, .started(true)):
-            state.firmwareUpdate.phase = .transferring(nil)
-            armFirmwareTimeout(.seconds(120))
-        case (.starting, .started(false)):
+        case (.starting, .started(true)), (.recovering, .started(true)):
+            transferActive(job)
+        case (.starting, .started(false)), (.recovering, .started(false)):
             failFirmware("The glasses declined the firmware transfer.")
-        case (.starting, .failed(let code)), (.transferring, .failed(let code)), (.installing, .failed(let code)):
+        case (.starting, .failed(let code)), (.transferring, .failed(let code)),
+            (.recovering, .failed(let code)), (.installing, .failed(let code)):
             let detail = code.map { " (code \($0))" } ?? ""
             failFirmware("The glasses couldn’t process the update\(detail).")
-        case (.transferring, _):
+        case (.recovering, .idle), (.recovering, .version), (.verifying, .version):
+            receiveFirmwareProbe(event, job: job)
+        case (.starting, .requestVersion), (.transferring, _), (.recovering, _):
             transferFirmware(event, on: link, job: job)
-        case (.verifying, .version(let raw, let confirmed)):
-            let version = StrixVersion(raw)
-            state.firmwareUpdate.currentVersion = version?.display
-            guard confirmed != false else {
-                failFirmware("The glasses haven’t finished validating the firmware. Check again later.")
-                return
-            }
-            guard let version, version == job.expectedVersion else {
-                failFirmware("The glasses didn’t report the expected version after restarting. Check the system status.")
-                return
-            }
-            defaults.removeObject(forKey: FirmwareJob.verificationKey(job.peer))
-            state.firmwareUpdate.phase = .installed
-            firmwareJob = nil
-            log("Confirmed the new firmware after reconnecting")
         default: break
         }
+    }
+
+    private func transferActive(_ job: FirmwareJob) {
+        job.inDisconnectGrace = false
+        if state.firmwareUpdate.phase == .starting || state.firmwareUpdate.phase == .recovering {
+            job.cancelProbe()
+            state.firmwareUpdate.phase = .transferring(nil)
+        }
+        armFirmwareTimeout(.seconds(120))
     }
 
     private func transferFirmware(_ event: FirmwareEvent, on link: Link, job: FirmwareJob) {
@@ -232,10 +239,10 @@ extension GlassesRuntime {
         do {
             switch event {
             case .requestVersion:
-                reply = try Message(type: 5, object: ["OtaVersion": job.versionPrefix + release.version])
+                reply = try Message(type: 5, object: ["OtaVersion": "Strix OS " + release.version])
                 job.sentVersion = true
             case .requestPackage(let version) where job.sentVersion:
-                guard StrixVersion(version) == release.target else {
+                guard (StrixVersion(version) ?? StrixVersion(versionName: version)) == release.target else {
                     failFirmware("The glasses requested a different firmware version.")
                     return
                 }
@@ -247,16 +254,17 @@ extension GlassesRuntime {
                 reply = try Message(type: 7, object: ["Name": name, "Start": start, "Size": size], data: data)
                 route = state.mfiVerified || link == .mfi ? .mfi : .ble
             case .progress(let percent) where job.sentManifest:
-                if case .transferring(let previous?) = state.firmwareUpdate.phase, percent <= previous { return }
+                if case .transferring(let previous?) = state.firmwareUpdate.phase, percent <= previous {
+                    if job.inDisconnectGrace { transferActive(job) }
+                    return
+                }
+                job.pendingSlices.removeAll()
+                job.sliceFailures = 0
+                transferActive(job)
                 state.firmwareUpdate.phase = .transferring(percent)
-                armFirmwareTimeout(.seconds(120))
                 return
-            case .installing where job.sentManifest:
-                defaults.set(release.version, forKey: FirmwareJob.verificationKey(job.peer))
-                job.package = nil
-                state.firmwareUpdate.phase = .installing
-                armFirmwareTimeout(.seconds(600))
-                log("Waiting for the glasses to restart after the firmware transfer")
+            case .installing:
+                beginFirmwareVerification(job, target: release.target, waitForRestart: true)
                 return
             default: return
             }
@@ -264,24 +272,50 @@ extension GlassesRuntime {
             failFirmware("The glasses requested invalid firmware data.")
             return
         }
-        guard send(9, reply.encoded, on: route) != nil else {
-            failFirmware("Couldn’t send firmware data to the glasses.")
+        transferActive(job)
+        let slice = reply.type == 7
+        guard let number = send(9, reply.encoded, on: route, trackAccessoryWrite: slice) else {
+            if slice { failedFirmwareSlices(1, job: job) } else { recoverFirmwareTransfer(job) }
             return
         }
-        armFirmwareTimeout(.seconds(120))
+        if slice { job.pendingSlices.insert(number) }
+    }
+
+    func confirmFirmwareSlice(_ number: UInt16) {
+        guard let job = firmwareJob, job.pendingSlices.remove(number) != nil else { return }
+        job.sliceFailures = 0
+    }
+
+    func checkFirmwareDelivery(_ session: DeviceSession) {
+        guard let job = firmwareJob, job.connection == session.id, !job.pendingSlices.isEmpty else { return }
+        // Receipts were removed as they arrived. Only expired or dropped writes are missing now.
+        let count = job.pendingSlices.count
+        job.pendingSlices = job.pendingSlices.filter(session.awaitsAcknowledgment)
+        if count > job.pendingSlices.count {
+            failedFirmwareSlices(count - job.pendingSlices.count, job: job)
+        }
+    }
+
+    private func failedFirmwareSlices(_ count: Int, job: FirmwareJob) {
+        job.sliceFailures += count
+        if job.sliceFailures >= 3 { recoverFirmwareTransfer(job) }
     }
 
     private func requestFirmware(_ phase: FirmwareUpdate.Phase, _ message: Message) {
         state.firmwareUpdate.phase = phase
         firmwareJob?.requestedAt = .now
         guard send(9, message.encoded) != nil else {
-            failFirmware("Couldn’t send the firmware request.")
+            if phase == .starting, let job = firmwareJob {
+                recoverFirmwareTransfer(job)
+            } else {
+                failFirmware("Couldn’t send the firmware request.")
+            }
             return
         }
-        armFirmwareTimeout(.seconds(8))
+        armFirmwareTimeout(phase == .starting ? .seconds(10) : .seconds(8))
     }
 
-    private func armFirmwareTimeout(_ duration: Duration) {
+    func armFirmwareTimeout(_ duration: Duration) {
         guard let job = firmwareJob else { return }
         job.timeout.arm(after: duration) { [weak self, id = job.id] in
             await self?.expireFirmware(id)
@@ -289,52 +323,66 @@ extension GlassesRuntime {
     }
 
     func expireFirmware(_ id: UUID) {
-        guard !Task.isCancelled, firmwareJob?.id == id else { return }
+        guard !Task.isCancelled, let job = firmwareJob, job.id == id else { return }
+        if job.inDisconnectGrace {
+            failFirmware("The connection closed before the update finished. Reconnect and check for updates.")
+            return
+        }
         switch state.firmwareUpdate.phase {
+        case .starting:
+            recoverFirmwareTransfer(job)
+            publish()
+        case .verifying where job.lastMismatch == nil:
+            finishFirmware(.unconfirmed, "The glasses didn’t report their installed firmware version")
         case .installing, .verifying:
             failFirmware("Couldn’t confirm installation. Reconnect and check the system version.")
+        case .recovering:
+            finishFirmware(.unconfirmed, "Couldn’t confirm the outcome of the transfer")
         default: failFirmware("The firmware request timed out. Check the connection and try again.")
         }
     }
 
+    // Authentication releases queued transfer events before the new session starts its own queries.
+    func reconnectFirmwareTransfer(_ session: DeviceSession) {
+        guard let job = firmwareJob, job.peer == session.peer.id,
+            job.inDisconnectGrace || state.firmwareUpdate.phase == .recovering
+        else { return }
+        job.connection = session.id
+    }
+
     func disconnectFirmware() {
         state.firmwareUpdate.currentVersion = nil
+        if let job = firmwareJob {
+            job.connection = nil
+            job.requestedAt = .now
+            job.pendingSlices.removeAll()
+            job.cancelProbe()
+        }
         switch state.firmwareUpdate.phase {
+        case .starting, .transferring:
+            guard let job = firmwareJob, !job.inDisconnectGrace else { return }
+            job.inDisconnectGrace = true
+            armFirmwareTimeout(.seconds(5))
         case .installing, .verifying:
-            firmwareJob?.connection = nil
             state.firmwareUpdate.phase = .installing
-        case .idle, .current, .available, .installed:
+        case .idle, .current, .available, .installed, .unconfirmed:
             firmwareJob = nil
             state.firmwareUpdate = FirmwareUpdate()
-        case .failed: break
+        case .recovering, .failed: break
         default:
             failFirmware("The connection closed before the update finished. Reconnect and check for updates.")
         }
     }
 
-    func verifyFirmwareAfterRestart(_ device: DeviceSession) {
-        if let active = firmwareJob, active.peer != device.peer.id {
-            failFirmware("Reconnect the same glasses to check the installed version.")
-            return
-        }
-        let key = FirmwareJob.verificationKey(device.peer.id)
-        guard let raw = defaults.string(forKey: key) else { return }
-        guard let expected = StrixVersion(raw) else {
-            defaults.removeObject(forKey: key)
-            failFirmware("The saved firmware version is invalid. Check the system status.")
-            return
-        }
-        let job = FirmwareJob(device)
-        job.expectedVersion = expected
-        firmwareJob = job
-        requestFirmware(.verifying, Message(type: 1))
+    func failFirmware(_ reason: String) {
+        finishFirmware(.failed(reason), reason)
     }
 
-    private func failFirmware(_ reason: String) {
+    func finishFirmware(_ phase: FirmwareUpdate.Phase, _ reason: String) {
         if let job = firmwareJob { defaults.removeObject(forKey: FirmwareJob.verificationKey(job.peer)) }
         firmwareJob = nil
-        state.firmwareUpdate.phase = .failed(reason)
-        state.firmwareUpdate.release = nil
+        state.firmwareUpdate.phase = phase
+        if phase != .installed { state.firmwareUpdate.release = nil }
         log(reason)
         publish()
     }

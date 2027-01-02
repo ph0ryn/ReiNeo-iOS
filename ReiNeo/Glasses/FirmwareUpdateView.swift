@@ -85,9 +85,11 @@ struct FirmwareUpdateView: View {
         case .checkingBattery: loading("Checking battery…")
         case .checkingStorage: loading("Checking storage…")
         case .checkingIdle: loading("Checking glasses activity…")
-        case .starting: loading("Starting update…")
+        case .starting: loading(model.connected ? "Starting update…" : "Reconnecting to glasses…")
         case .transferring(let percent):
-            if let percent {
+            if !model.connected {
+                loading("Reconnecting to glasses…")
+            } else if let percent {
                 HStack {
                     Text("Transferring")
                     ProgressView(value: Double(percent), total: 100)
@@ -98,9 +100,12 @@ struct FirmwareUpdateView: View {
             } else {
                 loading("Transferring to glasses…")
             }
+        case .recovering: loading("Checking update status…")
         case .installing: loading("Waiting for restart…")
         case .verifying: loading("Verifying installed version…")
         case .installed: Label("Update installed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+        case .unconfirmed:
+            Label("Couldn’t confirm installation. Check the system version.", systemImage: "questionmark.circle")
         case .failed(let reason):
             Label(reason, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
         }

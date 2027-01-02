@@ -49,7 +49,7 @@ struct FirmwareRuntimeTests {
         return release
     }
 
-    private func prepare(_ g: ConnectedGlasses) async throws {
+    private func startTransfer(_ g: ConnectedGlasses) async throws {
         let release = try await download(g)
         try await reply(g, 1, ["OsVersion": "Strix OS 1.0.8.22"])
         #expect(try await g.messages(on: 9).map(\.type) == [2])
@@ -61,6 +61,10 @@ struct FirmwareRuntimeTests {
         #expect(try await g.messages(on: 9).map(\.type) == [11])
         try await reply(g, 11, ["Result": true])
         #expect(try await g.messages(on: 9) == [Message(type: 4, text: #"{"Mode":2}"#)])
+    }
+
+    private func prepare(_ g: ConnectedGlasses) async throws {
+        try await startTransfer(g)
         try await reply(g, 4, ["Result": true])
         try await reply(g, 5)
         let version = try #require(try await g.messages(on: 9).only)
@@ -230,20 +234,211 @@ struct FirmwareRuntimeTests {
         #expect(try await g.messages(on: 9).isEmpty)
     }
 
-    @Test(arguments: [true, false])
-    func anInterruptionOrOldVersionAfterRestartIsNotSuccess(installing: Bool) async throws {
-        let g = try await connect()
-        try await prepare(g)
-        if installing { try await reply(g, 9) }
+    private func reconnect(_ g: ConnectedGlasses) async throws -> ConnectedGlasses {
         await g.runtime.handle(.closed(g.id, "Connection lost"))
         let next = ConnectedGlasses(runtime: g.runtime, peer: g.peer)
         try await next.connect()
-        #expect(try await next.messages(on: 9).map(\.type) == (installing ? [1] : []))
-        try await reply(g, 1, ["OsVersion": "1.0.9.8"])
+        return next
+    }
+
+    @Test func transferDisconnectOnlyAllowsFiveSecondsForTheSameTransferToContinue() async throws {
+        let g = try await connect()
+        try await prepare(g)
+        let id = try #require(await g.runtime.firmwareRequestID)
+        let start = ContinuousClock.now
+        let next = try await reconnect(g)
+        let end = try #require(await g.runtime.firmwareDeadline)
+        #expect(end >= start + .seconds(5) && end <= .now + .seconds(5))
+        #expect(await g.runtime.state.firmwareUpdate.busy)
+        try await reply(g, 9)
+        try await reply(next, 1, ["OsVersion": "1.0.9.8"])
+        #expect(try await next.messages(on: 9).isEmpty)
+        #expect(await g.runtime.firmwareDeadline == end)
+        await g.runtime.expireFirmware(id)
+        #expect(await g.runtime.state.firmwareUpdate.failed)
+        try await reply(next, 9)
+        let later = try await reconnect(next)
+        #expect(try await later.messages(on: 9).isEmpty)
+    }
+
+    @Test func transferCanContinueByRequestAfterABriefDisconnect() async throws {
+        let g = try await connect()
+        try await prepare(g)
+        let next = try await reconnect(g)
+        #expect(try await next.messages(on: 9).isEmpty)
+        try await reply(next, 7, ["Name": "nuttx_ap.bin", "Start": 1, "Size": 2])
+        let slice = try #require(try await next.messages(on: 9).only)
+        #expect(slice.type == 7 && slice.data == Data("el".utf8))
+        let end = try #require(await next.runtime.firmwareDeadline)
+        #expect(end > .now + .seconds(110))
+        try await reply(next, 9)
+        #expect(await next.runtime.state.firmwareUpdate.phase == .installing)
+        let after = try await reconnect(next)
+        #expect(try await after.messages(on: 9) == [Message(type: 1)])
+        try await reply(after, 1, ["OsVersion": "1.0.9.8"])
+        #expect(await after.runtime.state.firmwareUpdate.phase == .installed)
+    }
+
+    @Test(arguments: [false, true])
+    func anInstallNoticeBufferedDuringReauthenticationRequiresAnotherRestart(recovering: Bool) async throws {
+        let g = try await connect()
+        try await prepare(g)
+        if recovering {
+            for _ in 0..<3 { try await sendSliceAndAcknowledge(g, late: true) }
+            try #require(try await g.messages(on: 9) == [Message(type: 11)])
+        }
+        await g.runtime.handle(.closed(g.id, "Interrupted"))
+        let next = ConnectedGlasses(runtime: g.runtime, peer: g.peer)
+        try await next.open()
+        try await reply(next, 9)
+        #expect(await next.runtime.state.firmwareUpdate.phase == (recovering ? .recovering : .transferring(nil)))
+        try await next.authenticate()
+        #expect(await next.runtime.state.firmwareUpdate.phase == .installing)
+        #expect(try await next.messages(on: 9).isEmpty)
+        let restarted = try await reconnect(next)
+        #expect(try await restarted.messages(on: 9) == [Message(type: 1)])
+        try await reply(restarted, 1, ["OsVersion": "1.0.9.8"])
+        #expect(await restarted.runtime.state.firmwareUpdate.phase == .installed)
+    }
+
+    @Test func aReconnectDuringRecoveryDiscardsTheFirstIdleReading() async throws {
+        let g = try await connect()
+        try await startTransfer(g)
+        let id = try #require(await g.runtime.firmwareRequestID)
+        await g.runtime.expireFirmware(id)
+        #expect(try await g.messages(on: 9) == [Message(type: 11)])
+        try await reply(g, 11, ["Result": true])
+        let next = try await reconnect(g)
+        #expect(try await next.messages(on: 9) == [Message(type: 11)])
+        try await reply(g, 11, ["Result": true])
+        try await reply(next, 11, ["Result": false])
+        try await reply(next, 1, ["OsVersion": "1.0.9.8"])
+        try await Task.sleep(for: .milliseconds(1200))
+        #expect(await g.runtime.state.firmwareUpdate.phase == .recovering)
+        #expect(try await next.messages(on: 9).isEmpty)
+        await g.runtime.expireFirmware(id)
+        #expect(await g.runtime.state.firmwareUpdate.phase == .unconfirmed)
+        #expect(await !g.runtime.state.firmwareUpdate.busy)
+    }
+
+    @Test func concurrentSliceRequestsKeepTheirOwnDeliveryReceipts() async throws {
+        let g = try await connect()
+        try await prepare(g)
+        var requests: [UInt16] = []
+        for _ in 0..<3 {
+            try await reply(g, 7, ["Name": "nuttx_ap.bin", "Start": 0, "Size": 5])
+            let frame = try #require(try await g.frames(on: 9).only)
+            requests.append(frame.number)
+        }
+        var transport = g
+        transport.inputTime = .now + .seconds(6)
+        for number in requests {
+            let ack = try Frame(number: number, bus: 9, payload: Data(), isAck: true).encode()
+            try await transport.input(.bytes(.ble, ack))
+        }
+        #expect(try await g.messages(on: 9) == [Message(type: 11)])
+        #expect(await g.runtime.state.firmwareUpdate.phase == .recovering)
+    }
+
+    @Test func anotherPairCannotContinueTheTransferOrVerifyAnInstall() async throws {
+        let g = try await connect()
+        try await prepare(g)
+        await g.runtime.handle(.closed(g.id, "Lost"))
+        let different = ConnectedGlasses(runtime: g.runtime)
+        try await different.connect()
+        try await reply(different, 7, ["Name": "nuttx_ap.bin", "Start": 0, "Size": 5])
+        try await reply(different, 9)
+        try await reply(different, 1, ["OsVersion": "1.0.9.8"])
+        #expect(try await different.messages(on: 9).isEmpty)
+        #expect(await g.runtime.state.firmwareUpdate.failed)
+    }
+
+    @Test(arguments: ["1.0.9.8", "1.0.8.22"])
+    func missingStartResponseRequiresTwoIdleAndTwoStableVersionReports(_ version: String) async throws {
+        let g = try await connect()
+        try await startTransfer(g)
+        let id = try #require(await g.runtime.firmwareRequestID)
+        await g.runtime.expireFirmware(id)
+        try #require(try await g.messages(on: 9) == [Message(type: 11)])
+        try await reply(g, 11, ["Result": true])
+        try await reply(g, 11, ["Result": true])
+        try await reply(g, 1, ["OsVersion": version])
+        #expect(try await g.messages(on: 9).isEmpty)
+        try await Task.sleep(for: .milliseconds(1200))
+        #expect(try await g.messages(on: 9) == [Message(type: 11)])
+        try await reply(g, 11, ["Result": true])
+        #expect(try await g.messages(on: 9) == [Message(type: 1)])
+        try await reply(g, 1, ["OsVersion": version])
+        try await reply(g, 1, ["OsVersion": version])
+        #expect(try await g.messages(on: 9).isEmpty)
+        try await Task.sleep(for: .milliseconds(1200))
+        #expect(try await g.messages(on: 9) == [Message(type: 1)])
+        try await reply(g, 1, ["OsVersion": "Strix OS " + version])
+        if version == "1.0.9.8" {
+            #expect(await g.runtime.state.firmwareUpdate.phase == .verifying)
+            #expect(try await g.messages(on: 9) == [Message(type: 1)])
+            try await reply(g, 1, ["OsVersion": version])
+            #expect(await g.runtime.state.firmwareUpdate.phase == .installed)
+        } else {
+            #expect(await g.runtime.state.firmwareUpdate.failed)
+            #expect(try await g.messages(on: 9).isEmpty)
+        }
+    }
+
+    private func sendSliceAndAcknowledge(_ g: ConnectedGlasses, late: Bool) async throws {
+        try await reply(g, 7, ["Name": "nuttx_ap.bin", "Start": 0, "Size": 5])
+        let slice = try #require(try await g.frames(on: 9).only)
+        var transport = g
+        if late { transport.inputTime = .now + .seconds(6) }
+        try await transport.input(.bytes(.ble, Frame(number: slice.number, bus: 9, payload: Data(), isAck: true).encode()))
+    }
+
+    @Test func onlyConsecutiveUnconfirmedSlicesStartRecoveryAndLateInstallStopsIt() async throws {
+        let g = try await connect()
+        try await prepare(g)
+        for attempt in 1...6 {
+            try await sendSliceAndAcknowledge(g, late: attempt != 3)
+            #expect(try await g.messages(on: 9).map(\.type) == (attempt == 6 ? [11] : []))
+        }
+        try await reply(g, 11, ["Result": true])
+        try await reply(g, 9)
+        try await Task.sleep(for: .milliseconds(1200))
+        #expect(try await g.messages(on: 9).isEmpty)
+        #expect(await g.runtime.state.firmwareUpdate.phase == .installing)
+        let next = try await reconnect(g)
+        #expect(try await next.messages(on: 9) == [Message(type: 1)])
+        try await reply(next, 1, ["OsVersion": "1.0.9.8"])
+        #expect(await g.runtime.state.firmwareUpdate.phase == .installed)
+    }
+
+    @Test(arguments: ["Strix OS 1.0.9.8", "01.00.08.0022"])
+    func versionMismatchRequiresAFreshSecondObservation(_ second: String) async throws {
+        let g = try await connect()
+        try await prepare(g)
+        let start = ContinuousClock.now
+        try await reply(g, 9)
+        let end = try #require(await g.runtime.firmwareDeadline)
+        #expect(end >= start + .seconds(300) && end <= .now + .seconds(300))
+        let next = try await reconnect(g)
+        #expect(try await next.messages(on: 9) == [Message(type: 1)])
         try await reply(next, 1, ["OsVersion": "1.0.8.22"])
+        try await reply(next, 1, ["OsVersion": "1.0.8.22"])
+        try await reply(next, 1, ["OsVersion": "1.0.9.8"])
         try await reply(next, 7, ["Name": "nuttx_ap.bin", "Start": 1, "Size": 1])
         #expect(try await next.messages(on: 9).isEmpty)
-        #expect(await g.runtime.state.firmwareUpdate.failed)
+        try #require(await next.runtime.state.firmwareUpdate.phase == .verifying)
+        #expect(await next.runtime.firmwareDeadline == end)
+        try await Task.sleep(for: .milliseconds(3200))
+        #expect(try await next.messages(on: 9) == [Message(type: 1)])
+        try await reply(next, 1, ["OsVersion": second])
+        let result = await next.runtime.state.firmwareUpdate
+        if second == "Strix OS 1.0.9.8" {
+            #expect(result.phase == .installed)
+        } else {
+            #expect(result.failed)
+        }
+        let later = try await reconnect(next)
+        #expect(try await later.messages(on: 9).isEmpty)
     }
 
     @Test func normalUpdateRequiresAnOfferAndARebootWithTheExpectedVersion() async throws {
@@ -274,6 +469,7 @@ struct FirmwareRuntimeTests {
         let g = try await connect()
         try await prepare(g)
         try await reply(g, 9)
+        let end = try #require(await g.runtime.firmwareDeadline)
         await g.runtime.handle(.closed(g.id, "Restarting"))
 
         let unrelated = ConnectedGlasses()
@@ -281,6 +477,8 @@ struct FirmwareRuntimeTests {
         #expect(try await unrelated.messages(on: 9).isEmpty)
         let restored = ConnectedGlasses(peer: g.peer)
         try await restored.connect()
+        let restoredEnd = try #require(await restored.runtime.firmwareDeadline)
+        #expect(abs((end - restoredEnd).components.seconds) < 1)
         #expect(try await restored.messages(on: 9).map(\.type) == [1])
         try await reply(restored, 5)
         try await reply(restored, 6, ["OtaVersion": "1.0.9.8"])
@@ -294,7 +492,51 @@ struct FirmwareRuntimeTests {
         #expect(try await later.messages(on: 9).isEmpty)
     }
 
-    @Test func firmwareThatExplicitlyReportsPendingValidationIsNotConfirmed() async throws {
+    @Test(arguments: [false, true])
+    func verificationDeadlineDistinguishesNoReplyFromNoReconnect(reconnected: Bool) async throws {
+        let g = try await connect()
+        try await prepare(g)
+        try await reply(g, 9)
+        let id = try #require(await g.runtime.firmwareRequestID)
+        await g.runtime.handle(.closed(g.id, "Restarting"))
+        if reconnected {
+            let next = ConnectedGlasses(runtime: g.runtime, peer: g.peer)
+            try await next.connect()
+            try #require(try await next.messages(on: 9) == [Message(type: 1)])
+        }
+        await g.runtime.expireFirmware(id)
+        let result = await g.runtime.state.firmwareUpdate
+        #expect(reconnected ? result.phase == .unconfirmed : result.failed)
+        #expect(!result.busy)
+        #expect(UserDefaults.standard.object(forKey: FirmwareJob.verificationKey(g.peer.id)) == nil)
+    }
+
+    @Test func expiredVerificationDoesNotRestartItsFiveMinuteWindow() async throws {
+        let g = ConnectedGlasses()
+        let key = FirmwareJob.verificationKey(g.peer.id)
+        UserDefaults.standard.set(["version": "1.0.9.8", "deadline": Date.distantPast], forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        try await g.connect()
+        #expect(try await g.messages(on: 9).isEmpty)
+        try await reply(g, 1, ["OsVersion": "1.0.9.8"])
+        #expect(await g.runtime.state.firmwareUpdate.failed)
+        #expect(UserDefaults.standard.object(forKey: key) == nil)
+    }
+
+    @Test func versionOnlyRecordCanBeVerifiedOnceWithoutResendingFiles() async throws {
+        let g = ConnectedGlasses()
+        let key = FirmwareJob.verificationKey(g.peer.id)
+        UserDefaults.standard.set("1.0.9.8", forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        try await g.connect()
+        #expect(try await g.messages(on: 9) == [Message(type: 1)])
+        #expect(UserDefaults.standard.dictionary(forKey: key)?["deadline"] is Date)
+        try await reply(g, 1, ["OsVersion": "Strix OS 1.0.9.8"])
+        #expect(await g.runtime.state.firmwareUpdate.phase == .installed)
+        #expect(UserDefaults.standard.object(forKey: key) == nil)
+    }
+
+    @Test func reportedOSVersionDeterminesTheResultEvenWhileTheGlassesAreValidating() async throws {
         let g = try await connect()
         try await prepare(g)
         try await reply(g, 9)
@@ -302,8 +544,28 @@ struct FirmwareRuntimeTests {
         let next = ConnectedGlasses(runtime: g.runtime, peer: g.peer)
         try await next.connect()
         try await reply(next, 1, ["OsVersion": "1.0.9.8", "OtaValidationConfirmed": false])
-        #expect(await g.runtime.state.firmwareUpdate.failed)
+        #expect(await g.runtime.state.firmwareUpdate.phase == .installed)
         #expect(await g.runtime.state.firmwareUpdate.currentVersion == "1.0.9.8")
+    }
+
+    @Test func versionReadsIgnoreAdditionalValidationFieldsAndOfferTheCanonicalOSName() async throws {
+        let g = try await connect()
+        await g.runtime.checkFirmwareUpdate()
+        _ = try await g.messages(on: 9)
+        try await reply(g, 1, ["OsVersion": "1.0.8.22", "OtaValidationConfirmed": false])
+        await g.runtime.waitForFirmwareWork()
+        let release = try #require(await g.runtime.state.firmwareUpdate.release)
+        await g.runtime.installFirmware(release)
+        await g.runtime.waitForFirmwareWork()
+        try await reply(g, 1, ["OsVersion": "1.0.8.22", "OtaValidationConfirmed": "pending"])
+        try await reply(g, 2, ["BatteryLevel": 80])
+        try await reply(g, 3, ["Result": true])
+        try await reply(g, 11, ["Result": true])
+        try await reply(g, 4, ["Result": true])
+        try await reply(g, 5)
+        let version = try #require(try await g.messages(on: 9).last)
+        #expect(version.type == 5)
+        #expect(try version.object()["OtaVersion"] as? String == "Strix OS 1.0.9.8")
     }
 
     @Test func repeatedReconnectsOnlyAcceptANewReportFromTheCurrentConnection() async throws {
@@ -333,6 +595,7 @@ struct FirmwareRuntimeTests {
 private extension GlassesRuntime {
     func waitForFirmwareWork() async { await firmwareJob?.work?.value }
     var firmwareRequestID: UUID? { firmwareJob?.id }
+    var firmwareDeadline: ContinuousClock.Instant? { firmwareJob?.timeout.end }
 }
 
 private extension FirmwareUpdate {

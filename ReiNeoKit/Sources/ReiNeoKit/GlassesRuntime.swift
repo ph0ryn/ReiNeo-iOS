@@ -562,7 +562,10 @@ public actor GlassesRuntime {
         let previous = state
         handlingEvent = true
         defer {
-            if let device { updateDelivery(device) }
+            if let device {
+                checkFirmwareDelivery(device)
+                updateDelivery(device)
+            }
             handlingEvent = false
             if previous != state { publish() }
         }
@@ -724,7 +727,10 @@ public actor GlassesRuntime {
         case .written(let id, let link, let bytes, let receipt):
             guard device?.id == id else { return }
             if state.mac.logs { record(.bytes(id, link, .written, bytes, .now)) }
-            if let receipt, link == .mfi { completeMuseWrite(receipt, on: .mfi) }
+            if let receipt, link == .mfi {
+                confirmFirmwareSlice(receipt)
+                completeMuseWrite(receipt, on: .mfi)
+            }
         case .diagnostic(let text):
             log(text)
         }
@@ -767,6 +773,7 @@ public actor GlassesRuntime {
             retryDelay = 2
             selected = nil
             state.connection = .connected(session.peer.name)
+            reconnectFirmwareTransfer(session)
             notifyMac()
             log("Glasses authenticated")
             sendForeground()
@@ -796,6 +803,8 @@ public actor GlassesRuntime {
             log("Dropped invalid \(link.rawValue) frame (\(error))")
         case .acknowledged(let number, 6):
             startupCapabilities.acknowledge(number)
+        case .acknowledged(let number, 9):
+            confirmFirmwareSlice(number)
         case .acknowledged(let number, 13):
             if lifeLog?.displayReceipt == number { lifeLog?.displayReceipt = nil }
             updateDelivery(session)
@@ -832,6 +841,7 @@ public actor GlassesRuntime {
         deliveryCheck.cancel()
         let count = device.expireRequests(at: .now)
         checkTestDelivery(device)
+        checkFirmwareDelivery(device)
         updateDelivery(device)
         if count > 0 {
             log("No transport acknowledgment for \(count) message(s)")
