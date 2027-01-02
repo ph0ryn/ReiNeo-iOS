@@ -3,9 +3,20 @@ import Testing
 
 @testable import ReiNeoKit
 
-struct ScheduleRuntimeTests {
-    let g = ConnectedGlasses()
+@Suite(.timeLimit(.minutes(1)))
+final class ScheduleRuntimeTests {
+    private let suite = "ReiNeoTests.Schedule." + UUID().uuidString
+    private let source = TestCalendars()
+    let g: ConnectedGlasses
     let sample = ScheduleTests()
+
+    init() throws {
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let runtime = GlassesRuntime(voice: SpeechRuntimeTests().service.client, defaults: defaults, calendarSource: source)
+        g = ConnectedGlasses(runtime: runtime)
+    }
+
+    deinit { UserDefaults.standard.removePersistentDomain(forName: suite) }
 
     func connect() async throws {
         try await g.connect()
@@ -17,22 +28,28 @@ struct ScheduleRuntimeTests {
         try await g.messages(on: 22).compactMap { try $0.object().integer("eventType") }
     }
 
-    func open(_ ids: [Int64] = []) async throws -> [ScheduledItem] {
+    func open(_ ids: [Int64] = []) async throws {
         try await connect()
+        await g.runtime.loadToDos()
+        #expect(try await requestTypes() == [1])
+        try await g.receive(22, ToDoTests().report([]).encoded)
         await g.runtime.loadSchedule()
         #expect(try await requestTypes() == [0])
         try await g.receive(22, sample.reply(ids).encoded)
         let state = await g.runtime.state.schedule
         #expect(state.loaded)
-        return state.items
     }
 
-    func events(_ count: Int) -> [Appointment] {
-        let start = Date.now.addingTimeInterval(60)
-        return (0..<count).map {
-            Appointment(
-                title: "First \($0)", location: "", start: start, end: start.addingTimeInterval(300), allDay: false)
+    func enableSync(_ count: Int) async {
+        let now = Date.now
+        let events = (0..<count).map { index in
+            let start = now.addingTimeInterval(Double(60 + index))
+            return Appointment(
+                title: "First \(index)", location: "", start: start, end: start.addingTimeInterval(300), allDay: false)
         }
+        source.events.withLock { $0["work"] = events }
+        await g.runtime.setCalendarSync(CalendarSyncSettings(calendarIDs: ["work"]))
+        await g.runtime.waitForCalendar()
     }
 
     @Test func onlyOneEventQueryRunsAtATimeEvenWhenBothEmptyRepliesHaveNoType() async throws {
@@ -56,8 +73,8 @@ struct ScheduleRuntimeTests {
     }
 
     @Test func readsBeforeReplacingAndVerifiesEveryBatchBeforeAuthorizingTheWidget() async throws {
-        let old = try await open([16])
-        await g.runtime.replaceSchedule(events(31), replacing: old)
+        try await open([16])
+        await enableSync(31)
         #expect(try await requestTypes() == [0])
         try await g.receive(22, sample.reply([16]).encoded)
         var ids: [Int64] = []
@@ -84,10 +101,12 @@ struct ScheduleRuntimeTests {
     }
 
     @Test func staleOrAmbiguousSnapshotsNeverStartAReplacement() async throws {
-        let old = try await open([6])
-        await g.runtime.replaceSchedule(events(1), replacing: old)
+        try await open([6])
+        await enableSync(1)
         try await g.receive(22, sample.reply([7]).encoded)
-        #expect(try await g.messages(on: 22).map(\.type) == [15])
+        #expect(try await requestTypes() == [0, 0])
+        try await g.receive(22, sample.reply([8]).encoded)
+        #expect(try await g.frames(on: 22).isEmpty)
         #expect(await g.runtime.state.schedule.issue != nil)
         await g.runtime.loadToDos()
         try await g.receive(22, sample.reply([5]).encoded)
@@ -96,17 +115,21 @@ struct ScheduleRuntimeTests {
         try await g.receive(22, sample.reply([]).encoded)
         #expect(await !g.runtime.state.schedule.loaded)
         _ = try await g.messages(on: 22)
-        await g.runtime.replaceSchedule(events(1), replacing: [])
+        await g.runtime.handle(.calendarChanged)
+        await g.runtime.waitForCalendar()
+        #expect(try await requestTypes() == [1])
+        try await g.receive(22, ToDoTests().report([]).encoded)
         #expect(try await g.messages(on: 22).isEmpty)
+        #expect(await g.runtime.state.schedule.issue != nil)
     }
 
-    @Test func noImplicitSendOrRetryAfterBackgroundCancellationOrDisconnect() async throws {
-        let old = try await open()
+    @Test func cannotEnableSyncInBackgroundAndDisconnectCancelsPendingBatches() async throws {
+        try await open()
         await g.runtime.setForeground(false)
-        await g.runtime.replaceSchedule(events(1), replacing: old)
+        await enableSync(1)
         #expect(try await g.messages(on: 22).isEmpty)
         await g.runtime.setForeground(true)
-        await g.runtime.replaceSchedule(events(1), replacing: old)
+        await enableSync(1)
         try await g.receive(22, sample.reply([]).encoded)
         #expect(try await g.messages(on: 22).map(\.type) == [15, 5])
         await g.runtime.handle(.closed(g.id, "Disconnected"))
@@ -117,8 +140,8 @@ struct ScheduleRuntimeTests {
     }
 
     @Test func sameCountWithDifferentEventIdsIsNotAConfirmedWrite() async throws {
-        let old = try await open()
-        await g.runtime.replaceSchedule(events(1), replacing: old)
+        try await open()
+        await enableSync(1)
         try await g.receive(22, sample.reply([]).encoded)
         let frames = try await g.frames(on: 22)
         let ack = try #require(frames.last?.acknowledgment)
@@ -130,8 +153,8 @@ struct ScheduleRuntimeTests {
     }
 
     @Test func explicitRejectionOfAnEventStopsPendingBatchesAndReadsTheActualList() async throws {
-        let original = try await open()
-        await g.runtime.replaceSchedule(events(31), replacing: original)
+        try await open()
+        await enableSync(31)
         try await g.receive(22, sample.reply([]).encoded)
         let frames = try await g.frames(on: 22)
         let batch = try #require(frames.last)
@@ -154,7 +177,7 @@ struct ScheduleRuntimeTests {
     }
 
     @Test func hiddenListsCoalesceInvalidationsUntilOpened() async throws {
-        _ = try await open([1])
+        try await open([1])
         await g.runtime.loadToDos()
         try await g.receive(22, ToDoTests().report([2]).encoded)
         _ = try await requestTypes()
@@ -183,25 +206,27 @@ struct ScheduleRuntimeTests {
     }
 
     @Test func replacingScheduleReadsStaleToDoIDsBeforeCheckingForConflicts() async throws {
-        let old = try await open([1])
+        try await open([1])
         try await g.receive(22, Message(type: 10).encoded)
-        await g.runtime.replaceSchedule(events(1), replacing: old)
+        await enableSync(1)
         #expect(try await requestTypes() == [1])
         try await g.receive(22, ToDoTests().report([2]).encoded)
         #expect(try await requestTypes() == [0])
         try await g.receive(22, sample.reply([3]).encoded)
-        #expect(try await requestTypes().isEmpty)
+        #expect(try await requestTypes() == [0])
+        try await g.receive(22, sample.reply([4]).encoded)
+        #expect(try await g.frames(on: 22).isEmpty)
         #expect(await g.runtime.state.schedule.issue != nil)
         #expect(await !g.runtime.state.schedule.busy)
     }
 
     @Test func addingAToDoChecksStaleScheduleIDsAndRejectsAnInterruptedRead() async throws {
-        _ = try await open([1])
+        try await open([1])
         await g.runtime.loadToDos()
         try await g.receive(22, ToDoTests().report([2]).encoded)
         _ = try await requestTypes()
         try await g.receive(22, Message(type: 10).encoded)
-        let result = Task { await g.runtime.saveToDo(ToDoDraft(), title: "New", important: false) }
+        let result = Task { [g] in await g.runtime.saveToDo(ToDoDraft(), title: "New", important: false) }
         let limit = ContinuousClock.now.advanced(by: .seconds(1))
         while await !g.runtime.state.schedule.busy && ContinuousClock.now < limit { await Task.yield() }
         #expect(try await requestTypes() == [0])
@@ -213,14 +238,17 @@ struct ScheduleRuntimeTests {
     }
 
     @Test func replacingScheduleContinuesWhenBackgroundedDuringStaleToDoCheck() async throws {
-        let old = try await open([1])
+        try await open([1])
         try await g.receive(22, Message(type: 4).encoded)
-        await g.runtime.replaceSchedule(events(1), replacing: old)
+        await enableSync(1)
         #expect(try await requestTypes() == [1])
         await g.runtime.setForeground(false)
         try await g.receive(22, ToDoTests().report([2]).encoded)
         #expect(try await requestTypes() == [0])
         try await g.receive(22, sample.reply([3]).encoded)
+        #expect(try await requestTypes() == [0])
+        try await g.receive(22, sample.reply([4]).encoded)
+        #expect(try await g.frames(on: 22).isEmpty)
         #expect(await g.runtime.state.schedule.issue != nil)
         #expect(await !g.runtime.state.schedule.busy)
     }

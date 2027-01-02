@@ -154,7 +154,7 @@ struct ToDoEdit {
 final class ToDoSync {
     enum Operation {
         case read
-        case beforeSchedule([Appointment], [ScheduledItem])
+        case beforeSchedule
         case checkEdit(ToDoChange)
         case checkDeletion([ToDo])
         case save(ToDoEdit)

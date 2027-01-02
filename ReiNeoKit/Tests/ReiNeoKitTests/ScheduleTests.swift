@@ -14,6 +14,9 @@ struct ScheduleTests {
         let share = try ScheduleShare([hidden], excluding: [], now: now, calendar: calendar)
         let text = try #require(share.packets.first?.text)
         #expect(!text.contains("Library") && !text.contains("First"))
+        let id = try #require(share.ids.first)
+        let unexpected = try ScheduledItem(id: id, fields: ["title": "Busy", "location": "Library"])
+        #expect(!share.matches([unexpected]))
     }
 
     let now = Date(timeIntervalSince1970: 1_730_563_200)
@@ -45,6 +48,37 @@ struct ScheduleTests {
                 "dataList": data, "scheduleTotal": total ?? items.count,
                 "todoTotal": 0, "batchNo": batch, "isLastBatch": last, "needFullData": true,
             ])
+    }
+
+    @Test func calendarWindowIncludesOngoingAndAllDayEventsAcrossTheClockChange() throws {
+        let start = calendar.startOfDay(for: now)
+        let day = try #require(calendar.date(byAdding: .day, value: 1, to: start))
+        let end = try #require(calendar.date(byAdding: .day, value: 2, to: start))
+        #expect(end.timeIntervalSince(start) == 49 * 3600)
+        let window = try #require(Appointment.interval(from: now, calendar: calendar))
+        #expect(window == DateInterval(start: now, end: end))
+
+        let finishing = now.addingTimeInterval(300)
+        let ended = Appointment(title: "Past", location: "", start: start, end: now, allDay: false)
+        let ongoing = Appointment(title: "Current", location: "", start: start, end: finishing, allDay: false)
+        let holiday = Appointment(title: "Holiday", location: "", start: day, end: end, allDay: true)
+        let later = Appointment(title: "Later", location: "", start: end, end: end.addingTimeInterval(60), allDay: false)
+        let settings = CalendarSyncSettings(calendarIDs: ["work"])
+        let snapshot = try CalendarSnapshot(
+            [holiday, later, ended, ongoing], settings: settings, interval: window, calendar: calendar)
+        #expect(snapshot.events == [ongoing, holiday])
+        #expect(snapshot.nextRefresh == finishing)
+
+        let after = try CalendarSnapshot(
+            [ongoing, holiday], settings: settings,
+            interval: #require(Appointment.interval(from: finishing, calendar: calendar)), calendar: calendar)
+        #expect(after.events == [holiday])
+        #expect(after.nextRefresh == day)
+        let nextDay = try CalendarSnapshot(
+            [holiday], settings: settings,
+            interval: #require(Appointment.interval(from: day, calendar: calendar)), calendar: calendar)
+        #expect(nextDay.nextRefresh == end)
+        #expect(after != nextDay)
     }
 
     @Test func aShortListUsesUnixSecondsForTheEventAndMillisecondsForMetadata() throws {
@@ -100,6 +134,20 @@ struct ScheduleTests {
         #expect(response == [])
     }
 
+    @Test func anEmptyCalendarClearsTheScheduleWithOneCompleteBatch() throws {
+        let share = try ScheduleShare([], excluding: [4], now: now, calendar: calendar)
+        let packet = try #require(share.packets.first)
+        #expect(share.packets.count == 1 && packet.type == 5)
+        let body = try packet.object()
+        #expect(body.integer("scheduleTotal") == 0)
+        #expect(body.flag("isLastBatch") == true)
+        #expect((body["eventList"] as? [[String: Any]])?.isEmpty == true)
+        #expect(share.matches([]))
+        var reader = ScheduleReader()
+        let old = try reader.append(reply([4]))
+        #expect(!share.matches(try #require(old)))
+    }
+
     @Test func rejectsAmbiguousEmptiesAndUnknownFutureOrPastEventIntervals() throws {
         let otherType = Message(
             type: 16,
@@ -108,7 +156,6 @@ struct ScheduleTests {
         )
         var todos = ToDoReader()
         #expect(throws: WireError.malformed) { try todos.append(otherType) }
-        #expect(throws: WireError.malformed) { try ScheduleShare([], excluding: [], now: now, calendar: calendar) }
         for delta: Double in [-100, 3 * 86400] {
             let event = Appointment(
                 title: "Test", location: "", start: now.addingTimeInterval(delta),

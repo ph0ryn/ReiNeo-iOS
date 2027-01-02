@@ -57,6 +57,7 @@ enum LinkEvent: Sendable {
     case completionExpired(SpeechCompletion)
     case completionDeclined(SpeechCompletion)
     case clockChanged
+    case calendarChanged
     case diagnostic(String)
 }
 

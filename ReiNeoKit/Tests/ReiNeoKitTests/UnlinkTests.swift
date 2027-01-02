@@ -9,7 +9,8 @@ struct UnlinkTests {
 
     private func glasses(delete: @escaping @Sendable () throws -> Void = {}) async throws -> ConnectedGlasses {
         let defaults = try #require(UserDefaults(suiteName: suite))
-        let runtime = GlassesRuntime(voice: speech.service.client, defaults: defaults, deleteRegistration: delete)
+        let runtime = GlassesRuntime(
+            voice: speech.service.client, defaults: defaults, calendarSource: TestCalendars(), deleteRegistration: delete)
         await runtime.setForeground(true)
         let g = ConnectedGlasses(runtime: runtime)
         try await g.connect()
@@ -145,6 +146,23 @@ struct UnlinkTests {
         #expect(defaults.object(forKey: GlassesRuntime.notificationFixedDurationKey) == nil)
         let next = try await glasses()
         #expect(await !next.runtime.state.notificationDisplayEnabled)
+    }
+
+    @Test func pairingTheSameGlassesAfterUnlinkingDoesNotRestoreCalendarSync() async throws {
+        defer { clean() }
+        let g = try await glasses()
+        let settings = CalendarSyncSettings(calendarIDs: ["work"])
+        await g.runtime.setCalendarSync(settings)
+        await g.runtime.waitForCalendar()
+        try #require(await g.runtime.state.schedule.settings == settings)
+        try await confirmUnlink(g)
+        #expect(await g.runtime.state.schedule.settings == nil)
+
+        let next = ConnectedGlasses(runtime: g.runtime, peer: g.peer)
+        try await next.connect()
+        await next.runtime.waitForCalendar()
+        #expect(await next.runtime.state.schedule.settings == nil)
+        #expect(try await next.frames(on: 22).isEmpty)
     }
 
     @Test func unlinkClearsTheLastReportedLifeLogSwitch() async throws {

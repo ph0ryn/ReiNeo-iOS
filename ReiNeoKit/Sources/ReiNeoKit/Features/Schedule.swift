@@ -1,30 +1,24 @@
 import Foundation
 
-/// Values explicitly selected to share. Calendar identifiers, notes, URLs
-/// and attendees are never part of the glasses protocol.
-public struct Appointment: Identifiable, Sendable, Equatable {
-    public let id = UUID()
-    public let title: String
-    public let location: String
-    public let start: Date
-    public let end: Date
-    public let allDay: Bool
+/// Calendar identifiers, notes, URLs and attendees never go to the glasses.
+struct Appointment: Sendable, Equatable {
+    let title: String
+    let location: String
+    let start: Date
+    let end: Date
+    let allDay: Bool
 
-    public init(title: String, location: String, start: Date, end: Date, allDay: Bool) {
-        self.title = title
-        self.location = location
-        self.start = start
-        self.end = end
-        self.allDay = allDay
-    }
-
-    public static func interval(from now: Date = .now, calendar: Calendar = .current) -> DateInterval? {
+    static func interval(from now: Date = .now, calendar: Calendar = .current) -> DateInterval? {
         let today = calendar.startOfDay(for: now)
         guard let end = calendar.date(byAdding: .day, value: 2, to: today) else { return nil }
         return DateInterval(start: now, end: end)
     }
 
-    public func forGlasses(titles: Bool, locations: Bool) -> Self {
+    func overlaps(_ interval: DateInterval) -> Bool {
+        start < end && start < interval.end && end > interval.start
+    }
+
+    func forGlasses(titles: Bool, locations: Bool) -> Self {
         Self(
             title: titles ? title : "Busy", location: locations ? location : "",
             start: start, end: end, allDay: allDay)
@@ -37,6 +31,7 @@ public struct ScheduledItem: Sendable, Equatable, Identifiable {
     public let start: Date?
     public let end: Date?
     public let allDay: Bool?
+    let location: String?
     let modified: Int64?
     let status: Int?
 }
@@ -49,6 +44,7 @@ extension ScheduledItem: GlassesEvent {
     init(id: Int64, fields: [String: Any]) throws {
         self.id = id
         title = fields["title"] as? String
+        location = fields["location"] as? String
         status = fields.integer("status")
         modified = fields["lastModifiedTime"] as? Int64
         start = fields.integer("startTime").map { Date(timeIntervalSince1970: Double($0)) }
@@ -73,16 +69,17 @@ struct ScheduleShare {
     init(_ events: [Appointment], excluding existing: Set<Int64>, now: Date = .now, calendar: Calendar = .current)
         throws
     {
-        guard !events.isEmpty, Set(events.map(\.id)).count == events.count,
-            let window = Appointment.interval(from: now, calendar: calendar)
-        else { throw WireError.malformed }
+        guard let window = Appointment.interval(from: now, calendar: calendar) else { throw WireError.malformed }
         let metadataTime = Int64(now.timeIntervalSince1970 * 1000)
         var items: [Int64: Appointment] = [:]
         var batch: [[String: Any]] = []
         var result: [Message] = []
+        if events.isEmpty {
+            result.append(try Message(type: 5, object: ["scheduleTotal": 0, "isLastBatch": true, "eventList": []]))
+        }
         let chunkID = Int32.random(in: 1...Int32.max)
         for (index, event) in events.enumerated() {
-            guard event.start < window.end, event.end > window.start, event.start < event.end,
+            guard event.overlaps(window),
                 !event.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             else { throw WireError.malformed }
             var id: Int64
@@ -122,6 +119,7 @@ struct ScheduleShare {
         return items.allSatisfy { item in
             guard let event = expected[item.id] else { return false }
             if let title = item.title, title != event.title { return false }
+            if let location = item.location, location != event.location { return false }
             if let start = item.start,
                 Int64(start.timeIntervalSince1970) != Int64(event.start.timeIntervalSince1970)
             {

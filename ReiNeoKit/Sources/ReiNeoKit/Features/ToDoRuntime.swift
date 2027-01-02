@@ -148,6 +148,7 @@ extension GlassesRuntime {
         case .verifyDeletion(let ids):
             state.toDos.deletion = .init(deleted: 0, remaining: [], unconfirmed: ids)
         case .beforeSchedule:
+            calendarSync.pending = nil
             state.schedule.issue = reason
             state.schedule.busy = false
         case .checkEdit(let change): change.reject(reason)
@@ -182,9 +183,8 @@ extension GlassesRuntime {
             state.toDos.items = list
             switch operation {
             case .read: break
-            case .beforeSchedule(let events, let current):
+            case .beforeSchedule:
                 state.schedule.busy = false
-                continueReplacingSchedule(events, replacing: current)
             case .checkEdit(let change):
                 if change.draft.item == nil && scheduleStale {
                     change.reject("The schedule changed. Check the latest list before saving.")

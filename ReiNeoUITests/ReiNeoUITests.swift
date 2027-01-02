@@ -125,12 +125,13 @@ final class ReiNeoUITests: XCTestCase {
         let app = launchApp()
         app.openSetting("schedule")
         XCTAssertTrue(app.navigationBars["Schedule"].waitForExistence(timeout: 4))
-        let choose = app.buttons["choose-events"]
-        XCTAssertTrue(choose.exists)
-        XCTAssertFalse(choose.isEnabled)
+        let sync = app.switches["sync-calendars"]
+        XCTAssertTrue(sync.waitForExistence(timeout: 3))
+        XCTAssertFalse(sync.isEnabled)
+        XCTAssertEqual(sync.value as? String, "0")
         XCTAssertFalse(app.staticTexts["Connect your glasses to read the schedule."].exists)
         XCTAssertFalse(app.alerts.firstMatch.exists)
-        XCTAssertFalse(app.buttons["replace-schedule"].exists)
+        XCTAssertFalse(app.buttons["edit-calendars"].exists)
     }
 
     func testMuseOffersSignInWithoutAConnectionPromptOffline() {

@@ -22,7 +22,7 @@
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Connect to your RayNeo iO glasses to receive controls and audio and send captions and answers.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Choose events for today and tomorrow to display on your glasses. ReiNeo reads your events without changing your calendar.</string>
+	<string>ReiNeo reads the calendars you choose to automatically sync today’s and tomorrow’s events to your glasses. It won’t edit your calendars.</string>
 	<key>NSAccessorySetupKitSupports</key>
 	<array>
 		<string>Bluetooth</string>

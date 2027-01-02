@@ -1,4 +1,5 @@
 #if os(iOS)
+import EventKit
 import Foundation
 import UIKit
 
@@ -24,6 +25,8 @@ public final class GlassesController {
         for name in [UIApplication.significantTimeChangeNotification, NSNotification.Name.NSSystemTimeZoneDidChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(clockChanged(_:)), name: name, object: nil)
         }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(calendarChanged(_:)), name: .EKEventStoreChanged, object: nil)
         writing = Task { [weak self, runtime] in
             for await command in runtime.output {
                 guard let self else { break }
@@ -48,6 +51,10 @@ public final class GlassesController {
 
     @objc nonisolated private func clockChanged(_ notification: Notification) {
         events.continuation.yield(.clockChanged)
+    }
+
+    @objc nonisolated private func calendarChanged(_ notification: Notification) {
+        events.continuation.yield(.calendarChanged)
     }
 
     private func run(_ command: LinkCommand) {

@@ -1,34 +1,58 @@
 import ReiNeoKit
 import SwiftUI
 
-extension GlassesModel {
-    var canChooseEvents: Bool {
-        connected && state.schedule.loaded && !state.schedule.busy && !state.toDos.busy
-    }
-}
-
 struct ScheduleView: View {
     @Environment(GlassesModel.self) private var model
-    @State private var choosing = false
+    @State private var editing = false
     private var schedule: GlassesSchedule { model.state.schedule }
 
     var body: some View {
         List {
             Section {
-                Button("Choose Events", systemImage: "calendar.badge.plus") { choosing = true }
-                    .accessibilityIdentifier("choose-events")
-                    .disabled(!model.canChooseEvents)
-            } footer: {
-                Text(
-                    "Share selected events for today and tomorrow. iOS requires full calendar access to read events. ReiNeo won’t edit your calendar or sync it automatically."
+                Toggle(
+                    "Sync Calendars",
+                    isOn: Binding(
+                        get: { schedule.settings != nil },
+                        set: { enabled in
+                            if enabled {
+                                editing = true
+                            } else {
+                                Task { await model.runtime.setCalendarSync(nil) }
+                            }
+                        })
                 )
+                .accessibilityIdentifier("sync-calendars")
+                .disabled(!model.connected && schedule.settings == nil)
+
+                if let settings = schedule.settings {
+                    Button { editing = true } label: {
+                        LabeledContent("Calendars", value: "\(settings.calendarIDs.count) selected")
+                    }
+                    .accessibilityIdentifier("edit-calendars")
+                    .disabled(!model.connected)
+                }
+            } footer: {
+                if schedule.settings == nil {
+                    Text("Choose iPhone calendars to automatically sync ongoing and upcoming events through tomorrow. iOS requires full calendar access.")
+                } else {
+                    Text("Events through tomorrow sync automatically. Turning off sync leaves the last schedule on your glasses.")
+                }
             }
-            if let issue = schedule.issue {
+
+            if let issue = schedule.calendarIssue {
+                Section {
+                    Label(issue.localizedDescription, systemImage: "exclamationmark.circle").foregroundStyle(.orange)
+                    if issue == .access { CalendarSettingsButton() }
+                }
+            } else if let issue = schedule.issue {
                 Label(issue, systemImage: "exclamationmark.circle").foregroundStyle(.orange)
-            } else if let count = schedule.confirmed {
-                Label(count == 1 ? "1 event saved" : "\(count) events saved", systemImage: "checkmark.circle.fill")
+            } else if schedule.readingCalendar {
+                ProgressView("Reading calendars…")
+            } else if let count = schedule.confirmed, !schedule.busy {
+                Label(count == 1 ? "1 event synced" : "\(count) events synced", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
             }
+
             if model.connected {
                 Section("On Your Glasses") {
                     if schedule.busy {
@@ -50,6 +74,7 @@ struct ScheduleView: View {
                                     .font(.subheadline).foregroundStyle(.secondary)
                                 }
                             }
+                            .privacySensitive()
                         }
                     }
                 }
@@ -60,164 +85,142 @@ struct ScheduleView: View {
         .toolbar {
             if model.connected {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Refresh", systemImage: "arrow.clockwise", action: refresh).disabled(schedule.busy)
+                    Button("Refresh", systemImage: "arrow.clockwise", action: refresh)
+                        .disabled(schedule.busy || schedule.readingCalendar)
                 }
             }
         }
         .onChange(of: model.connected, initial: true) { _, ready in
-            if !ready { choosing = false }
+            if !ready { editing = false }
             Task { await model.runtime.showSchedule(ready) }
         }
         .onDisappear { Task { await model.runtime.showSchedule(false) } }
-        .sheet(isPresented: $choosing) { SelectEvents(current: schedule.items) }
+        .sheet(isPresented: $editing) { CalendarSelectionView(settings: schedule.settings) }
     }
 
-    private func refresh() { Task { await model.runtime.loadSchedule() } }
+    private func refresh() { Task { await model.runtime.refreshSchedule() } }
 }
 
-struct SelectEvents: View {
+private struct CalendarSelectionView: View {
     @Environment(GlassesModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scene
-    @Environment(\.openURL) private var openURL
-    @State private var current: [ScheduledItem]
-    @State private var events: [Appointment]?
-    @State private var selected: Set<UUID> = []
-    @State private var includeTitles = true
-    @State private var includeLocations = false
-    @State private var denied = false
-    @State private var error: String?
-    @State private var confirm = false
-    init(current: [ScheduledItem]) {
-        _current = State(initialValue: current)
-    }
+    @State private var settings: CalendarSyncSettings
+    @State private var calendars: [EventCalendar]?
+    @State private var issue: CalendarIssue?
+    @State private var missing = false
 
-    private var unchanged: Bool {
-        model.canChooseEvents && model.state.schedule.items == current
+    init(settings: CalendarSyncSettings?) {
+        _settings = State(initialValue: settings ?? CalendarSyncSettings())
     }
 
     var body: some View {
         NavigationStack {
             Group {
-                if !unchanged {
-                    ContentUnavailableView(
-                        "Schedule Changed", systemImage: "arrow.clockwise",
-                        description: Text("Close this sheet and check the current schedule before sharing."))
-                } else if denied {
+                if let issue {
                     ContentUnavailableView {
                         Label("Calendar Access", systemImage: "calendar.badge.exclamationmark")
                     } description: {
-                        Text("Allow full access to calendars in Settings to choose events.")
+                        Text(issue.localizedDescription)
                     } actions: {
-                        if let url = URL(string: UIApplication.openSettingsURLString) {
-                            Button("Open Settings") { openURL(url) }.buttonStyle(.glass)
+                        if issue == .access {
+                            CalendarSettingsButton()
+                        } else {
+                            Button("Try Again") { Task { await load() } }
                         }
                     }
-                } else if let error {
+                } else if let calendars, calendars.isEmpty {
                     ContentUnavailableView(
-                        "Calendar Unavailable", systemImage: "calendar", description: Text(error))
-                } else if let events, events.isEmpty {
-                    ContentUnavailableView(
-                        "No Upcoming Events", systemImage: "calendar",
-                        description: Text("No events remain for today or tomorrow."))
-                } else if let events {
-                    choices(events)
+                        "No Calendars", systemImage: "calendar",
+                        description: Text("Add a calendar to your iPhone, then open Calendars again."))
+                } else if let calendars {
+                    choices(calendars)
                 } else {
-                    ProgressView("Reading events…")
+                    ProgressView("Loading calendars…")
                 }
             }
-            .navigationTitle("Choose Events")
+            .navigationTitle("Calendars")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Review") { confirm = true }
-                        .accessibilityIdentifier("review-events")
-                        .disabled(selected.isEmpty || !unchanged)
+                    Button(model.state.schedule.settings == nil ? "Start Sync" : "Save") {
+                        Task {
+                            await model.runtime.setCalendarSync(settings)
+                            dismiss()
+                        }
+                    }
+                    .disabled(calendars == nil || settings.calendarIDs.isEmpty || !model.connected)
                 }
             }
-            .task {
-                do { events = try await CalendarEvents.upcoming() } catch CalendarEvents.Failure.access {
-                    denied = true
-                } catch is CancellationError { return } catch {
-                    self.error = "Couldn’t read events. Check Calendar access and try again."
-                }
-            }
+            .task { await load() }
             .onChange(of: scene) { _, phase in
-                if phase == .background { dismiss() }
-            }
-            .alert(
-                current.isEmpty ? "Share events with your glasses?" : "Replace the schedule on your glasses?",
-                isPresented: $confirm
-            ) {
-                Button("Cancel", role: .cancel) {}
-                Button(current.isEmpty ? "Share" : "Replace", role: current.isEmpty ? nil : .destructive) {
-                    share()
-                }.accessibilityIdentifier("replace-schedule")
-            } message: {
-                Text(confirmation)
+                if phase == .active && issue == .access { Task { await load() } }
             }
         }
     }
 
-    private var confirmation: String {
-        let old = current.count == 1 ? "1 saved event" : "\(current.count) saved events"
-        let new = selected.count == 1 ? "1 selected event" : "\(selected.count) selected events"
-        let action = current.isEmpty ? "Send \(new)." : "Replace \(old) with \(new)."
-        let content = includeTitles ? "Titles are included." : "Titles will appear as “Busy”."
-        let location = includeLocations ? "Locations are included." : "Locations are hidden."
-        return "\(action) \(content) \(location) Your iPhone calendar won’t change."
-    }
-
-    private func choices(_ events: [Appointment]) -> some View {
-        List {
+    private func choices(_ calendars: [EventCalendar]) -> some View {
+        Form {
             Section {
-                Toggle("Include Titles", isOn: $includeTitles)
-                Toggle("Include Locations", isOn: $includeLocations)
+                Text(
+                    "Sync replaces the schedule on your glasses, even when there are no events. ReiNeo won’t edit your iPhone calendars."
+                )
+                .font(.footnote).foregroundStyle(.secondary)
+                Toggle("Include Titles", isOn: $settings.includeTitles)
+                Toggle("Include Locations", isOn: $settings.includeLocations)
             } footer: {
-                Text("Only selected events are sent. Hide titles to show “Busy” instead.")
+                Text("Turn off titles to show “Busy” on your glasses.")
             }
-            Section("Today & Tomorrow") {
-                ForEach(events) { event in
-                    let checked = selected.contains(event.id)
-                    Button {
-                        if checked { selected.remove(event.id) } else { selected.insert(event.id) }
-                    } label: {
-                        HStack(spacing: 14) {
-                            Image(systemName: checked ? "checkmark.circle.fill" : "circle")
-                                .font(.title2).foregroundStyle(checked ? Color.accentColor : .secondary)
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(event.title).font(.headline).foregroundStyle(.primary)
-                                if event.allDay {
-                                    Text("\(event.start.formatted(date:.abbreviated,time:.omitted)) · All day")
+            Section {
+                ForEach(calendars) { calendar in
+                    Toggle(
+                        isOn: Binding(
+                            get: { settings.calendarIDs.contains(calendar.id) },
+                            set: { selected in
+                                if selected {
+                                    settings.calendarIDs.insert(calendar.id)
                                 } else {
-                                    Text(event.start..<event.end, format: .interval.month().day().hour().minute())
+                                    settings.calendarIDs.remove(calendar.id)
                                 }
-                                if includeLocations && !event.location.isEmpty {
-                                    Text(event.location)
-                                }
-                            }.font(.subheadline).foregroundStyle(.secondary)
+                            })
+                    ) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(calendar.title)
+                            Text(calendar.account).font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(checked ? .isSelected : [])
                 }
+            } header: {
+                Text("iPhone Calendars")
+            } footer: {
+                if missing { Text("Some calendars are unavailable. Saving will sync only the calendars selected here.") }
             }
         }
         .privacySensitive()
     }
 
-    private func share() {
-        guard unchanged, let events, !selected.isEmpty else { return }
-        guard CalendarEvents.authorized else {
-            self.events = nil
-            denied = true
+    private func load() async {
+        issue = nil
+        do {
+            let available = try await model.runtime.calendarsForSync()
+            let ids = Set(available.map(\.id))
+            missing = !settings.calendarIDs.isSubset(of: ids)
+            settings.calendarIDs.formIntersection(ids)
+            calendars = available
+        } catch is CancellationError {
             return
+        } catch {
+            issue = error as? CalendarIssue ?? .unavailable
         }
-        let selection = events.filter { selected.contains($0.id) }
-            .map { $0.forGlasses(titles: includeTitles, locations: includeLocations) }
-        dismiss()
-        Task { await model.runtime.replaceSchedule(selection, replacing: current) }
+    }
+}
+
+private struct CalendarSettingsButton: View {
+    @Environment(\.openURL) private var openURL
+    var body: some View {
+        Button("Open Settings") {
+            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+        }
     }
 }

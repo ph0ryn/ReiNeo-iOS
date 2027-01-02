@@ -41,7 +41,7 @@ private enum Setting: String {
         case .account: "sign in out email password login logout"
         case .voice: "speech recognition ai assistant account language"
         case .history: "conversations translations transcript search"
-        case .schedule: "calendar events"
+        case .schedule: "sync calendars events titles locations"
         case .display: "auto brightness position distance height auto lock timeout"
         case .motion:
             "double tap long press scroll head angle raise to wake live rewind replay recall ask ai assistant question"

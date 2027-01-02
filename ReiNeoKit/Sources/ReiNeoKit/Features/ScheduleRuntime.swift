@@ -1,6 +1,9 @@
 import Foundation
 
 public struct GlassesSchedule: Sendable, Equatable {
+    public internal(set) var settings: CalendarSyncSettings?
+    public internal(set) var readingCalendar = false
+    public internal(set) var calendarIssue: CalendarIssue?
     public internal(set) var items: [ScheduledItem] = []
     public internal(set) var loaded = false
     public internal(set) var busy = false
@@ -14,7 +17,7 @@ final class ScheduleSync {
     enum Step {
         case reading
         case beforeToDo(ToDoChange)
-        case checking([Appointment])
+        case checking(rechecking: Bool)
         case sending(ScheduleShare, index: Int, number: UInt16)
         case verifying(ScheduleShare)
     }
@@ -48,12 +51,33 @@ extension GlassesRuntime {
     }
 
     func startNextList() {
-        guard scheduleSync == nil, toDoSync == nil, let request = deferredList else { return }
-        deferredList = nil
-        switch request {
-        case .schedule: loadSchedule()
-        case .toDos: loadToDos()
+        guard state.connection.ready, scheduleSync == nil, toDoSync == nil else { return }
+        if let request = deferredList {
+            deferredList = nil
+            switch request {
+            case .schedule: loadSchedule()
+            case .toDos: loadToDos()
+            }
+            return
         }
+        guard let pending = calendarSync.pending else { return }
+        if pending == calendarSync.confirmed && !scheduleStale {
+            calendarSync.pending = nil
+            state.schedule.confirmed = state.schedule.items.count
+            return
+        }
+        state.schedule.busy = true
+        state.schedule.issue = nil
+        state.schedule.confirmed = nil
+        if needsToDoIDs(for: pending) {
+            beginToDos(.beforeSchedule)
+        } else {
+            querySchedule(.checking(rechecking: false))
+        }
+    }
+
+    private func needsToDoIDs(for snapshot: CalendarSnapshot) -> Bool {
+        !snapshot.events.isEmpty && (!state.toDos.loaded || state.toDos.stale)
     }
 
     func ambiguousEmptyList(_ empty: Bool, message: Message) throws -> Bool {
@@ -66,12 +90,11 @@ extension GlassesRuntime {
         if visible { loadSchedule() }
     }
 
-    public func loadSchedule() {
+    func loadSchedule() {
         guard state.connection.ready, scheduleSync == nil else { return }
         if case .beforeSchedule = toDoSync?.operation { return }
         state.schedule.busy = true
         state.schedule.issue = nil
-        state.schedule.confirmed = nil
         if toDoSync != nil {
             deferredList = .schedule
         } else {
@@ -80,33 +103,9 @@ extension GlassesRuntime {
         publish()
     }
 
-    public func replaceSchedule(_ events: [Appointment], replacing current: [ScheduledItem]) {
-        guard active, state.connection.ready, scheduleSync == nil else { return }
-        defer { publish() }
-        state.schedule.confirmed = nil
-        guard toDoSync == nil, state.schedule.loaded, state.schedule.items == current else {
-            state.schedule.issue = "Review the current schedule on your glasses before replacing it."
-            return
-        }
-        state.schedule.busy = true
-        state.schedule.issue = nil
-        if state.toDos.stale {
-            beginToDos(.beforeSchedule(events, current))
-        } else {
-            querySchedule(.checking(events))
-        }
-    }
-
-    func continueReplacingSchedule(_ events: [Appointment], replacing current: [ScheduledItem]) {
-        guard state.connection.ready, scheduleSync == nil else { return }
-        defer { publish() }
-        guard toDoSync == nil, state.schedule.loaded, state.schedule.items == current else {
-            state.schedule.busy = false
-            state.schedule.issue = "Review the current schedule on your glasses before replacing it."
-            return
-        }
-        state.schedule.busy = true
-        querySchedule(.checking(events))
+    public func refreshSchedule() {
+        refreshCalendar()
+        loadSchedule()
     }
 
     func checkScheduleIDs(for change: ToDoChange) {
@@ -137,7 +136,11 @@ extension GlassesRuntime {
                 finishSchedule("Reconnect your glasses to confirm the empty schedule.")
                 return
             }
-            let previous = state.schedule.items
+            let changed = state.schedule.loaded && state.schedule.items != items
+            if changed {
+                state.schedule.confirmed = nil
+                calendarSync.confirmed = nil
+            }
             state.schedule.items = items
             state.schedule.loaded = true
             scheduleStale = false
@@ -148,32 +151,11 @@ extension GlassesRuntime {
                 scheduleSync = nil
                 state.schedule.busy = false
                 beginToDos(.checkEdit(change))
-            case .checking(let events):
-                guard items == previous, !state.toDos.stale else {
-                    finishSchedule("The schedule on your glasses changed. Review the latest list before sending.")
-                    return
-                }
-                do {
-                    let ids = Set(items.map(\.id)).union(state.toDos.items.map(\.id))
-                    let share = try ScheduleShare(events, excluding: ids)
-                    sendScheduleBatch(share, index: 0, sync: sync)
-                } catch WireError.tooLarge {
-                    finishSchedule("This selection is too large. Select fewer events or omit locations.")
-                } catch {
-                    finishSchedule("Select current events for today or tomorrow.")
-                }
+            case .checking(let rechecking):
+                syncCalendar(sync, changed: changed, rechecking: rechecking)
             case .sending: return
             case .verifying(let share):
-                guard share.matches(items) else {
-                    finishSchedule("Couldn’t verify all events. The list shows what the glasses returned.")
-                    return
-                }
-                state.schedule.confirmed = items.count
-                guard send(22, try ScheduleShare.authorization.encoded) != nil else {
-                    finishSchedule("Events were saved, but the Schedule widget couldn’t be updated.")
-                    return
-                }
-                finishSchedule()
+                try confirmCalendar(share, items: items)
             }
         } catch {
             eventQueryInterrupted = true
@@ -182,7 +164,74 @@ extension GlassesRuntime {
         }
     }
 
+    private func syncCalendar(_ sync: ScheduleSync, changed: Bool, rechecking: Bool) {
+        guard let pending = calendarSync.pending, !needsToDoIDs(for: pending) else {
+            finishSchedule()
+            return
+        }
+        guard checkCalendarAccess() else {
+            finishSchedule()
+            return
+        }
+        // The glasses may have expired an event since the last sync. Require a stable list before writing.
+        if changed {
+            if rechecking {
+                finishSchedule("The schedule changed during sync. Refresh to try again.")
+            } else {
+                querySchedule(.checking(rechecking: true))
+            }
+            return
+        }
+        calendarSync.pending = nil
+        let items = state.schedule.items
+        if pending == calendarSync.confirmed {
+            state.schedule.confirmed = items.count
+            finishSchedule()
+            return
+        }
+        do {
+            let ids = Set(items.map(\.id)).union(state.toDos.items.map(\.id))
+            let share = try ScheduleShare(pending.events, excluding: ids)
+            calendarSync.writing = pending
+            if items.isEmpty && pending.events.isEmpty {
+                try confirmCalendar(share, items: items)
+            } else {
+                sendScheduleBatch(share, index: 0, sync: sync)
+            }
+        } catch WireError.tooLarge {
+            finishSchedule("Some events are too large to sync. Check the selected calendars and locations.")
+        } catch {
+            finishSchedule("Couldn’t prepare the current calendar events. Refresh to try again.")
+        }
+    }
+
+    private func confirmCalendar(_ share: ScheduleShare, items: [ScheduledItem]) throws {
+        guard let snapshot = calendarSync.writing else {
+            finishSchedule()
+            return
+        }
+        guard checkCalendarAccess() else {
+            finishSchedule()
+            return
+        }
+        guard share.matches(items) else {
+            finishSchedule("Couldn’t verify all events. The list shows what the glasses returned.")
+            return
+        }
+        guard send(22, try ScheduleShare.authorization.encoded) != nil else {
+            finishSchedule("Events were saved, but the Schedule widget couldn’t be updated.")
+            return
+        }
+        calendarSync.confirmed = snapshot
+        state.schedule.confirmed = items.count
+        finishSchedule()
+    }
+
     private func sendScheduleBatch(_ share: ScheduleShare, index: Int, sync: ScheduleSync) {
+        guard calendarSync.writing != nil, checkCalendarAccess() else {
+            querySchedule(.reading)
+            return
+        }
         guard index < share.packets.count else {
             querySchedule(.verifying(share))
             return
@@ -225,6 +274,12 @@ extension GlassesRuntime {
             change.reject(issue)
             state.toDos.busy = false
         }
+        if issue != nil {
+            if case .checking = scheduleSync?.step { calendarSync.pending = nil }
+            calendarSync.confirmed = nil
+            state.schedule.confirmed = nil
+        }
+        calendarSync.writing = nil
         scheduleSync = nil
         state.schedule.busy = false
         state.schedule.issue = issue
@@ -240,6 +295,7 @@ extension GlassesRuntime {
         scheduleSync = nil
         deferredList = nil
         eventQueryInterrupted = false
-        state.schedule = GlassesSchedule()
+        calendarSync = CalendarSync()
+        state.schedule = GlassesSchedule(settings: state.schedule.settings)
     }
 }

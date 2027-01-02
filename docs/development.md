@@ -62,9 +62,14 @@ xcodebuild -project ReiNeo.xcodeproj -scheme ReiNeo \
 
 [iOS の再起動条件](https://developer.apple.com/documentation/technotes/tn3115-bluetooth-state-restoration-app-relaunch-rules)には待機中の Bluetooth 操作と対応するイベントが含まれる。強制終了の方法、Bluetooth 設定の変更、再起動後のロック解除の有無で条件が変わる。
 
-## 予定を共有する
+## カレンダーを同期する
 
-「Settings」→「Schedule」→「Choose Events」を開く。iOS ではイベントの読み取りに[カレンダーのフルアクセス](https://developer.apple.com/documentation/eventkit/accessing-the-event-store)が必要。送信対象を選び、「Include Titles」と「Include Locations」で内容を選ぶ。「Review」で置き換える予定の件数を確認する。「Share」または「Replace」を押すと、グラスの予定一覧を再照会して送る。ダッシュボードへ表示するには「Glasses」→「Dashboard」で「Schedule」を追加する。
+1. iPhone の「カレンダー」で同期したい予定が見えることを確認する。Google や Microsoft のカレンダーも iPhone に登録しておく。
+2. グラスを接続し、「Settings」→「Schedule」→「Sync Calendars」をオンにする。予定を読み取るには [iOS のカレンダーへのフルアクセス](https://developer.apple.com/documentation/eventkit/accessing-the-event-store)が必要。
+3. 同期したいカレンダーを選ぶ。「Include Titles」で予定名、「Include Locations」で場所を送るかどうかを決め、「Start Sync」を押す。グラス側の予定は選んだカレンダーの当日と翌日の予定で置き換わる。
+4. 「Glasses」→「Dashboard」で「Schedule」を追加し、グラスの表示を確認する。設定を変えるには「Settings」→「Schedule」→「Calendars」を開く。
+
+実機で更新を確認する際は、予定一覧を置き換えてよいテスト用のグラスとカレンダーを使う。「Schedule」を閉じ、iPhone のカレンダーで予定を追加、変更、削除する。操作ごとにレンズ上の表示と「On Your Glasses」の読み戻しを照合する。最後の予定を削除した場合と、切断中に変更してから再接続した場合も確認する。
 
 ## Muse の接続
 

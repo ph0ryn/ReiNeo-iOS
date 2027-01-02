@@ -62,6 +62,8 @@ public actor GlassesRuntime {
     var accountSession = UUID()
     var voiceLanguageRefresh: Task<Void, Never>?
     var toDoSync: ToDoSync?
+    let calendarSource: any CalendarSource
+    var calendarSync = CalendarSync()
     var scheduleSync: ScheduleSync?
     var scheduleVisible = false
     var toDosVisible = false
@@ -119,6 +121,7 @@ public actor GlassesRuntime {
     init(
         voice: VoiceClient, recordings: RecordingLibrary = RecordingLibrary(),
         cloud: RayNeoCloud = RayNeoCloud(vault: Keychain()), defaults: sending UserDefaults = .standard,
+        calendarSource: any CalendarSource = CalendarEvents(),
         muse: MuseConnector = .live, proxySession: URLSession = RejectRedirects.session,
         network: @escaping @Sendable () -> AsyncStream<Bool> = GlassesRuntime.networkChanges,
         macStore: MacStore = .keychain,
@@ -132,6 +135,7 @@ public actor GlassesRuntime {
         self.saveRegistration = saveRegistration
         self.deleteRegistration = deleteRegistration
         self.recordings = recordings
+        self.calendarSource = calendarSource
         museConnector = muse
         self.proxySession = proxySession
         self.cloud = cloud
@@ -205,6 +209,7 @@ public actor GlassesRuntime {
         pairingClient = client
         guard let saved else { return }
         registration = saved
+        restoreCalendarSync(for: saved.id)
         restoreSystemSetup(saved, allowMigration: allowMigration)
         reconnect()
     }
@@ -303,6 +308,7 @@ public actor GlassesRuntime {
             return
         }
         registration = nil
+        forgetCalendarSync(for: id)
         defaults.removeObject(forKey: Self.notificationDisplayKey)
         defaults.removeObject(forKey: Self.notificationDisplayModeKey)
         defaults.removeObject(forKey: Self.notificationFixedDurationKey)
@@ -518,6 +524,7 @@ public actor GlassesRuntime {
             if foreground {
                 if accessoryRecheck.end == nil { checkAccessory() }
                 refreshWeatherIfNeeded()
+                refreshCalendar()
                 if scheduleVisible && scheduleStale { loadSchedule() }
                 if toDosVisible && state.toDos.stale { loadToDos() }
             }
@@ -561,6 +568,9 @@ public actor GlassesRuntime {
         switch event {
         case .clockChanged:
             updateClock()
+            refreshCalendar()
+        case .calendarChanged:
+            refreshCalendar()
         case .completionDeclined(let job):
             completions.removeValue(forKey: job)
             log("iOS declined extra time for “\(job.name)”")
@@ -730,6 +740,7 @@ public actor GlassesRuntime {
         case .save(let record):
             try saveRegistration(record)
             registration = record
+            restoreCalendarSync(for: record.id)
             restoreSystemSetup(record, allowMigration: false)
         case .bond:
             log("Requesting iOS pairing")
@@ -764,6 +775,7 @@ public actor GlassesRuntime {
             startInitialSync(id)
             syncNotificationSettings()
             startWeatherSync()
+            refreshCalendar()
         case .write(let link, let data):
             request(.write(id, link, data, receipt: receipt))
             updateDelivery(session)
