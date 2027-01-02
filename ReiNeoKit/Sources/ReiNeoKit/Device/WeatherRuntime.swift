@@ -10,6 +10,7 @@ struct WeatherLocation: Sendable {
 }
 
 enum WeatherLocationEvent: Sendable {
+    case locating
     case fix(WeatherLocation)
     case needsPermission
     case unavailable
@@ -19,6 +20,7 @@ enum WeatherLocationEvent: Sendable {
 struct WeatherCache {
     static let lifetime: TimeInterval = 3600
     var location: WeatherLocation?
+    var needsLocationRefresh = false
     var forecast: (point: GeoPoint, data: WeatherForecast, fetched: Date)?
 
     func forecast(for point: GeoPoint?, language: String, at date: Date) -> WeatherForecast? {
@@ -35,6 +37,7 @@ final class WeatherRequest {
     let connection: UUID
     var links: Set<Link>
     var waitingForAccount = false
+    var locating = false
     let deadline = SessionDeadline()
     var fetch: Task<Void, Never>?
 
@@ -64,7 +67,9 @@ extension GlassesRuntime {
 
     func refreshWeatherIfNeeded(at date: Date = .now) {
         guard !Task.isCancelled else { return }
-        if state.dashboard.weatherIssue == nil, weatherCache.forecast(for: nil, language: weatherLanguage, at: date) != nil {
+        if state.dashboard.weatherIssue == nil, !weatherCache.needsLocationRefresh,
+            weatherCache.forecast(for: nil, language: weatherLanguage, at: date) != nil
+        {
             return
         }
         pushCurrentWeather()
@@ -115,11 +120,11 @@ extension GlassesRuntime {
             return
         }
         guard let deadline = operation.deadline.end, .now < deadline else {
-            weatherUnavailable()
+            weatherTimedOut(operation.id)
             return
         }
-        if weatherCache.location?.isCurrent(at: .now) != true { weatherCache.location = nil }
-        request(.weatherLocation(operation.id, weatherCache.location, deadline: deadline))
+        let recent = weatherCache.location.flatMap { $0.isCurrent(at: .now) ? $0 : nil }
+        request(.weatherLocation(operation.id, recent, deadline: deadline))
     }
 
     private var weatherLanguage: String {
@@ -129,26 +134,41 @@ extension GlassesRuntime {
 
     func receiveWeatherLocation(_ update: WeatherLocationEvent, id: UUID) {
         guard let operation = weatherRequest, operation.id == id, operation.connection == device?.id else { return }
-        if case .needsPermission = update {
+        switch update {
+        case .needsPermission:
             // A previous Allow Once grant may have expired.
             weatherCache = WeatherCache()
-            return
-        }
-        if case .denied = update {
+        case .denied:
             weatherCache = WeatherCache()
             stopWeatherRequest("Allow location access in Settings to get local weather.")
-            return
+        case .locating:
+            operation.locating = true
+        case .fix(let fix):
+            updateWeather(operation, fix: fix)
+        case .unavailable:
+            updateWeather(operation, fix: nil)
         }
+    }
+
+    private func updateWeather(_ operation: WeatherRequest, fix: WeatherLocation?) {
         guard let end = operation.deadline.end else { return }
+        operation.deadline.cancel()
         let now = Date.now
-        guard ContinuousClock.now < end, case .fix(let fix) = update, fix.isCurrent(at: now) else {
-            weatherUnavailable()
+        let point: GeoPoint
+        if let fix, ContinuousClock.now < end, fix.isCurrent(at: now) {
+            weatherCache.location = fix
+            weatherCache.needsLocationRefresh = false
+            point = fix.point
+        } else if let previous = weatherCache.location, previous.time <= now {
+            weatherCache.needsLocationRefresh = true
+            point = previous.point
+            log("Weather is using the last known location because a new fix was unavailable.")
+        } else {
+            stopWeatherRequest("Couldn’t get local weather. Open ReiNeo and check Location Services.")
             return
         }
-        operation.deadline.cancel()
-        weatherCache.location = fix
         let language = weatherLanguage
-        if let cached = weatherCache.forecast(for: fix.point, language: language, at: now) {
+        if let cached = weatherCache.forecast(for: point, language: language, at: now) {
             sendWeather(cached)
             return
         }
@@ -157,11 +177,11 @@ extension GlassesRuntime {
             stopWeatherRequest("Connect to the internet to get local weather.")
             return
         }
-        operation.fetch = Task { [weak self, cloud] in
+        operation.fetch = Task { [weak self, cloud, id = operation.id] in
             do {
                 try Task.checkCancellation()
-                let data = try await cloud.weather(at: fix.point, language: language)
-                await self?.receivedWeather(data, point: fix.point, id: id)
+                let data = try await cloud.weather(at: point, language: language)
+                await self?.receivedWeather(data, point: point, id: id)
             } catch {
                 guard !Task.isCancelled else { return }
                 if await self?.handleAccountExpiry(error) == true { return }
@@ -185,18 +205,14 @@ extension GlassesRuntime {
         publish()
     }
 
-    private func weatherTimedOut(_ id: UUID) {
-        guard !Task.isCancelled, weatherRequest?.id == id else { return }
-        weatherUnavailable()
-        publish()
-    }
-
-    private func weatherUnavailable() {
-        if let cached = weatherCache.forecast(for: nil, language: weatherLanguage, at: .now) {
-            sendWeather(cached)
+    func weatherTimedOut(_ id: UUID) {
+        guard !Task.isCancelled, let operation = weatherRequest, operation.id == id else { return }
+        if operation.locating {
+            updateWeather(operation, fix: nil)
         } else {
-            stopWeatherRequest("Couldn’t get local weather. Open ReiNeo and check Location Services.")
+            stopWeatherRequest("Couldn’t confirm location access. Open ReiNeo to update local weather.")
         }
+        publish()
     }
 
     private func sendWeather(_ data: WeatherForecast) {

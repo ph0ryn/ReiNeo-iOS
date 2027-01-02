@@ -58,6 +58,7 @@ final class WeatherLocationSource: NSObject, @MainActor CLLocationManagerDelegat
             if let cached, cached.isCurrent(at: .now) {
                 events.yield(.weatherLocation(id, .fix(cached)))
             } else {
+                events.yield(.weatherLocation(id, .locating))
                 manager.requestLocation()
             }
         case .notDetermined where !requested: break

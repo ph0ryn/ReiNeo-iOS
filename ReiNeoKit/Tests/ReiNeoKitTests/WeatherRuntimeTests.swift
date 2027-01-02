@@ -7,9 +7,11 @@ import Testing
 private actor WeatherService {
     private(set) var requests: [URLRequest] = []
     private var online = true
+    private var temperature = 12
 
     func disconnect() { online = false }
     func reconnect() { online = true }
+    func setTemperature(_ value: Int) { temperature = value }
 
     func respond(_ request: URLRequest) throws -> Data {
         switch request.url?.path {
@@ -24,7 +26,7 @@ private actor WeatherService {
             guard online else { throw CloudError.serviceUnavailable }
             return Data("""
                 {"code":0,"data":{"hourly":[
-                    {"fxTime":"\(Date.now.ISO8601Format())","temp":"12","icon":"101","text":"曇り"}
+                    {"fxTime":"\(Date.now.ISO8601Format())","temp":"\(temperature)","icon":"101","text":"曇り"}
                 ]}}
                 """.utf8)
         default: throw URLError(.badURL)
@@ -69,10 +71,22 @@ struct WeatherRuntimeTests {
     private func expectWeather(_ g: ConnectedGlasses, location id: UUID) async throws {
         let fix = WeatherLocation(point: try GeoPoint(latitude: 35, longitude: 139), time: .now)
         await g.runtime.handle(.weatherLocation(id, .fix(fix)))
-        let frames = try await g.frames(on: 15) { try Message(decoding: $0.payload).type == 18 }
+        try await expectWeatherUpdate(g)
+    }
+
+    private func expectWeatherUpdate(_ g: ConnectedGlasses, on link: Link = .ble, temperature: Int = 12) async throws {
+        let frames = try await g.frames(on: 15, link: link) { try Message(decoding: $0.payload).type == 18 }
         let body = try Message(decoding: #require(frames.last).payload).object()
         #expect(body["cmd"] as? String == "current_weather_update")
-        #expect(try body.nested("payload")?.nested("data")?.integer("temp") == 12)
+        #expect(try body.nested("payload")?.nested("data")?.integer("temp") == temperature)
+    }
+
+    private func connectedWithExpiredWeather() async throws -> ConnectedGlasses {
+        let g = try await connected()
+        let (first, _) = try #require(await locations(g).first)
+        try await expectWeather(g, location: first)
+        await g.runtime.ageWeather(by: 3600)
+        return g
     }
 
     @Test func initialWeatherStartsAndSchedulesEvenIfDashboardReadFails() async throws {
@@ -164,6 +178,74 @@ struct WeatherRuntimeTests {
         await g.runtime.handle(.closed(g.id, "Disconnected"))
         await g.runtime.refreshWeatherIfNeeded(at: fetched.addingTimeInterval(7200))
         #expect(await locations(g).isEmpty)
+    }
+
+    @Test func hourlyRefreshCanFetchNewWeatherWhenBackgroundLocationIsUnavailable() async throws {
+        let g = try await connectedWithExpiredWeather()
+        await service.setTemperature(9)
+        await g.runtime.refreshWeatherIfNeeded()
+        let (hourly, cached) = try #require(await locations(g).first)
+        #expect(cached == nil)
+        await g.runtime.handle(.weatherLocation(hourly, .unavailable))
+        try #require(await g.runtime.state.dashboard.weatherIssue == nil)
+        try await expectWeatherUpdate(g, temperature: 9)
+        #expect(await service.requests.count == 2)
+        #expect(await service.requests.last?.url?.query == "location=139.000000,35.000000&lang=ja")
+
+        await g.runtime.handle(.accessory(g.id, .connected("test")))
+        try await g.receive(15, request.encoded, on: .mfi)
+        let (requested, _) = try #require(await locations(g).first)
+        await g.runtime.handle(.weatherLocation(requested, .unavailable))
+        try await expectWeatherUpdate(g, on: .mfi, temperature: 9)
+        #expect(await service.requests.count == 2)
+
+        await g.runtime.setForeground(true)
+        let (resumed, previous) = try #require(await locations(g).first)
+        #expect(previous == nil)
+        await service.setTemperature(7)
+        let moved = WeatherLocation(point: try GeoPoint(latitude: 36, longitude: 140), time: .now)
+        await g.runtime.handle(.weatherLocation(resumed, .fix(moved)))
+        try await expectWeatherUpdate(g, temperature: 7)
+        #expect(await service.requests.last?.url?.query == "location=140.000000,36.000000&lang=ja")
+        await g.runtime.setForeground(false)
+        await g.runtime.setForeground(true)
+        #expect(await locations(g).isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func locationTimeoutRequiresPermissionBeforeUsingTheLastLocation(authorized: Bool) async throws {
+        let g = try await connectedWithExpiredWeather()
+        try await g.receive(15, request.encoded)
+        let (id, _) = try #require(await locations(g).first)
+        if authorized { await g.runtime.handle(.weatherLocation(id, .locating)) }
+        await g.runtime.weatherTimedOut(id)
+        if authorized {
+            try #require(await g.runtime.state.dashboard.weatherIssue == nil)
+            try await expectWeatherUpdate(g)
+            #expect(await service.requests.count == 2)
+        } else {
+            #expect(await g.runtime.state.dashboard.weatherIssue != nil)
+            #expect(try await g.messages(on: 15).filter { $0.type == 18 }.isEmpty)
+            #expect(await service.requests.count == 1)
+        }
+    }
+
+    @Test func failedRefreshNeverResendsAnExpiredForecastAndCanRecoverWithoutANewFix() async throws {
+        let g = try await connectedWithExpiredWeather()
+        await g.runtime.handle(.network(false))
+        try await g.receive(15, request.encoded)
+        let (offline, _) = try #require(await locations(g).first)
+        await g.runtime.handle(.weatherLocation(offline, .unavailable))
+        #expect(try await g.messages(on: 15).filter { $0.type == 18 }.isEmpty)
+        #expect(await g.runtime.state.dashboard.weatherIssue != nil)
+        #expect(await service.requests.count == 1)
+
+        await g.runtime.handle(.network(true))
+        let (retry, _) = try #require(await locations(g).first)
+        await g.runtime.handle(.weatherLocation(retry, .unavailable))
+        try await expectWeatherUpdate(g)
+        #expect(await service.requests.count == 2)
+        #expect(await g.runtime.state.dashboard.weatherIssue == nil)
     }
 
     @Test func weatherAndMuseShareOneSubscriptionAndReplayTheCurrentPath() async throws {
@@ -399,6 +481,13 @@ struct WeatherRuntimeTests {
 }
 
 private extension GlassesRuntime {
+    func ageWeather(by interval: TimeInterval) {
+        if let fix = weatherCache.location {
+            weatherCache.location = WeatherLocation(point: fix.point, time: fix.time.addingTimeInterval(-interval))
+        }
+        weatherCache.forecast?.fetched.addTimeInterval(-interval)
+    }
+
     var hasWeatherRefresh: Bool { weatherRefresh.end != nil }
     var pendingWeatherID: UUID? { weatherRequest?.id }
 }

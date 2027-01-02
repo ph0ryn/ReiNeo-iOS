@@ -164,7 +164,9 @@ ToDo の書き込み前に、選択時の内容と最新の一覧を照合する
 
 グラスの認証と RayNeo へのサインインが両方済むと、`GlassesRuntime` はダッシュボードの設定を読み、ウィジェットの構成にかかわらず時計の横の気温を BLE で送る。設定の再取得時と通信の復旧時にも送る。次の更新は予報の取得から 1 時間後に予約する。アプリが前面に戻ったときは、有効な予報がない場合や前回の更新に失敗した場合に再試行する。
 
-バス 15 の `current_weather_request` には受信した経路で応答する。複数の更新が重なった場合は測位と予報の取得を共有する。`WeatherLocationSource` は毎回、位置情報の許可を確認する。測位から 30 分未満ならその位置を使い、期限が過ぎたら徒歩案内とは別に[おおよその位置](https://developer.apple.com/documentation/corelocation/kcllocationaccuracyreduced)を[一度だけ取得する](https://developer.apple.com/documentation/corelocation/cllocationmanager/requestlocation%28%29)。測位は最長 60 秒待つ。
+バス 15 の `current_weather_request` には受信した経路で応答する。複数の更新が重なった場合は測位と予報の取得を共有する。`WeatherLocationSource` は毎回、位置情報の許可を確認する。測位から 30 分未満ならその位置を使い、30 分以上なら徒歩案内とは別に[おおよその位置](https://developer.apple.com/documentation/corelocation/kcllocationaccuracyreduced)を[一度だけ取得する](https://developer.apple.com/documentation/corelocation/cllocationmanager/requestlocation%28%29)。測位は最長 60 秒待つ。
+
+[使用中のみの許可](https://developer.apple.com/documentation/corelocation/requesting-authorization-to-use-location-services)では、バックグラウンドで新しい位置が得られない場合がある。許可を確認して測位を始めた後に失敗または時間切れになったら、同じ接続中に得た最後の位置で予報を更新する。測位時刻は書き換えず、予報が新しくても前面復帰時に再測位する。許可を確認できないまま時間切れになった場合は更新しない。
 
 `RayNeoCloud` はサインイン先の `GET /profileapi/weather/getWeatherInfo` に経度、緯度の順で小数点以下 6 桁の座標と表示言語を渡す。予報は取得から 1 時間未満に限って再利用する。送信のたびに `hourly` から現在時刻以前で最新の `fxTime` を選び、すべて未来なら最初の予報を使う。最高・最低気温は `tempMax` と `tempMin` を使い、値がなければ時間別予報から求める。`current_weather_update` の `payload.data` に 1 件分の JSON 文字列を入れる。切断、サインアウト、位置情報の許可取り消しで処理を中止し、メモリ内の位置と予報を破棄する。
 
