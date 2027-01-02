@@ -43,6 +43,7 @@ public actor GlassesRuntime {
     var awaitingCurrentSettings = false
     var initialSync: Task<Void, Never>?
     var retrySyncOnMFi = false
+    let accessoryRecheck = SessionDeadline()
     let batteryDeadline = SessionDeadline()
     let migrationDeadline = SessionDeadline()
     var dashboardRequest: DashboardRequest?
@@ -515,7 +516,7 @@ public actor GlassesRuntime {
         log(foreground ? "App active" : "App in background")
         if device?.isReady == true {
             if foreground {
-                checkAccessory()
+                if accessoryRecheck.end == nil { checkAccessory() }
                 refreshWeatherIfNeeded()
                 if scheduleVisible && scheduleStale { loadSchedule() }
                 if toDosVisible && state.toDos.stale { loadToDos() }
@@ -537,6 +538,7 @@ public actor GlassesRuntime {
 
     func checkAccessory() {
         guard let device, device.isReady else { return }
+        accessoryRecheck.cancel()
         request(.monitorAccessory(device.id, device.peer, device.serial))
         if case .connected = state.accessory, !state.mfiVerified {
             send(6, CapabilityPacket.queryBytes, on: .mfi)
@@ -759,7 +761,6 @@ public actor GlassesRuntime {
             reconnectWalk(to: session.peer.id)
             scheduleCapabilityAnnouncement(id)
         case .sync:
-            checkAccessory()
             startInitialSync(id)
             syncNotificationSettings()
             startWeatherSync()
@@ -912,6 +913,7 @@ public actor GlassesRuntime {
         initialSync?.cancel()
         initialSync = nil
         retrySyncOnMFi = false
+        accessoryRecheck.cancel()
         batteryDeadline.cancel()
         state.readingBattery = false
         if state.pendingChange != nil {

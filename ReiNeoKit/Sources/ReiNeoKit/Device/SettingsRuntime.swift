@@ -200,6 +200,14 @@ extension GlassesRuntime {
     }
 
     func startInitialSync(_ id: UUID) {
+        // Let the initial BLE reports arrive before retrying MFi discovery on a restored connection.
+        if state.accessory == .notFound, !receivedReports {
+            accessoryRecheck.arm(after: .milliseconds(500)) { [weak self] in
+                await self?.checkAfterBLEStartup(id)
+            }
+        } else {
+            checkAccessory()
+        }
         let info = state.info
         if !info.hasCapabilities { send(6, CapabilityPacket.queryBytes) }
         if !info.hasInitialStatus { query(1) }
@@ -212,6 +220,11 @@ extension GlassesRuntime {
                 await self?.retryMissingReports(id, last: attempt == 2)
             }
         }
+    }
+
+    private func checkAfterBLEStartup(_ id: UUID) {
+        guard !Task.isCancelled, device?.id == id else { return }
+        checkAccessory()
     }
 
     private var needsStatus: Bool {
@@ -228,6 +241,7 @@ extension GlassesRuntime {
         initialSync?.cancel()
         initialSync = nil
         retrySyncOnMFi = false
+        if accessoryRecheck.end != nil { checkAccessory() }
     }
 
     private func retryMissingReports(_ id: UUID, last: Bool) {
@@ -241,9 +255,9 @@ extension GlassesRuntime {
     }
 
     func resumeInitialSyncOnMFi() {
-        guard retrySyncOnMFi else { return }
+        guard initialSync != nil || retrySyncOnMFi else { return }
         retrySyncOnMFi = false
-        log("MFi verified after initial sync retries. Requesting missing reports")
+        log("MFi verified. Requesting missing reports")
         requestMissingReports()
     }
 

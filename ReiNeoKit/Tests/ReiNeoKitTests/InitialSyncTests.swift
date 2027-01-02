@@ -25,15 +25,66 @@ struct InitialSyncTests {
         """)
     let apps = Message(type: 100, text: #"{"cmd":"sync_apps","payload":{"data":{"apps":[]}}}"#)
 
-    @Test func lateMFiVerificationRecoversMissingReportsOnce() async throws {
+    @Test(arguments: [true, false])
+    func missingAccessoryIsRecheckedAfterBLEReportsOrABoundedWait(reportsArrive: Bool) async throws {
+        try await g.open()
+        await g.runtime.handle(.accessory(g.id, .notFound))
+        _ = try await g.frames(on: 15)
+        try await g.authenticate()
+
+        func accessoryChecks() async -> Int {
+            await g.runtime.request(.stopScan)
+            var count = 0
+            for await command in g.runtime.output {
+                if case .stopScan = command { break }
+                if case .monitorAccessory(g.id, _, _) = command { count += 1 }
+            }
+            return count
+        }
+
+        #expect(await accessoryChecks() == 0)
+        if reportsArrive {
+            try await g.receive(15, status.encoded)
+            try await g.receive(15, settings.encoded)
+            try await g.receive(15, apps.encoded)
+            try await g.receive(6, CapabilityPacket.response("OK", [:]).encoded())
+        } else {
+            try await Task.sleep(for: .seconds(1))
+        }
+        #expect(await accessoryChecks() == 1)
+    }
+
+    @Test func verifiedMFiRecoversMissingStatusWithoutWaitingForTheNextRetry() async throws {
         try await g.connect()
         await g.runtime.handle(.accessory(g.id, .connected("test")))
+        try await g.receive(15, settings.encoded)
+        try await g.receive(15, apps.encoded)
+        _ = try await g.messages(on: 15)
+
+        let capabilities = try CapabilityPacket.response("OK", [:]).encoded()
+        try await g.receive(6, capabilities, on: .mfi)
+        #expect(try await g.messages(on: 15).map(\.type) == [1])
+        try await g.receive(6, capabilities, on: .mfi)
+        #expect(try await g.messages(on: 15).isEmpty)
+        try await g.receive(15, status.encoded, on: .mfi)
+        #expect(await g.runtime.state.info.battery == 91)
+    }
+
+    @Test(arguments: [false, true])
+    func lateMFiVerificationRecoversMissingReportsOnce(interrupted: Bool) async throws {
+        try await g.connect()
+        await g.runtime.handle(.accessory(g.id, .connected("test")))
+        let capabilities = try CapabilityPacket.response("OK", [:]).encoded()
+        if interrupted {
+            try await g.receive(6, capabilities, on: .mfi)
+            await g.runtime.handle(.accessory(g.id, .notFound))
+        }
         await g.runtime.initialSync?.value
+        if interrupted { await g.runtime.handle(.accessory(g.id, .connected("test"))) }
         _ = try await g.messages(on: 15)
 
         try await g.receive(15, Data([0xff]), on: .mfi)
         #expect(try await g.messages(on: 15).isEmpty)
-        let capabilities = try CapabilityPacket.response("OK", [:]).encoded()
         try await g.receive(6, capabilities, on: .mfi)
         #expect(try await g.messages(on: 15).map(\.type) == [1, 4, 99])
         try await g.receive(6, capabilities, on: .mfi)
