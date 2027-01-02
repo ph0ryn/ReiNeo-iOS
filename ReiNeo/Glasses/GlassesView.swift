@@ -244,8 +244,10 @@ private struct BatteryView: View {
                 if let level = model.info.chargingCase.battery {
                     LabeledContent("Charging Case", value: "\(level)%").font(.subheadline)
                 }
-            } else {
+            } else if model.state.readingBattery {
                 ProgressView("Reading battery…")
+            } else {
+                LabeledContent("Battery", value: "Not reported")
             }
         }
         .accessibilityElement(children: .combine)

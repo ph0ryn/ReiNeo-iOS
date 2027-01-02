@@ -42,6 +42,8 @@ public actor GlassesRuntime {
     var verification: Task<Void, Never>?
     var awaitingCurrentSettings = false
     var initialSync: Task<Void, Never>?
+    var retrySyncOnMFi = false
+    let batteryDeadline = SessionDeadline()
     let migrationDeadline = SessionDeadline()
     var dashboardRequest: DashboardRequest?
     var weatherRequest: WeatherRequest?
@@ -758,7 +760,10 @@ public actor GlassesRuntime {
         case .deliver(let link, let frame, let receivedAt):
             let wasVerified = state.mfiVerified
             dispatch(frame, on: link, receivedAt: receivedAt)
-            if !wasVerified && state.mfiVerified { request(.accessoryVerified(id, receivedAt)) }
+            if !wasVerified && state.mfiVerified {
+                request(.accessoryVerified(id, receivedAt))
+                resumeInitialSyncOnMFi()
+            }
         case .rewindOverflow(let link, let frame):
             rejectEarlyRewind(frame, on: link)
         case .alsoReceivedOnBLE(let frame):
@@ -897,6 +902,9 @@ public actor GlassesRuntime {
         registrationRetry.cancel()
         initialSync?.cancel()
         initialSync = nil
+        retrySyncOnMFi = false
+        batteryDeadline.cancel()
+        state.readingBattery = false
         if state.pendingChange != nil {
             finishVerification()
             report("Disconnected before the glasses confirmed the change.")

@@ -121,6 +121,10 @@ extension GlassesRuntime {
         var updated = state.info
         try updated.apply(message)
         state.info = updated
+        if state.readingBattery, updated.battery != nil {
+            batteryDeadline.cancel()
+            state.readingBattery = false
+        }
         finishInitialSyncIfComplete()
         if message.type == 21 { try receiveLifeLogSetting(message) }
         if updated.microphone == false {
@@ -178,8 +182,21 @@ extension GlassesRuntime {
                 case 99: try .apps()
                 default: throw WireError.unsupported
                 }
-            send(15, message.encoded)
+            guard send(15, message.encoded) != nil else { return }
+            guard type == 1, state.info.battery == nil, let id = device?.id else { return }
+            batteryDeadline.arm(after: .seconds(8)) { [weak self] in
+                await self?.expireBatteryRead(id)
+            }
+            state.readingBattery = true
+            publish()
         } catch { report("Unable to request settings.") }
+    }
+
+    func expireBatteryRead(_ id: UUID) {
+        guard !Task.isCancelled, device?.id == id, state.readingBattery else { return }
+        state.readingBattery = false
+        log("The glasses didn’t report their battery level")
+        publish()
     }
 
     func startInitialSync(_ id: UUID) {
@@ -197,25 +214,45 @@ extension GlassesRuntime {
         }
     }
 
+    private var needsStatus: Bool {
+        !state.info.hasStatus || state.info.battery == nil
+    }
+
     private var receivedReports: Bool {
         let info = state.info
-        return info.hasStatus && info.hasSettings && info.hasCapabilities && info.hasApps
+        return !needsStatus && info.hasSettings && info.hasCapabilities && info.hasApps
     }
 
     private func finishInitialSyncIfComplete() {
-        guard initialSync != nil, receivedReports else { return }
+        guard initialSync != nil || retrySyncOnMFi, receivedReports else { return }
         initialSync?.cancel()
         initialSync = nil
+        retrySyncOnMFi = false
     }
 
     private func retryMissingReports(_ id: UUID, last: Bool) {
         guard !Task.isCancelled, device?.id == id else { return }
+        requestMissingReports()
+        if last {
+            initialSync = nil
+            // A restored accessory can open both streams long before the first reply arrives.
+            retrySyncOnMFi = !state.mfiVerified
+        }
+    }
+
+    func resumeInitialSyncOnMFi() {
+        guard retrySyncOnMFi else { return }
+        retrySyncOnMFi = false
+        log("MFi verified after initial sync retries. Requesting missing reports")
+        requestMissingReports()
+    }
+
+    private func requestMissingReports() {
         let info = state.info
-        if !info.hasStatus { query(1) }
+        if needsStatus { query(1) }
         if !info.hasSettings { query(4) }
         if !info.hasCapabilities { send(6, CapabilityPacket.queryBytes) }
         if !info.hasApps { query(99) }
-        if last { initialSync = nil }
     }
 
     public func change(_ change: DeviceChange) {

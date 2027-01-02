@@ -25,6 +25,53 @@ struct InitialSyncTests {
         """)
     let apps = Message(type: 100, text: #"{"cmd":"sync_apps","payload":{"data":{"apps":[]}}}"#)
 
+    @Test func lateMFiVerificationRecoversMissingReportsOnce() async throws {
+        try await g.connect()
+        await g.runtime.handle(.accessory(g.id, .connected("test")))
+        await g.runtime.initialSync?.value
+        _ = try await g.messages(on: 15)
+
+        try await g.receive(15, Data([0xff]), on: .mfi)
+        #expect(try await g.messages(on: 15).isEmpty)
+        let capabilities = try CapabilityPacket.response("OK", [:]).encoded()
+        try await g.receive(6, capabilities, on: .mfi)
+        #expect(try await g.messages(on: 15).map(\.type) == [1, 4, 99])
+        try await g.receive(6, capabilities, on: .mfi)
+        #expect(try await g.messages(on: 15).isEmpty)
+
+        try await g.receive(15, status.encoded, on: .mfi)
+        #expect(await g.runtime.state.info.battery == 91)
+    }
+
+    @Test func statusWithoutBatteryStillNeedsAReading() async throws {
+        try await g.connect()
+        _ = try await g.messages(on: 15)
+        try await g.receive(15, Message(type: 1, text: #"{"generalStatus":{"brightness":5}}"#).encoded)
+        try await g.receive(15, settings.encoded)
+        try await g.receive(15, apps.encoded)
+        try await g.receive(6, CapabilityPacket.response("OK", [:]).encoded())
+        await g.runtime.initialSync?.value
+        #expect(try await g.messages(on: 15).map(\.type) == [1, 1])
+        try await g.receive(15, Message.command(3, "battery_change", value: 0).encoded)
+        #expect(await g.runtime.state.info.battery == 0)
+    }
+
+    @Test func unansweredBatteryReadEndsAndRefreshAcceptsALateReading() async throws {
+        try await g.connect()
+        await g.runtime.initialSync?.value
+        #expect(await g.runtime.state.readingBattery)
+        await g.runtime.expireBatteryRead(g.id)
+        #expect(await !g.runtime.state.readingBattery)
+        #expect(await g.runtime.state.info.battery == nil)
+        #expect(await g.runtime.state.connection.ready)
+
+        await g.runtime.refresh()
+        #expect(await g.runtime.state.readingBattery)
+        try await g.receive(15, status.encoded)
+        #expect(await !g.runtime.state.readingBattery)
+        #expect(await g.runtime.state.info.battery == 91)
+    }
+
     @Test func completeEarlyReportsOnBothLinksNeedNoQueriesOrRetry() async throws {
         try await g.open()
         await g.runtime.handle(.accessory(g.id, .connected("test")))
